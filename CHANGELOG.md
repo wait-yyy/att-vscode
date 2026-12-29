@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0] — 2026-12-30
+
+多 OJ 支持：新增 AtCoder / 牛客 / QOJ / HDU / VJudge 题面爬取，新增 Cookie 自动提交并轮询判题结果。
+
+### 新增
+
+- **多 OJ 题面爬取**：命令「ATT: 爬取题目」现支持 Codeforces、洛谷、AtCoder、牛客、QOJ、HDU、VJudge；支持题目链接、整场比赛/题单链接与简写（`at:abc402` / `at:abc402_a`、`nc:16692` / `nc:5657/A`、`qoj:9`、`qojc:比赛ID`、`hdu:1000`、`vj:CodeForces-1A` 等）；抓取后照旧自动翻译题面为简体中文。
+- **Cookie 自动提交 + 判题结果轮询**：支持 Codeforces、洛谷、AtCoder、牛客、QOJ、HDU。命令「ATT: 设置 OJ 登录 Cookie」把浏览器 Cookie 存入 VS Code 安全存储（SecretStorage）；打开题目后按 `Ctrl+Alt+Enter`（原 CPH 提交快捷键）或点面板「▲ 提交判题」即可提交并自动轮询结果（Accepted / Wrong Answer / TLE / MLE / RE / CE 等），结果会显示在输出面板并弹窗提示，AC 计入做题记录。
+- **多 OJ 浏览器提交回退**：不支持的平台（如 VJudge）或未设置 Cookie 时，「浏览器提交」会把代码复制到剪贴板并打开对应 OJ 的提交页。
+- **VJudge 题目识别**：通过公开的 `/problem/info/<handle>` 获取标题并提示原题链接（题面正文需要登录后的前端脚本加载，无法直接抓取）。
+- **侧边栏分组**：新增 VJudge / QOJ / HDU 分组；`att.network` 的 curl 回退通道用于绕过 Cloudflare 对 Node 直连的拦截（QOJ / Codeforces）。
+- **新增设置**：`att.submit.pollTimeoutSec`、`att.submit.pollIntervalSec`、`att.submit.hduUsername`。
+- 新增 19 个 `node --test` 用例（共 40 个）：覆盖多 OJ 输入解析、语言映射、离线夹具（AtCoder / 牛客 / QOJ / HDU / VJudge / CF / HDU 状态页）解析以及各 OJ 提交/状态解析。
+
 ## [0.1.0] — 2026-12-30
 
 首个公开版本：融合 cph-add-tool（CPH 增强）与 att-web（算法训练软件）。

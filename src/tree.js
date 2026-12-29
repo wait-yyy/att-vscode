@@ -6,12 +6,15 @@ const vscode = require('vscode');
 const statement = require('./core/statement');
 const { sourceGroupOf } = require('./core/store');
 
-const GROUP_ORDER = ['Codeforces', '洛谷', 'AtCoder', '牛客', 'Companion', '导入', '其他'];
+const GROUP_ORDER = ['Codeforces', '洛谷', 'AtCoder', '牛客', 'QOJ', 'HDU', 'VJudge', 'Companion', '导入', '其他'];
 const GROUP_ICONS = {
   Codeforces: 'globe',
   洛谷: 'globe',
   AtCoder: 'globe',
   牛客: 'globe',
+  QOJ: 'globe',
+  HDU: 'globe',
+  VJudge: 'globe',
   Companion: 'plug',
   导入: 'json',
   其他: 'file-code',

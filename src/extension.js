@@ -46,15 +46,39 @@ class AttCodeLensProvider {
       }),
     ];
     if (target.problem.source_url) {
+      const ojCore = require('./core/oj');
+      const ref = ojCore.parseProblemUrl(target.problem.source_url);
+      const auto = !!(ref && ojCore.supportsAutoSubmit(ref.oj));
       const isCph = /codeforces\.(?:com|ru)\/(?:contest|gym)\/\d+\/problem\//i.test(target.problem.source_url);
-      lenses.push(
-        new vscode.CodeLens(top, {
-          title: isCph ? '$(send) CPH 提交' : '$(link-external) 浏览器提交',
-          tooltip: isCph ? '通过 cph-submit 浏览器扩展提交到 Codeforces' : '复制代码并打开提交页',
-          command: isCph ? 'att.cphSubmit' : 'att.submitBrowser',
-          arguments: [uri],
-        }),
-      );
+      if (auto) {
+        lenses.push(
+          new vscode.CodeLens(top, {
+            title: '$(send) 提交判题',
+            tooltip: `Cookie 自动提交到 ${ojCore.ojLabel(ref.oj)} 并轮询判题结果（Ctrl+Alt+Enter）`,
+            command: 'att.submit',
+            arguments: [uri],
+          }),
+        );
+      } else {
+        lenses.push(
+          new vscode.CodeLens(top, {
+            title: '$(link-external) 浏览器提交',
+            tooltip: '复制代码并打开提交页（该平台暂不支持 Cookie 自动提交）',
+            command: 'att.submitBrowser',
+            arguments: [uri],
+          }),
+        );
+      }
+      if (isCph) {
+        lenses.push(
+          new vscode.CodeLens(top, {
+            title: '$(link-external) CPH 提交',
+            tooltip: '通过 cph-submit 浏览器扩展提交到 Codeforces',
+            command: 'att.cphSubmit',
+            arguments: [uri],
+          }),
+        );
+      }
     }
     return lenses;
   }

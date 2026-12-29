@@ -7,7 +7,7 @@
 - **[cph-add-tool](https://gitcode.com/2403_86825600/cph-add-tool)**（优化版 Competitive Programming Helper）：保留了 CPH 的完整工作流与兼容性（Companion 协议、`.cph` 缓存、`cph-submit` 提交、测试点面板、CodeLens、快捷键等）。
 - **[att-web](https://github.com/wait-yyy/att-web)**（本地算法训练软件）：迁移了判题引擎、Codeforces / 洛谷爬虫、AI 教练（提示 / 找错 / 题解 / 翻译 / 造数据）、口胡生成等能力。
 
-> 与 att-web 的区别：**不带内置题库，也不带 att-web 的本地离线判题 / 题库体系**。题库完全来自你自己的操作 —— Companion 推送、爬取 Codeforces / 洛谷题目、导入 JSON 或打开任意独立的 `.cpp/.py` 文件。本地只做 CPH 式的「编译运行样例 / 自定义测试并对比输出」。
+> 与 att-web 的区别：**不带内置题库，也不带 att-web 的本地离线判题 / 题库体系**。题库完全来自你自己的操作 —— Companion 推送、爬取 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 题目、导入 JSON 或打开任意独立的 `.cpp/.py` 文件。本地只做 CPH 式的「编译运行样例 / 自定义测试并对比输出」；提交既支持 Cookie 自动提交并查判题结果，也保留 cph-submit 与浏览器提交。
 
 ---
 
@@ -18,11 +18,27 @@
 | 方式 | 说明 |
 | --- | --- |
 | Competitive Companion | 与 CPH 相同的 HTTP 接收器，默认监听 `127.0.0.1:27121`，任意路径 `POST` 均可。在 Codeforces / 洛谷 / AtCoder 等题页点 Companion 的「+」即可入库并自动建好源文件与面板；Codeforces / 洛谷题还会在后台补全完整题面并翻译为中文。 |
-| 爬取（Codeforces / 洛谷） | 命令「ATT: 爬取题目」，支持输入 URL 或简写：`https://codeforces.com/contest/2278/problem/A`、`https://codeforces.com/problemset/problem/1700/A`、`https://codeforces.com/gym/104000/problem/B`、`2278` / `cf:2278`（整场比赛）、`P1000` / `p1000`、`https://www.luogu.com.cn/problem/P1000`、`https://www.luogu.com.cn/training/123`、`ps:123`。 |
+| 爬取（多 OJ） | 命令「ATT: 爬取题目」，支持输入链接或简写：Codeforces（题目/比赛/gym 链接、`2278` / `cf:2278`）、洛谷（`P1000` / 题目链接 / 题单 `ps:123`）、AtCoder（链接、`at:abc402` 整场、`at:abc402_a` 单题）、牛客（链接、`nc:16692`、`nc:5657/A`）、QOJ（链接、`qoj:9`、`qojc:比赛ID`）、HDU（`hdu:1000` 或 `showproblem.php?pid=1000`）、VJudge（`vj:CodeForces-1A` 或题目链接，仅能取标题与占位提示）。 |
 | 导入 JSON | 命令「ATT: 导入题目 JSON」，兼容 att-web 导出格式与精简格式（`title/name`、`description`、`tests`/`samples`、`timeLimitMs/timeLimit`、`memoryLimitMb/memoryLimit` 等）。 |
 | 打开任意独立文件 | 直接打开一个 `.cpp` / `.c` / `.py` / `.java` 文件（或同目录下已有 `.cph`、`<文件名>.json`、`<文件名>.md`），扩展自动把它当作一道题：读取/生成测试、保存 `.cph` 缓存、显示 CodeLens。 |
 
-侧边栏「ATT 算法训练 → 题库」按来源分组（Codeforces / 洛谷 / AtCoder / 牛客 / Companion / 导入 / 其他），显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。
+侧边栏「ATT 算法训练 → 题库」按来源分组（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge / Companion / 导入 / 其他），显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
+
+#### 提交到 OJ（Cookie 自动提交 + 查判题结果）
+
+| 平台 | 爬取题面 | Cookie 自动提交 | 备注 |
+| --- | --- | --- | --- |
+| Codeforces | ✅ | ✅ | 需要已登录的 Cookie；可能受 Cloudflare 风控影响（失败时可重试或改用 CPH 提交 / 浏览器提交） |
+| 洛谷 | ✅ | ✅ | Cookie 需含 `_uid` 与 `__client_id`；语言支持 C++ / C / Python / Java |
+| AtCoder | ✅（单题 / 整场） | ✅ | 需要 `REVEL_SESSION`；支持 C++ / C / Python / Java |
+| 牛客 | ✅ | ✅（C++） | 需要登录 Cookie；自动提交目前映射到 `ACM Clang18 C++23`，部分无权限题目无法抓取 |
+| QOJ | ✅（单题 / 整场） | ✅ | 需要 `__Host-UOJSESSID`；部分题目题面为 PDF 时只给出下载链接；经系统 `curl` 通道绕过 Cloudflare |
+| HDU | ✅ | ✅ | Cookie 含 `PHPSESSID`，并在设置 `att.submit.hduUsername` 填 HDU 用户名用于查询状态；语言 C++ / C / Java |
+| VJudge | ⚠️ 仅标题 | ❌ | 题面与提交均由登录后的前端脚本加载，自动提交请用「浏览器提交」 |
+
+1. 在浏览器登录对应 OJ，按 F12 → Network → 任意请求 → Request Headers，复制整段 `Cookie`。
+2. VS Code 命令面板运行「ATT: 设置 OJ 登录 Cookie」，选择平台后粘贴（保存在 VS Code 安全存储 SecretStorage，不写入设置文件；留空回车可清除）。
+3. 打开题目后按 `Ctrl+Alt+Enter`（或点面板上的「▲ 提交判题」），扩展会自动提交并轮询判题结果；最终结果（Accepted / Wrong Answer / TLE / RE / CE…）弹窗提示并写入「输出」面板的 ATT 日志，CE 时编译信息也在日志中。
 
 ### 2. 测试与运行（CPH 核心）
 
@@ -55,7 +71,7 @@
 
 ### 5. 编辑器集成
 
-- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」，有原题链接时追加「CPH 提交」或「浏览器提交」。
+- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」；有原题链接时追加「提交判题」（支持自动提交的平台，`Ctrl+Alt+Enter`）或「浏览器提交」，Codeforces 题目另外保留「CPH 提交」。
 - **状态栏**：已通过/总数、Companion 状态、AI 状态。
 - **题面渲染**：Markdown + LaTeX（markdown-it + KaTeX，全部本地离线打包，不加载任何 CDN）、`<details>` 折叠、样例代码块高亮，跟随 VS Code 主题。
 
@@ -63,7 +79,7 @@
 
 ## 快速开始
 
-1. 安装扩展：在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择 `att-vscode-0.1.0.vsix`（或从 Release 下载）。
+1. 安装扩展：在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择 `att-vscode-0.2.0.vsix`（或从 Release 下载）。
 2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
 3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板。写代码后按 `Ctrl+Alt+R` 或点「▶ 运行全部测试」。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
@@ -81,13 +97,15 @@
 | ATT: 随机一题（优先未通过） | 随机抽题 | |
 | ATT: 运行样例 | 运行全部测试（或 CodeLens 指定文件） | `Ctrl+Alt+R` / `Cmd+Alt+R` |
 | ATT: 仅编译检查 | 只编译并报告诊断 | |
-| ATT: CPH 提交 | 通过 cph-submit 提交当前题 | `Ctrl+Alt+Enter` / `Cmd+Alt+Enter` |
-| ATT: 浏览器提交 | 复制代码并打开 OJ 提交页 | |
+| ATT: 提交到 OJ（Cookie 自动提交并查判题结果） | 用已保存的 Cookie 提交当前题并自动轮询判题结果 | `Ctrl+Alt+Enter` / `Cmd+Alt+Enter` |
+| ATT: CPH 提交（cph-submit 浏览器扩展） | 通过 cph-submit 提交当前题到 Codeforces | |
+| ATT: 浏览器提交（复制代码并打开提交页） | 复制代码并打开对应 OJ 提交页（不支持自动提交的平台自动回退） | |
+| ATT: 设置 OJ 登录 Cookie | 为 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 设置或清除 Cookie | |
 | ATT: AI 提示 | 分级提示（方向 / 步骤 / 伪代码） | `Ctrl+Alt+H` / `Cmd+Alt+H` |
 | ATT: AI 找错 / 问 AI / AI 题解 / AI 翻译 / AI 造测试数据 / 口胡生成代码… | 见上文「AI 助手」 | |
 | ATT: 设置 AI API Key / 测试 AI 连接 / 打开 AI 设置 | AI 配置 | |
-| ATT: 爬取题目（Codeforces / 洛谷） | 输入链接或简写批量/单题爬取 | |
-| ATT: 重新抓取当前题面 | 用爬虫刷新当前题面并翻译 | |
+| ATT: 爬取题目（CF / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge） | 输入链接或简写批量/单题爬取 | |
+| ATT: 重新抓取当前题面 | 用爬虫刷新当前题面并翻译（支持多 OJ） | |
 | ATT: 导入题目 JSON… | 从 JSON 文件批量导入 | |
 | ATT: Companion 接收器状态 / 启用 / 停用 | 查看或开关 27121 端口接收器 | |
 | ATT: 刷新题库 / 打开做题目录 / 从「我的题目」中移除 | 题库管理 | |
@@ -116,6 +134,9 @@
 | `att.companion.autoOpen` | `true` | 收到题目后自动打开 |
 | `att.panel.autoOpen` | `true` | 打开题目时自动在侧边打开面板 |
 | `att.cphSubmit.languageId` | `54` | CPH 提交使用的 Codeforces 语言 ID |
+| `att.submit.pollTimeoutSec` | `120` | 自动提交后等待评测结果的最长秒数 |
+| `att.submit.pollIntervalSec` | `3` | 轮询评测结果的间隔（秒） |
+| `att.submit.hduUsername` | 空 | HDU 用户名（HDU 状态页按用户名查询提交记录） |
 
 ---
 
@@ -124,7 +145,7 @@
 - **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`work/<id>_<slug>/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。
 - **没有打开工作区**：使用 VS Code 的扩展全局存储目录（`globalStorageUri/library`）。
 - **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
-- AI API Key 默认存于 VS Code SecretStorage；`att.ai.apiKey` 设置只是不推荐的回退项。
+- AI API Key 与各 OJ 登录 Cookie 均存于 VS Code SecretStorage；Cookie 不会被写入设置、题面或仓库。
 - 所有渲染资源（KaTeX、markdown-it 等）均为本地文件，题面不会向外部发起资源请求。爬虫与 AI 仅访问你填写的 OJ 站点和 AI 接口。
 
 ---
@@ -133,7 +154,9 @@
 
 - 不内置题库，也不提供 att-web 的本地离线判题 / 写 testdata 能力；这里只做 CPH 式样例自测与输出对比。
 - 输出对比不忽略行内空白差异、不做浮点容差；交互题不支持本地交互判题（`interactive` 字段仅做标记与展示）。
-- 爬虫目前支持 Codeforces 与洛谷；AtCoder 仅能通过 Companion 推送，不支持直接爬取。
+- 爬虫支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge；VJudge 仅能取标题与占位提示（题面由登录后的前端脚本加载，自动提交暂不可用，请用「浏览器提交」）；QOJ 部分题目题面为 PDF 时只给出下载链接；牛客自动提交目前仅映射 C++（ACM Clang18 C++23），且部分题目无权限抓取。
+- 自动提交依赖浏览器 Cookie，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时请重新复制 Cookie 或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
+- 未设置 Cookie 时自动提交会提示设置；HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录。
 - 需要本机安装对应编译器/解释器；Java 需要 `javac` 与 `java` 均在 `PATH`。
 - 扩展激活时会启动本地 HTTP 接收器（默认仅绑定 `127.0.0.1:27121`），如与其他使用 27121 端口的工具（如 CPH 本体）冲突，请只保留其一或修改 `att.companion.port`。
 
@@ -144,7 +167,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（21 个用例，含真实 g++ / python 编译判题）
+npm test             # node --test（40 个用例，含真实 g++ / python 编译判题与多 OJ 解析夹具）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix
 ```

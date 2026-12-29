@@ -6,6 +6,7 @@ const vscode = require('vscode');
 const path = require('node:path');
 
 const SECRET_KEY = 'att.ai.apiKey';
+const COOKIES_SECRET_KEY = 'att.submit.cookies';
 
 function cfg() {
   return vscode.workspace.getConfiguration('att');
@@ -64,6 +65,43 @@ function cphSubmitLanguageId() {
   return Number.isFinite(value) && value > 0 ? Math.round(value) : 54;
 }
 
+function submitSettings() {
+  const c = cfg();
+  const timeout = Number(c.get('submit.pollTimeoutSec', 120));
+  const interval = Number(c.get('submit.pollIntervalSec', 3));
+  return {
+    pollTimeoutMs: (Number.isFinite(timeout) && timeout > 0 ? timeout : 120) * 1000,
+    pollIntervalMs: (Number.isFinite(interval) && interval > 0 ? interval : 3) * 1000,
+    hduUsername: String(c.get('submit.hduUsername', '') || '').trim(),
+  };
+}
+
+/** 读取所有 OJ 的登录 Cookie（保存在 VS Code 安全存储里的 JSON 映射）。 */
+async function getSubmitCookies(extContext) {
+  const raw = await extContext.secrets.get(COOKIES_SECRET_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function getSubmitCookie(extContext, oj) {
+  const map = await getSubmitCookies(extContext);
+  return String(map[oj] || '');
+}
+
+async function setSubmitCookie(extContext, oj, cookie) {
+  const map = await getSubmitCookies(extContext);
+  const value = String(cookie || '').trim();
+  if (value) map[oj] = value;
+  else delete map[oj];
+  await extContext.secrets.store(COOKIES_SECRET_KEY, JSON.stringify(map));
+  return map;
+}
+
 /**
  * 读取 AI 配置：API Key 优先取 SecretStorage（命令设置），其次设置项 att.ai.apiKey / 环境变量。
  * @param {vscode.ExtensionContext} extContext
@@ -84,6 +122,7 @@ async function getLLMConfig(extContext) {
 
 module.exports = {
   SECRET_KEY,
+  COOKIES_SECRET_KEY,
   cfg,
   compilerSettings,
   templateLanguage,
@@ -91,5 +130,9 @@ module.exports = {
   companionSettings,
   autoOpenPanel,
   cphSubmitLanguageId,
+  submitSettings,
+  getSubmitCookies,
+  getSubmitCookie,
+  setSubmitCookie,
   getLLMConfig,
 };

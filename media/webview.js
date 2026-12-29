@@ -85,9 +85,10 @@
       <div class="header-actions">
         <button class="btn primary" id="btn-run" ${tests.length ? '' : 'disabled'} title="编译并运行全部测试（编辑器内 Ctrl+Alt+R）">▶ 运行全部测试</button>
         <button class="btn" id="btn-compile" title="只做编译检查，错误显示在编辑器与问题面板">仅编译</button>
-        ${isCphUrl(S.sourceUrl) ? '<button class="btn" id="btn-cph" title="通过 cph-submit 浏览器扩展提交到 Codeforces（Ctrl+Alt+Enter）">CPH 提交</button>' : ''}
+        ${canAutoSubmit(S.sourceUrl) ? '<button class="btn primary" id="btn-submit" title="用已保存的 Cookie 自动提交到 OJ 并轮询判题结果（Ctrl+Alt+Enter）">▲ 提交判题</button>' : ''}
+        ${isCphUrl(S.sourceUrl) ? '<button class="btn" id="btn-cph" title="通过 cph-submit 浏览器扩展提交到 Codeforces">CPH 提交</button>' : ''}
         <button class="btn" id="btn-browser" title="复制代码并打开 OJ 提交页，手动粘贴提交">浏览器提交</button>
-        ${S.sourceUrl ? '<button class="btn ghost" id="btn-refetch" title="用爬虫重新抓取题面（Codeforces / 洛谷，自动翻译）">重新抓取题面</button>' : ''}
+        ${S.sourceUrl ? '<button class="btn ghost" id="btn-refetch" title="用爬虫重新抓取题面（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge，自动翻译）">重新抓取题面</button>' : ''}
       </div>`;
   }
 
@@ -477,6 +478,10 @@
 
   // ===== 事件绑定（委托到静态容器上） =====
 
+  function canAutoSubmit(url) {
+    return /codeforces\.(?:com|ru)|luogu\.|atcoder\.jp|nowcoder\.com|qoj\.ac|hdu\.edu\.cn/i.test(String(url || ''));
+  }
+
   function bindEvents() {
     $('header').addEventListener('click', (event) => {
       const anchor = event.target.closest('a[data-external]');
@@ -489,6 +494,7 @@
       if (!btn) return;
       if (btn.id === 'btn-run') runAll();
       else if (btn.id === 'btn-compile') post({ type: 'compile' });
+      else if (btn.id === 'btn-submit') post({ type: 'submit', method: 'auto' });
       else if (btn.id === 'btn-cph') post({ type: 'submit', method: 'cph' });
       else if (btn.id === 'btn-browser') post({ type: 'submit', method: 'browser' });
       else if (btn.id === 'btn-refetch') post({ type: 'refetch' });

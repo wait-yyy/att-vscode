@@ -10,6 +10,7 @@ const config = require('./config');
 const engine = require('./engine');
 const statement = require('./core/statement');
 const companionCore = require('./core/companion');
+const ojCore = require('./core/oj');
 const workspaceCore = require('./core/workspace');
 const judge = require('./core/judge');
 const diagnosticsCore = require('./core/diagnostics');
@@ -59,6 +60,7 @@ class Context {
     this.aiConfigured = false;
     this.diagUri = null;
     this._runBusy = false;
+    this._submitBusy = false;
     this._busyLabel = '';
   }
 
@@ -104,8 +106,8 @@ class Context {
   updateStatusBar() {
     this.statusBar.command = 'att.openPanel';
     const aiBusy = !!(this.aiState && this.aiState.status === 'start');
-    if (this._runBusy || aiBusy) {
-      const label = this._runBusy ? this._busyLabel || '运行中…' : this.aiState.title || 'AI 处理中…';
+    if (this._runBusy || this._submitBusy || aiBusy) {
+      const label = this._runBusy ? this._busyLabel || '运行中…' : this._submitBusy ? this._busyLabel || '提交中…' : this.aiState.title || 'AI 处理中…';
       this.statusBar.text = `$(sync~spin) ${label}`;
       this.statusBar.tooltip = 'ATT 正在处理…';
       this.statusBar.show();
@@ -586,6 +588,7 @@ class Context {
         break;
       case 'submit':
         if (message.method === 'browser') await this.submitBrowser();
+        else if (message.method === 'auto') await this.submitAuto();
         else await this.cphSubmit();
         break;
       case 'refetch':
@@ -794,6 +797,173 @@ class Context {
 
   // ===== 提交到 OJ =====
 
+  /** 设置 / 清除各 OJ 的登录 Cookie（保存在 VS Code 安全存储 SecretStorage）。 */
+  async setCookiesInteractive(preselectedOj) {
+    let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
+    if (!oj) {
+      const map = await config.getSubmitCookies(this.ext);
+      const items = ojCore.OJ_ORDER.map((id) => ({
+        label: `${ojCore.ojLabel(id)}${map[id] ? '（已设置 Cookie）' : ''}`,
+        description: ojCore.supportsAutoSubmit(id) ? `${id} · Cookie 自动提交` : `${id} · 题面抓取（提交回退浏览器）`,
+        oj: id,
+      }));
+      const pick = await vscode.window.showQuickPick(items, {
+        title: '设置 OJ 登录 Cookie',
+        placeHolder: '选择要设置 / 清除 Cookie 的平台（保存在 VS Code 安全存储，不会写入设置文件）',
+      });
+      if (!pick) return;
+      oj = pick.oj;
+    }
+    const existingMap = await config.getSubmitCookies(this.ext);
+    const hints = {
+      codeforces: '需包含 JSESSIONID / 39ce7 等已登录会话 Cookie',
+      luogu: '需包含 _uid 与 __client_id',
+      atcoder: '需包含 REVEL_SESSION',
+      nowcoder: '需包含 NOWCODERUID / NOWCODERCLINETID 等登录 Cookie',
+      qoj: '需包含 __Host-UOJSESSID',
+      hdu: '需包含 PHPSESSID；并在设置 att.submit.hduUsername 填 HDU 用户名',
+      vjudge: '可选：仅用于抓取需要登录的 VJudge 题面（不支持自动提交）',
+    };
+    const value = await vscode.window.showInputBox({
+      title: `设置 ${ojCore.ojLabel(oj)} 登录 Cookie`,
+      prompt: `当前：${existingMap[oj] ? '已保存（输入新值可替换；留空并回车清除）' : '尚未设置'}。请从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。`,
+      placeHolder: 'name1=value1; name2=value2; …',
+      password: true,
+      ignoreFocusOut: true,
+    });
+    if (value === undefined) return;
+    await config.setSubmitCookie(this.ext, oj, value);
+    vscode.window.showInformationMessage(
+      value.trim()
+        ? `已保存 ${ojCore.ojLabel(oj)} Cookie（仅存于 VS Code 安全存储）。现在可以运行「ATT: 提交到 OJ（自动判题）」了。`
+        : `已清除 ${ojCore.ojLabel(oj)} Cookie。`,
+    );
+  }
+
+  /** Cookie 自动提交当前题并轮询判题结果；不支持的平台回退到浏览器提交。 */
+  async submitAuto() {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    const url = String(t.problem.source_url || '');
+    const ref = ojCore.parseProblemUrl(url);
+    if (!ref) {
+      const pick = await vscode.window.showWarningMessage('当前题目没有可识别的 OJ 链接，无法自动提交。', '浏览器提交（复制代码）');
+      if (pick) await this.submitBrowser();
+      return;
+    }
+    const label = ojCore.ojLabel(ref.oj);
+    if (!ojCore.supportsAutoSubmit(ref.oj)) {
+      const pick = await vscode.window.showInformationMessage(`${label} 暂不支持 Cookie 自动提交（题面/提交由前端脚本加载），可以复制代码并打开提交页手动提交。`, '浏览器提交');
+      if (pick) await this.submitBrowser();
+      return;
+    }
+    const cookie = await config.getSubmitCookie(this.ext, ref.oj);
+    if (!cookie) {
+      const pick = await vscode.window.showWarningMessage(`尚未设置 ${label} 登录 Cookie，无法自动提交。`, '设置 Cookie', '浏览器提交');
+      if (pick === '设置 Cookie') {
+        await this.setCookiesInteractive(ref.oj);
+        if (await config.getSubmitCookie(this.ext, ref.oj)) return this.submitAuto();
+      } else if (pick === '浏览器提交') {
+        await this.submitBrowser();
+      }
+      return;
+    }
+    const spec = ojCore.languageSpecFor(ref.oj, t.language);
+    if (!spec) {
+      const pick = await vscode.window.showWarningMessage(`${label} 自动提交不支持当前语言（${judge.languageLabel(t.language)}）。`, '浏览器提交');
+      if (pick) await this.submitBrowser();
+      return;
+    }
+    if (this._submitBusy) {
+      vscode.window.showInformationMessage('上一次提交还没结束，请稍候…');
+      return;
+    }
+    const code = await this.readSource(t.filePath);
+    const settings = config.submitSettings();
+    this._submitBusy = true;
+    this._busyLabel = `正在提交到 ${label}…`;
+    this.updateStatusBar();
+    this.panel.post({ type: 'busy', busy: this._busyLabel });
+    this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
+    this.panel.ensure(true);
+    this.panel.post({ type: 'showTab', tab: 'result' });
+
+    let outcome;
+    try {
+      outcome = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
+        progress.report({ message: '正在提交代码…' });
+        return engine.ojSubmit.submitAndPoll({
+          ref,
+          language: t.language,
+          code,
+          cookie,
+          options: { hduUsername: settings.hduUsername },
+          pollTimeoutMs: settings.pollTimeoutMs,
+          pollIntervalMs: settings.pollIntervalMs,
+          onUpdate: (event) => {
+            if (event.phase === 'submitted') {
+              this.log(`已提交到 ${label}${event.id ? '：#' + event.id : ''}${event.url ? '（' + event.url + '）' : ''}`);
+              progress.report({ message: `已提交${event.id ? ' #' + event.id : ''}，等待评测…` });
+              this._busyLabel = `${label} 评测中${event.id ? ' #' + event.id : ''}…`;
+              this.updateStatusBar();
+            } else if (event.phase === 'polling' && event.status) {
+              progress.report({ message: `评测中… ${event.status.verdictText || ''}` });
+            }
+          },
+        });
+      });
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.log(`提交失败（${label}）：${message}`);
+      outcome = null;
+      vscode.window.showErrorMessage(`提交到 ${label} 失败：${message}`);
+      const action = await vscode.window.showWarningMessage('可以改用浏览器提交（复制代码并打开提交页）。', '浏览器提交');
+      if (action === '浏览器提交') await this.submitBrowser();
+    } finally {
+      this._submitBusy = false;
+      this._busyLabel = '';
+      this.updateStatusBar();
+      this.panel.post({ type: 'busy', busy: '' });
+    }
+    if (!outcome) return;
+
+    const verdictNames = { AC: 'Accepted（通过）', WA: 'Wrong Answer', TLE: 'Time Limit Exceeded', MLE: 'Memory Limit Exceeded', RE: 'Runtime Error', CE: 'Compile Error', OLE: 'Output Limit Exceeded', PE: 'Presentation Error', OTHERS: '其他错误', PENDING: '仍在评测' };
+    const resultName = outcome.done ? verdictNames[outcome.verdict] || outcome.verdictText || outcome.verdict : `还在评测中（${outcome.verdictText || '超时'}）`;
+    this.log(`判题结果（${label}${outcome.id ? ' #' + outcome.id : ''}）：${resultName}${outcome.submissionUrl ? ' ' + outcome.submissionUrl : ''}`);
+    if (outcome.compileError) this.log('编译诊断：\n' + outcome.compileError);
+
+    if (outcome.done && t.problem.id > 0) {
+      try {
+        this.store.recordRun({
+          problemId: t.problem.id,
+          title: t.problem.title,
+          verdict: outcome.verdict === 'AC' ? 'AC' : 'OTHERS',
+          passed: outcome.verdict === 'AC' ? 1 : 0,
+          total: 1,
+          timeMs: Number(outcome.timeMs) || 0,
+          language: t.language,
+        });
+        this.refreshTree();
+      } catch (error) {
+        this.log('记录 OJ 提交结果失败：' + error.message);
+      }
+    }
+    const linkHint = outcome.url || outcome.submissionUrl ? '（提交链接已写入输出面板）' : '';
+    if (outcome.timeout) {
+      vscode.window.showInformationMessage(`已提交到 ${label}${outcome.id ? '（#' + outcome.id + '）' : ''}，但等待评测超时：请稍后到 OJ 查看结果。`);
+      this.toast('warn', `已提交，等待评测超时：${outcome.verdictText || ''}`);
+    } else if (outcome.verdict === 'AC') {
+      vscode.window.showInformationMessage(`${label} 判题结果：Accepted（通过）🎉`);
+      this.toast('ok', `${label}：Accepted`);
+    } else {
+      vscode.window.showWarningMessage(`${label} 判题结果：${resultName}${outcome.compileError || outcome.verdict === 'CE' ? '（编译信息见输出面板）' : ''}${linkHint}`);
+      this.toast('warn', `${label}：${resultName}`);
+    }
+  }
+
   async cphSubmit() {
     const t = this.currentTarget;
     if (!t) {
@@ -831,14 +1001,8 @@ class Context {
     const code = await this.readSource(t.filePath);
     await vscode.env.clipboard.writeText(code);
     const url = String(t.problem.source_url || '');
-    let submitUrl = url;
-    let m;
-    if (/codeforces\.(?:com|ru)/i.test(url)) {
-      m = /\/(contest|gym)\/(\d+)/i.exec(url);
-      if (m) submitUrl = `https://codeforces.com/${m[1].toLowerCase()}/${m[2]}/submit`;
-    } else if ((m = /atcoder\.jp\/contests\/([^/?#]+)\/tasks\/([^/?#]+)/i.exec(url))) {
-      submitUrl = `https://atcoder.jp/contests/${m[1]}/tasks/${m[2]}/submit`;
-    }
+    const ref = ojCore.parseProblemUrl(url);
+    const submitUrl = ref ? ojCore.submitPageUrl(ref) : url;
     if (/^https?:\/\//i.test(submitUrl)) {
       await vscode.env.openExternal(vscode.Uri.parse(submitUrl));
       vscode.window.showInformationMessage('代码已复制到剪贴板，并已打开提交页：粘贴代码、选择语言后提交。');
@@ -852,36 +1016,38 @@ class Context {
   async crawlInteractive() {
     const input = await vscode.window.showInputBox({
       title: 'ATT · 爬取题目',
-      prompt: '粘贴 Codeforces 题目 / 比赛链接、洛谷题号（如 P1000）或题单链接；纯数字 = Codeforces 比赛 ID',
-      placeHolder: '例：https://codeforces.com/contest/2278/problem/A ｜ P1000 ｜ https://www.luogu.com.cn/training/123',
+      prompt: '粘贴题目 / 比赛链接，或输入简写：CF(2278 / cf:2278 / ps:题单)、洛谷(P1000 / ps:123)、AtCoder(at:abc402 或 at:abc402_a)、牛客(nc:16692 / nc:5657/A)、QOJ(qoj:9 / qojc:比赛ID)、HDU(hdu:1000)、VJudge(vj:CodeForces-1A)',
+      placeHolder: '例：https://atcoder.jp/contests/abc402/tasks/abc402_a ｜ nc:5657/A ｜ hdu:1000 ｜ qoj:9',
       ignoreFocusOut: true,
-      validateInput: (value) => (companionCore.parseCrawlInput(value) ? null : '无法识别：支持 Codeforces 题目/比赛链接、cf:2278、洛谷 P 题号、ps:123 题单'),
+      validateInput: (value) => (ojCore.parseCrawlInput(value) ? null : '无法识别：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的题目或比赛链接，以及 cf:/ps:/P1000/at:/nc:/qoj:/hdu:/vj: 简写'),
     });
     if (!input) return;
     await this.crawl(input);
   }
 
   async crawl(rawText) {
-    const plan = companionCore.parseCrawlInput(rawText);
+    const plan = ojCore.parseCrawlInput(rawText);
     if (!plan) {
-      vscode.window.showWarningMessage('无法识别输入：支持 Codeforces 题目/比赛链接、cf:比赛ID、洛谷题号（P1000）、ps:题单ID。AtCoder / 牛客 请使用 Competitive Companion。');
+      vscode.window.showWarningMessage('无法识别输入：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的链接，以及 cf:比赛ID、ps:题单ID、P1000、at:abc402、nc:16692、qoj:9、hdu:1000、vj:CodeForces-1A 等简写。');
       return;
     }
-    const labels = {
-      'cf-single': '正在抓取 Codeforces 题目…',
-      'cf-contest': '正在抓取 Codeforces 整场比赛…',
-      'lg-single': '正在抓取洛谷题目…',
-      'lg-set': '正在抓取洛谷题单…',
-    };
     let localized;
     let translateError = '';
     try {
-      localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: labels[plan.target], cancellable: false }, async (progress) => {
+      localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
         let raw;
         if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url);
         else if (plan.target === 'cf-contest') raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId);
         else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid);
-        else raw = await engine.luogu.crawlLuoguProblemSet(plan.psId);
+        else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId);
+        else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle({ contest: plan.contest, task: plan.task, url: plan.url });
+        else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest);
+        else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url);
+        else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie: await config.getSubmitCookie(this.ext, 'vjudge') });
+        else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId);
+        else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId);
+        else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid);
+        else throw new Error('不支持的抓取类型：' + plan.target);
 
         let result = raw;
         progress.report({ message: '正在转换为简体中文…' });
@@ -927,7 +1093,7 @@ class Context {
   }
 
   normalizeCrawled(problem) {
-    const { _cfInfo, _lgInfo, ...rest } = problem || {};
+    const { _cfInfo, _lgInfo, _ojInfo, descriptionIsNote, ...rest } = problem || {};
     const id = Number(rest.id);
     return { ...rest, id: Number.isSafeInteger(id) && id > 0 ? id : undefined };
   }
@@ -1031,7 +1197,7 @@ class Context {
       if (pick === '打开') await this.openProblem(problem.id);
     }
     const url = String(problem.source_url || '');
-    if (/codeforces\.(?:com|ru)|luogu\./i.test(url)) {
+    if (ojCore.parseProblemUrl(url)) {
       this.enrichProblem(problem.id, { notify: false })
         .then((ok) => {
           if (ok) this.log(`[Companion] 已自动补全题面：${problem.title}`);
@@ -1068,15 +1234,17 @@ class Context {
     if (!problem) throw new Error('题目不存在');
     const url = String(problem.source_url || '');
     if (!url) throw new Error('该题没有原题链接');
+    const ref = ojCore.parseProblemUrl(url);
+    if (!ref) throw new Error('无法识别原题链接（支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）：' + url);
     let crawled;
-    if (/codeforces\.(?:com|ru)/i.test(url)) {
-      crawled = await engine.codeforces.crawlCodeforcesSingle(url);
-    } else if (/luogu\./i.test(url)) {
-      const m = /luogu\.(?:com\.cn|com)\/problem\/([PU]?\d+)/i.exec(url);
-      if (!m) throw new Error('无法从链接识别洛谷题号');
-      crawled = await engine.luogu.crawlLuoguSingle(m[1]);
+    if (ref.oj === 'codeforces') {
+      crawled = await engine.codeforces.crawlCodeforcesSingle(ref.url);
+    } else if (ref.oj === 'luogu') {
+      crawled = await engine.luogu.crawlLuoguSingle(ref.pid);
     } else {
-      throw new Error('目前只支持 Codeforces / 洛谷 的题面抓取；AtCoder / 牛客 请使用 Competitive Companion 的样例，或手动粘贴题面到题目描述');
+      crawled = await engine.ojCrawlers.crawlUrl(ref.url, {
+        cookie: ref.oj === 'vjudge' ? await config.getSubmitCookie(this.ext, 'vjudge') : '',
+      });
     }
 
     let localized = crawled;

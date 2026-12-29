@@ -14,6 +14,8 @@ const codeforces = require('./services/codeforces');
 const luogu = require('./services/luogu');
 const kouhu = require('./services/kouhu');
 const testCases = require('./services/test-cases');
+const ojCrawlers = require('./services/oj-crawlers');
+const ojSubmit = require('./services/oj-submit');
 const { createTranslator } = require('./services/translator');
 
 const translator = createTranslator();
@@ -25,6 +27,8 @@ module.exports = {
   luogu,
   kouhu,
   testCases,
+  ojCrawlers,
+  ojSubmit,
   translator,
   createTranslator,
 };

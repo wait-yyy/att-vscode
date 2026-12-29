@@ -54,10 +54,17 @@ function registerCommands(ctx) {
     return ctx.cphSubmit();
   });
 
+  reg('att.submit', (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    return ctx.submitAuto();
+  });
+
   reg('att.submitBrowser', (arg) => {
     if (targetUri(arg)) ctx.ensureTargetFor(arg);
     return ctx.submitBrowser();
   });
+
+  reg('att.setCookies', (arg) => ctx.setCookiesInteractive(typeof arg === 'string' ? arg : ''));
 
   reg('att.ai.hint', async (arg) => {
     if (targetUri(arg)) ctx.ensureTargetFor(arg);

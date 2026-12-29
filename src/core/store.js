@@ -92,6 +92,9 @@ function sourceGroupOf(problem) {
   if (source === 'atcoder' || /atcoder\.jp/i.test(url)) return 'AtCoder';
   if (source === 'luogu' || /luogu\./i.test(url)) return '洛谷';
   if (source === 'nowcoder' || /nowcoder\.com/i.test(url)) return '牛客';
+  if (source === 'vjudge' || /vjudge\.net/i.test(url)) return 'VJudge';
+  if (source === 'qoj' || /qoj\.ac/i.test(url)) return 'QOJ';
+  if (source === 'hdu' || /hdu\.edu\.cn/i.test(url)) return 'HDU';
   if (source === 'import') return '导入';
   return '其他';
 }

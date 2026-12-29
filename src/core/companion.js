@@ -9,6 +9,9 @@ const PLATFORM_LABELS = {
   atcoder: 'AtCoder',
   luogu: '洛谷',
   nowcoder: '牛客',
+  vjudge: 'VJudge',
+  qoj: 'QOJ',
+  hdu: 'HDU',
   other: '其他',
 };
 
@@ -18,6 +21,9 @@ function detectPlatform(url) {
   if (/atcoder\.jp/i.test(text)) return 'atcoder';
   if (/luogu\.(com\.cn|com)/i.test(text)) return 'luogu';
   if (/nowcoder\.com/i.test(text)) return 'nowcoder';
+  if (/vjudge\.net/i.test(text)) return 'vjudge';
+  if (/qoj\.ac/i.test(text)) return 'qoj';
+  if (/hdu\.edu\.cn/i.test(text)) return 'hdu';
   return 'other';
 }
 
