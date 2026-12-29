@@ -37,18 +37,35 @@
 | Codeforces | ✅ | ✅ | 需要已登录的 Cookie；可能受 Cloudflare 风控影响（失败时可重试或改用 CPH 提交 / 浏览器提交） |
 | 洛谷 | ✅ | ✅ | Cookie 需含 `_uid` 与 `__client_id`；语言支持 C++ / C / Python / Java |
 | AtCoder | ✅（单题 / 整场） | ✅ | 需要 `REVEL_SESSION`；支持 C++ / C / Python / Java |
-| 牛客 | ✅ | ✅（C++） | 需要登录 Cookie；自动提交目前映射到 `ACM Clang18 C++23`，部分无权限题目无法抓取 |
+| 牛客 | ✅ | ✅ | 需含 `csrf_token`（HttpOnly）与 `NOWCODER*` 登录 Cookie；走新版判题接口（`gw-c` 换 token → `victorinox` 提交 / 轮询），支持 C / C++ / Python 3 / Java；部分无权限题目无法抓取 |
 | QOJ | ✅（单题 / 整场） | ✅ | 需要 `__Host-UOJSESSID`；部分题目题面为 PDF 时只给出下载链接；经系统 `curl` 通道绕过 Cloudflare |
 | HDU | ✅ | ✅ | Cookie 含 `PHPSESSID`，并在设置 `att.submit.hduUsername` 填 HDU 用户名用于查询状态；语言 C++ / C / Java |
 | VJudge | ✅（自动回源原站） | ❌ | 题面按 `平台-题号` 回源原站抓取（CodeForces / AtCoder / HDU / QOJ）；自动提交不可用，请用「浏览器提交」 |
 
-1. 在浏览器登录对应 OJ，按 F12 → Network → 任意请求 → Request Headers，复制整段 `Cookie`。
+**各平台需要的 Cookie（与提交 / 校验逻辑实际依赖一致，代码内置同一份说明：`src/engine/services/oj-login.js` 的 `COOKIE_GUIDE`）**
+
+| 平台 | 必需 Cookie | 可选 / 建议一并带上 | 手动获取要点 |
+| --- | --- | --- | --- |
+| Codeforces | `JSESSIONID`、`X-User-Sha1` | `39ce7`、`csrf_token` | 登录 `codeforces.com/enter` → F12 → Network → 刷新 → 点任意请求 → Request Headers 复制 Cookie 整行 |
+| 洛谷 | `_uid`、`__client_id` | `C3VK` | 登录后 F12 → Application → Storage → Cookies → `https://www.luogu.com.cn` 复制这两个值，或在 Network 复制整行 |
+| AtCoder | `REVEL_SESSION` | `REVEL_FLASH` | 登录后 F12 → Network → 刷新 → 任意请求 → 复制 Cookie 整行（`REVEL_SESSION` 是 HttpOnly，`document.cookie` 读不到） |
+| 牛客 | `csrf_token` | `NOWCODERUID`、`NOWCODERCLINETID`、`acw_tc`、`acw_sc__v2` | 登录 `ac.nowcoder.com` 后 F12 → Application → Cookies → `https://ac.nowcoder.com` 复制整行（或在 Network 复制整行）；缺 `csrf_token` 时只能抓题、无法自动提交 |
+| QOJ | `__Host-UOJSESSID` | — | 登录后 F12 → Network → 刷新 → 任意请求 → 复制 Cookie 整行 |
+| HDU | `PHPSESSID` | — | 登录后复制整行；并在设置 `att.submit.hduUsername` 填 HDU 用户名（浏览器登录会自动读取并填入） |
+| VJudge | `JSESSIONID` | — | 登录后复制整行（仅用于抓取需要登录的题面，不支持自动提交） |
+
+> 拿不到或不想手动复制时，直接使用**浏览器登录**：打开独立窗口正常登录（密码 / 验证码 / 扫码 / 第三方均可），扩展通过调试协议读取该窗口的**全部 Cookie（包含 HttpOnly 的 `csrf_token`、`_uid` 等）**并校验保存。账号管理中的「需要哪些 Cookie / 如何获取」会弹出对应平台的完整说明（必需 / 可选名称 + 分步获取方法 + 注意事项），同时写入 ATT 输出日志；粘贴 Cookie 的输入框标题、占位符与校验失败提示也会列出必需名称与缺失项。
+
+1. 在浏览器登录对应 OJ，按 F12 → Network → 任意请求 → Request Headers，复制整段 `Cookie`（必需名称见上表）。
 2. VS Code 命令面板运行「ATT: 设置 OJ 登录 Cookie」（或侧边栏题库标题栏的账号图标 /「ATT: 账号与登录管理」），选择平台后选择：
-   - **账号密码登录**：输入用户名密码，扩展按平台自动完成表单登录并换取 Cookie（支持 Codeforces、AtCoder、QOJ、HDU、VJudge）；遇到 Cloudflare / 风控会提示改用浏览器 Cookie。洛谷、牛客不支持表单登录，请用浏览器登录后粘贴 Cookie。
-   - **粘贴浏览器 Cookie**：输入备注名（可留空）后粘贴整段 Cookie；留空 Cookie 可清除当前账号 Cookie。
+   - **浏览器登录（自动获取 Cookie，推荐）**：用本机 Edge / Chrome 独立窗口登录，自动抓取完整 Cookie 并校验保存（所有平台通用，含牛客 / 洛谷）。
+   - **账号密码登录**：输入用户名密码，扩展按平台自动完成表单登录并换取 Cookie（支持 Codeforces、AtCoder、QOJ、HDU、VJudge）；遇到 Cloudflare / 风控会提示改用浏览器登录或粘贴 Cookie。洛谷、牛客不支持表单登录。
+   - **粘贴浏览器 Cookie**：粘贴整段 Cookie 后会立即请求站点校验；若缺少必需 Cookie（如牛客缺 `csrf_token`、洛谷缺 `_uid` / `__client_id`）会直接判定无效并列出缺失项，可「重新粘贴 / 查看需要哪些 Cookie / 浏览器登录 / 仍然保存」；留空 Cookie 可清除当前账号 Cookie。
+   - **查看需要哪些 Cookie / 如何获取**：弹出该平台的精确 Cookie 名称与手动步骤。
    - **切换已保存账号 / 删除已保存账号 / 清除旧版 Cookie**：每个 OJ 可保存多个账号，切换后提交与爬取立即使用当前账号。
-3. 打开题目后按 `Ctrl+Alt+Enter`（或点面板上的「提交判题」），扩展会自动提交并轮询判题结果；最终结果（Accepted / Wrong Answer / TLE / RE / CE…）弹窗提示并写入「输出」面板的 ATT 日志，CE 时编译信息也在日志中。
+3. 打开题目后按 `Ctrl+Alt+Enter`（或点面板上的「提交判题」/ 测试侧边栏「提交代码」），扩展会自动提交并轮询判题结果；最终结果（Accepted / Wrong Answer / TLE / RE / CE…）弹窗提示并写入「输出」面板的 ATT 日志，CE 时编译信息也在日志中。
 4. 保存的账号与密码存在 VS Code 安全存储（SecretStorage）中：`att.submit.autoLogin`（默认开启）表示没有 Cookie 时用当前账号自动登录后提交；`att.account.rememberPassword`（默认开启）表示记住密码用于自动重新登录，关闭后仅保存 Cookie。设置面板「提交与账号」分区可查看每个 OJ 已保存的账号、当前账号与是否有 Cookie。
+5. **任何等待都有上限、不会卡住**：浏览器登录最多等待 `att.login.timeoutSec`（默认 300 秒，设置面板可调，范围 30–1800），超时自动关闭登录窗口并提示「再试一次 / 粘贴 Cookie / 浏览器提交」；账号校验硬超时 12–15 秒；启动浏览器 20 秒、CDP 请求 8 秒；提交轮询受 `att.submit.pollTimeoutSec` 限制。关闭浏览器窗口或点「取消」会立即结束并回到可用状态。
 
 ### 2. 界面布局
 
@@ -83,7 +100,8 @@
   - `att.tests.autoRunOnSave`（默认关闭）：保存当前题目源文件时自动运行全部测试。
 - **登录与提交通解（浏览器登录）**——牛客、洛谷等有验证码 / 扫码 / SSO、无法用账号密码接口登录的站点也能自动交题：
   - **浏览器登录（推荐）**：命令「ATT: 浏览器登录 OJ（自动获取 Cookie）」（`att.login.browser`）或账号管理首项。用本机 Edge / Chrome 以**独立配置目录**打开登录窗口，你按平时的方式完成密码 / 验证码 / 扫码 / 第三方登录；扩展通过 Chrome DevTools Protocol 读取该窗口的**完整 Cookie（含 HttpOnly 的 `csrf_token` 等）**，再用各 OJ 的校验接口确认已登录后保存到 SecretStorage。不破解验证码、不读取你日常浏览器的数据。
-  - **登录态校验**：账号管理里「粘贴浏览器 Cookie」或浏览器登录成功后都会调用 `verifyLogin` 实际请求站点确认有效；被风控拦截无法判定时，结合浏览器页面是否已离开登录页做兜底判断。
+  - **登录态校验**：账号管理里「粘贴浏览器 Cookie」或浏览器登录成功后都会调用 `verifyLogin` 实际请求站点确认有效（硬超时 12–15 秒，绝不悬挂）；被风控拦截无法判定时，结合浏览器页面是否已离开登录页做兜底判断。粘贴 cookie 缺 `csrf_token`（牛客）或 `_uid` / `__client_id`（洛谷）直接判定无效并列出缺失名称。
+  - **需要的 Cookie 说清楚**：每个平台必需 / 可选的 Cookie 名称与手动获取步骤内置在 `COOKIE_GUIDE`，可在账号管理「需要哪些 Cookie / 如何获取」、登录方式选择、粘贴输入框标题与占位符、校验失败提示中看到；浏览器登录成功会报告「已保存 N 个 Cookie，关键 Cookie 已齐全（…）」或指出缺失项。
   - **提交失败不再卡死**：提交缺少 Cookie 时弹出统一的登录选择（浏览器登录 / 账号密码（支持的平台）/ 粘贴 Cookie / 浏览器提交跳过登录）；提交或轮询中检测到登录失效（`auth` 错误或「登录已失效 / 未登录 / csrf_token」等提示）会引导「重新登录并重试」；其它失败给出「重试 / 重新登录 / 浏览器提交」；所有失败路径都能回到可用状态，不会再出现「登录失败后无路可走」。
   - **牛客交题升级**：改用牛客新版判题接口（`gw-c` 换 access token → `victorinox` 提交 / 轮询），支持 C / C++ / Python 3 / Java；旧接口保留为轮询回退；判题结果文本支持中文（答案正确 / 答案错误 / 运行超时等）。
 - **运行全部 / 运行单个**：`Ctrl+Alt+R`（macOS `Cmd+Alt+R`）、测试侧边栏的「运行全部」与卡片「运行」、面板主按钮、编辑器 CodeLens「运行测试(n)」。
@@ -148,7 +166,7 @@
 
 ## 快速开始
 
-1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.2.0.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
+1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.2.1.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
 2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
 3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板；写代码后按 `Ctrl+Alt+R` 运行测试，测试点在左侧「测试」侧边栏里编辑与运行。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
@@ -323,7 +341,9 @@
 - 题面自动翻译优先调用 AI，未配置 AI 或 AI 失败时走免费翻译；免费引擎可能因 OJ / 翻译服务限流或改版失效，此时在面板「AI 助手」中翻译题面或配置 AI Key 即可。
 - 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时优先用「浏览器登录」重新获取完整 Cookie 并重试，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
 - 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口。
-- 自动提交缺少 Cookie 时会统一弹出登录方式选择（浏览器登录 / 账号密码 / 粘贴 Cookie / 浏览器提交）；提交或轮询中遇到登录失效会提示「重新登录并重试」，其它失败可「重试 / 重新登录 / 浏览器提交」。测试侧边栏工具栏也有「提交代码」按钮。`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录（浏览器登录 / 校验成功时会自动填入）。
+- 自动提交缺少 Cookie 时会统一弹出登录方式选择（浏览器登录 / 账号密码 / 粘贴 Cookie / 查看需要哪些 Cookie / 浏览器提交）；提交或轮询中遇到登录失效会提示「重新登录并重试」，其它失败可「重试 / 重新登录 / 浏览器提交」。测试侧边栏工具栏也有「提交代码」按钮。`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录（浏览器登录 / 校验成功时会自动填入）。
+- 各平台必需 Cookie 与手动获取方法见上文「各平台需要的 Cookie」表；若缺少必需 Cookie（如牛客缺 `csrf_token`、洛谷缺 `_uid` / `__client_id`），粘贴时会直接判无效并提示缺失项，不会保存后才在提交时才发现。
+- 登录 / 校验的所有等待都有硬上限：浏览器登录按 `att.login.timeoutSec`（默认 300 秒，范围 30–1800）超时自动关闭窗口并返回，账号校验 12–15 秒超时返回「无法判定」，启动浏览器 20 秒、CDP 调用 8 秒超时；取消或关闭窗口立即返回。不会出现流程一直卡住的情况。
 - 提示：样例解析已尽可能覆盖各 OJ 的多组样例与换行格式，但若某 OJ 改版导致样例缺失，可在测试侧边栏手动补充，或使用「重新抓取当前题面」。
 - 需要本机安装对应编译器/解释器；Java 需要 `javac` 与 `java` 均在 `PATH`。
 - 扩展激活时会启动本地 HTTP 接收器（默认仅绑定 `127.0.0.1:27121`），如与其他使用 27121 端口的工具（如 CPH 本体）冲突，请只保留其一或修改 `att.companion.port`。
@@ -335,7 +355,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（120 个用例：核心判题、多 OJ 爬虫与样例、登录接口与浏览器登录、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（126 个用例：核心判题、多 OJ 爬虫与样例、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

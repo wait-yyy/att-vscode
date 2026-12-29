@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.2.1] — 2026-12-30
+
+### 新增
+
+- **各平台「需要哪些 Cookie、怎么获取」精确说明（`COOKIE_GUIDE`）**：按提交 / 校验逻辑实际依赖，列出 7 个平台的 Cookie 域名、必需 Cookie 名称、可选 Cookie 名称、逐步手动获取方法与注意事项：
+  - Codeforces：`JSESSIONID`、`X-User-Sha1`（可选 `39ce7`、`csrf_token`）
+  - 洛谷：`_uid`、`__client_id`（可选 `C3VK`）
+  - AtCoder：`REVEL_SESSION`（可选 `REVEL_FLASH`）
+  - 牛客：`csrf_token`（可选 `NOWCODERUID`、`NOWCODERCLINETID`、`acw_tc`、`acw_sc__v2`）
+  - QOJ：`__Host-UOJSESSID`；HDU：`PHPSESSID`；VJudge：`JSESSIONID`
+- **账号管理新增「需要哪些 Cookie / 如何获取」**：弹窗展示完整说明（必需 / 可选名称 + F12 获取步骤 + 说明），同时写入 ATT 输出日志；可直接从弹窗进入「浏览器登录」或「粘贴 Cookie」。
+- **界面提示处处带 Cookie 要求**：登录方式选择（`ensureLoggedIn`）、浏览器登录平台选择、粘贴 Cookie 输入框标题 / 占位符 / 提示、校验失败弹窗（新增「查看需要哪些 Cookie」按钮）都会写明必需 Cookie 名称；浏览器登录成功与粘贴保存后会报告「共 N 个 Cookie、关键 Cookie 已齐全」或指出缺失项。
+- **`verifyLogin` 识别关键 Cookie 缺失**：牛客缺 `csrf_token`、洛谷缺 `_uid` / `__client_id` 时直接判定无效并返回 `missing` 列表与获取方法提示；其它平台校验通过但缺关键 Cookie 时在消息中警告；校验结果附带 `missing` 与 `cookieCount`。
+
+### 改进
+
+- **所有登录等待都有硬超时、不会卡住**：
+  - 浏览器登录等待受 `att.login.timeoutSec`（默认 300 秒，界面进度实时显示「已等待 Xs / 剩余 Ys」）与总硬超时（`timeoutMs + 25 秒`）保护，超时自动关闭登录窗口并提示「再等一次 / 粘贴 Cookie / 浏览器提交」；关闭窗口或点「取消」立即返回。
+  - `waitForLogin` 内每次 `verify` 校验（15 秒）、`urlCheck`（5 秒）、读取 Cookie（9 秒）都有独立超时；即使校验请求永不返回，也会按 `timeoutMs` 结束并返回 `timeout`，不会无限等待。
+  - `verifyLogin` 新增硬超时（默认 15 秒，`options.timeoutMs` 可调），底层请求挂起时返回 `{ ok: null, timeout: true }`；粘贴 Cookie 校验使用 12 秒超时。
+  - 启动浏览器 20 秒、CDP 请求 8 秒超时保持不变。
+- 新增 `browser-login.withTimeout` 工具函数（导出并单测）。
+
+### 测试
+
+- 新增 6 个用例（共 126 个）：`withTimeout`、`waitForLogin` 在 verify / urlCheck 永久挂起时按超时返回、`verifyLogin` 超时返回 `ok:null`、`cookieGuide` / `missingCookies` / `describeCookieCoverage` / `formatCookieGuide`、必需 Cookie 缺失直接判失败。
+- 真实本机 Edge 探针验证：启动浏览器后等待 2 秒超时约 2.7 秒内返回并关闭窗口。
+
 ## [1.2.0] — 2026-12-30
 
 ### 新增

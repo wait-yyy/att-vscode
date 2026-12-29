@@ -1253,29 +1253,33 @@ class Context {
       return false;
     }
     this._loginBrowser = session;
+    const totalSec = Math.max(1, Math.round(timeoutMs / 1000));
     let result = null;
     try {
-      result = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `请在打开的浏览器窗口登录 ${label}`, cancellable: true },
-        async (progress, token) => {
-          progress.report({ message: '登录成功后会自动保存 Cookie；关闭浏览器窗口或点取消可中止' });
-          const heartbeat = setInterval(() => {
-            if (!token.isCancellationRequested) progress.report({ message: '等待登录完成…' });
-          }, 12000);
-          try {
-            return await browserLogin.waitForLogin(session, {
+      result = await browserLogin.withTimeout(
+        vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: `请在打开的浏览器窗口登录 ${label}`, cancellable: true },
+          async (progress, token) => {
+            progress.report({ message: `登录成功后自动保存 Cookie；${totalSec} 秒内未完成会自动退出；关闭浏览器窗口或点「取消」立即中止` });
+            return browserLogin.waitForLogin(session, {
               domain: meta.cookieDomain || meta.domain || '',
               timeoutMs,
               intervalMs: 1200,
               verifyEveryMs: 2400,
               isCancelled: () => token.isCancellationRequested,
               urlCheck: (active) => this.browserLoginUrlLooksDone(active, meta),
-              verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie),
+              verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
+              onTick: (tick) => {
+                if (token.isCancellationRequested) return;
+                const elapsed = Math.max(0, Math.round((tick && tick.elapsedMs ? tick.elapsedMs : 0) / 1000));
+                const left = Math.max(0, totalSec - elapsed);
+                progress.report({ message: `等待登录完成…已等待 ${elapsed}s / 剩余 ${left}s（关闭窗口或点「取消」可中止）` });
+              },
             });
-          } finally {
-            clearInterval(heartbeat);
-          }
-        },
+          },
+        ),
+        timeoutMs + 25000,
+        { ok: false, timeout: true, message: `等待登录超时（已超过 ${totalSec} 秒）` },
       );
     } finally {
       this._loginBrowser = null;
@@ -1292,7 +1296,7 @@ class Context {
           : result && result.closed
             ? '浏览器窗口已关闭，未检测到登录完成'
             : result && result.timeout
-              ? '等待登录超时'
+              ? `等待登录超时（已超过 ${totalSec} 秒），登录窗口已自动关闭`
               : '未获取到有效登录状态';
       this.log(`${label} 浏览器登录未完成：${reason}`);
       if (silent) return false;
@@ -1316,10 +1320,17 @@ class Context {
         this.log('保存 HDU 用户名设置失败：' + (error && error.message ? error.message : error));
       }
     }
-    this.log(`浏览器登录 ${label} 成功，已保存账号「${account.username}」的 Cookie（${verify.inferred ? '根据页面跳转推断' : '已校验'}）`);
-    vscode.window.showInformationMessage(
-      `已通过浏览器登录 ${label}${verify.username ? '（' + verify.username + '）' : ''}，完整 Cookie 已保存到账号「${account.username}」。`,
-    );
+    const coverage = engine.ojLogin.describeCookieCoverage(oj, result.cookie);
+    const guide = engine.ojLogin.cookieGuide(oj);
+    const keyNote = guide.required.length
+      ? coverage.missing.length
+        ? `；但缺少关键 Cookie：${coverage.missing.join('、')}（可能导致提交失败，可重新浏览器登录）`
+        : `；关键 Cookie 已齐全（${coverage.present.join('、')}）`
+      : '';
+    this.log(`浏览器登录 ${label} 成功，已保存账号「${account.username}」的 Cookie：共 ${coverage.total} 个${keyNote}（${verify.inferred ? '根据页面跳转推断' : '已校验'}）`);
+    const doneMessage = `已通过浏览器登录 ${label}${verify.username ? '（' + verify.username + '）' : ''}，已保存 ${coverage.total} 个 Cookie 到账号「${account.username}」${keyNote}。`;
+    if (coverage.missing.length) vscode.window.showWarningMessage(doneMessage);
+    else vscode.window.showInformationMessage(doneMessage);
     this.pushState();
     if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     return true;
@@ -1346,19 +1357,40 @@ class Context {
   async ensureLoggedIn(oj, options = {}) {
     const label = ojCore.ojLabel(oj);
     const meta = engine.ojLogin.loginMeta(oj);
+    const guide = engine.ojLogin.cookieGuide(oj);
+    const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
+    const waitSec = Math.max(30, Number(config.loginSettings().timeoutSec) || 300);
     let reason = options.reason || `需要登录 ${label} 才能继续自动提交`;
     for (let round = 0; round < 10; round++) {
       const items = [
-        { label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: '打开独立浏览器窗口，扫码 / 验证码 / 密码登录均可；成功后自动保存完整 Cookie（通用于所有 OJ）', value: 'browser' },
+        {
+          label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）',
+          description: `打开独立浏览器窗口，扫码 / 验证码 / 密码登录均可；自动获取全部 Cookie（含 HttpOnly），${waitSec} 秒内未完成会自动退出`,
+          value: 'browser',
+        },
       ];
       if (engine.ojLogin.supportsPasswordLogin(oj)) {
         items.push({ label: '$(sign-in) 账号密码登录', description: meta.hint, value: 'password' });
       }
-      items.push({ label: '$(key) 粘贴浏览器 Cookie', description: '手动从浏览器复制整段 Cookie（会自动校验是否有效）', value: 'paste' });
+      items.push({
+        label: '$(key) 粘贴浏览器 Cookie',
+        description: `手动复制整段 Cookie（必需：${requiredText}），粘贴后立即校验`,
+        value: 'paste',
+      });
+      items.push({
+        label: '$(question) 查看需要哪些 Cookie / 如何获取',
+        description: `${label}：必需 ${requiredText}${guide.optional.length ? '；可选 ' + guide.optional.join('、') : ''}`,
+        value: 'help',
+      });
       items.push({ label: '$(link-external) 浏览器提交（跳过登录）', description: '复制代码并打开 OJ 提交页，手动粘贴提交', value: 'browserSubmit' });
       const pick = await vscode.window.showQuickPick(items, { title: `${label} · 登录`, placeHolder: reason, ignoreFocusOut: true });
       if (!pick) return { cancelled: true };
       if (pick.value === 'browserSubmit') return { browserSubmit: true };
+      if (pick.value === 'help') {
+        await this.showCookieGuide(oj);
+        reason = `已查看 ${label} 的 Cookie 说明，请选择登录方式`;
+        continue;
+      }
       let ok = false;
       if (pick.value === 'browser') ok = await this.browserLoginInteractive(oj, { silent: true });
       else if (pick.value === 'password') ok = await this.loginWithPasswordInteractive(oj, '', { silent: true });
@@ -1375,16 +1407,35 @@ class Context {
     return { cancelled: true };
   }
 
+  /** 展示某平台需要的 Cookie 名称与手动获取步骤（弹窗 + 输出日志）。 */
+  async showCookieGuide(oj) {
+    const guide = engine.ojLogin.cookieGuide(oj);
+    const detail = engine.ojLogin.formatCookieGuide(oj);
+    this.log(`【${guide.label} Cookie 说明】\n${detail}`);
+    const pick = await vscode.window.showInformationMessage(
+      `${guide.label} 需要的 Cookie 与获取方法`,
+      { modal: true, detail },
+      '浏览器登录（推荐）',
+      '粘贴 Cookie',
+    );
+    if (pick === '浏览器登录（推荐）') return this.browserLoginInteractive(oj);
+    if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
+    return false;
+  }
+
   /** 命令入口：浏览器登录 OJ（可先选平台）。 */
   async browserLoginCommand(preselectedOj) {
     let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
     if (!oj) {
       const pick = await vscode.window.showQuickPick(
-        ojCore.OJ_ORDER.map((id) => ({
-          label: ojCore.ojLabel(id),
-          description: engine.ojLogin.supportsPasswordLogin(id) ? '浏览器登录 / 账号密码登录' : '浏览器登录（自动获取 Cookie）',
-          oj: id,
-        })),
+        ojCore.OJ_ORDER.map((id) => {
+          const g = engine.ojLogin.cookieGuide(id);
+          return {
+            label: ojCore.ojLabel(id),
+            description: `必需 Cookie：${g.required.length ? g.required.join('、') : '完整 Cookie'}（浏览器登录自动获取）`,
+            oj: id,
+          };
+        }),
         { title: 'ATT · 浏览器登录 OJ', placeHolder: '选择要登录的平台：打开独立浏览器窗口完成登录后自动保存 Cookie' },
       );
       if (!pick) return;
@@ -1466,21 +1517,14 @@ class Context {
   async pasteCookieInteractive(oj, options = {}) {
     const label = ojCore.ojLabel(oj);
     const silent = !!options.silent;
-    const hints = {
-      codeforces: '需包含 JSESSIONID 等已登录会话 Cookie（更推荐直接用「浏览器登录」自动获取）',
-      luogu: '需包含 _uid 与 __client_id（更推荐直接用「浏览器登录」自动获取）',
-      atcoder: '需包含 REVEL_SESSION',
-      nowcoder: '需包含 csrf_token 与 NOWCODER* 等完整 Cookie（更推荐直接用「浏览器登录」自动获取）',
-      qoj: '需包含 __Host-UOJSESSID',
-      hdu: '需包含 PHPSESSID；并在设置中填 HDU 用户名（登录后会自动填入）',
-      vjudge: '可选：用于抓取需要登录的 VJudge 题面（不支持自动提交）',
-    };
+    const guide = engine.ojLogin.cookieGuide(oj);
+    const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
     const accounts = await config.getAccountsFor(this.ext, oj);
     const active = await config.getActiveAccount(this.ext, oj);
     const value = await vscode.window.showInputBox({
-      title: `粘贴 ${label} 登录 Cookie`,
-      prompt: `从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。推荐直接用「浏览器登录」自动获取；留空并回车可清除当前账号 Cookie。`,
-      placeHolder: 'name1=value1; name2=value2; …',
+      title: `粘贴 ${label} 登录 Cookie（必需：${requiredText}）`,
+      prompt: `打开 ${guide.domain || label} 后按 F12 → Network → 任意请求 → Request Headers → 复制 Cookie 整行（需含 ${requiredText}）；推荐直接用「浏览器登录」自动获取。留空并回车可清除当前账号 Cookie。`,
+      placeHolder: `例如：${guide.required.length ? guide.required.map((name) => name + '=...').join('; ') : 'name1=value1; name2=value2'}`,
       password: true,
       ignoreFocusOut: true,
     });
@@ -1502,24 +1546,32 @@ class Context {
     let verified = null;
     try {
       verified = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在校验 ${label} Cookie…`, cancellable: false }, () =>
-        engine.ojLogin.verifyLogin(oj, cookie),
+        engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
       );
     } catch (_) {
       verified = null;
     }
+    const missing = verified && Array.isArray(verified.missing) ? verified.missing : engine.ojLogin.missingCookies(oj, cookie);
     const verifyNote = !verified
       ? '未校验'
       : verified.ok === true
         ? '有效'
         : verified.ok === false
           ? '无效：' + (verified.message || '不是登录态')
-          : '无法判定：' + (verified.message || '站点风控拦截');
-    this.log(`校验 ${label} Cookie：${verifyNote}`);
+          : (verified.timeout ? '校验超时：' : '无法判定：') + (verified.message || '站点风控拦截');
+    this.log(`校验 ${label} Cookie：${verifyNote}${missing.length ? `（缺少关键 Cookie：${missing.join('、')}）` : ''}`);
 
     if (verified && verified.ok === false) {
       if (silent) return false;
-      const pick = await vscode.window.showWarningMessage(`粘贴的 ${label} Cookie 校验未通过：${verified.message || '不是有效登录态'}`, '重新粘贴', '浏览器登录', '仍然保存');
+      const pick = await vscode.window.showWarningMessage(
+        `粘贴的 ${label} Cookie 校验未通过：${verified.message || '不是有效登录态'}`,
+        '重新粘贴',
+        '查看需要哪些 Cookie',
+        '浏览器登录',
+        '仍然保存',
+      );
       if (pick === '重新粘贴') return this.pasteCookieInteractive(oj, options);
+      if (pick === '查看需要哪些 Cookie') return this.showCookieGuide(oj);
       if (pick === '浏览器登录') return this.browserLoginInteractive(oj);
       if (pick !== '仍然保存') return false;
     }
@@ -1545,9 +1597,26 @@ class Context {
         await config.cfg().update('submit.hduUsername', verified.username, vscode.ConfigurationTarget.Global);
       } catch (_) {}
     }
-    const note = verified && verified.ok === true ? '（已校验有效）' : verified && verified.ok === null ? '（站点风控拦截，暂时无法校验）' : '';
-    this.log(`已保存 ${label} Cookie 到账号「${account.username}」${note}`);
-    vscode.window.showInformationMessage(`已保存 ${label} Cookie 到账号「${account.username}」并设为当前账号${note}（仅存于 VS Code 安全存储）。`);
+    const note =
+      verified && verified.ok === true
+        ? '（已校验有效）'
+        : verified && verified.ok === null
+          ? verified.timeout
+            ? '（校验超时，暂时无法判定）'
+            : '（站点风控拦截，暂时无法校验）'
+          : '';
+    const missingNote = missing.length
+      ? `；注意：缺少关键 Cookie ${missing.join('、')}，提交可能失败（请重新登录或使用「浏览器登录」）`
+      : '';
+    this.log(`已保存 ${label} Cookie 到账号「${account.username}」${note}${missingNote}`);
+    const savedMessage = `已保存 ${label} Cookie 到账号「${account.username}」并设为当前账号${note}${missingNote}（仅存于 VS Code 安全存储）。`;
+    if (missing.length && !(verified && verified.ok === false)) {
+      const pick = await vscode.window.showWarningMessage(savedMessage, '查看需要哪些 Cookie', '浏览器登录');
+      if (pick === '查看需要哪些 Cookie') return this.showCookieGuide(oj);
+      if (pick === '浏览器登录') return this.browserLoginInteractive(oj);
+    } else {
+      vscode.window.showInformationMessage(savedMessage);
+    }
     if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     this.pushState();
     return true;
@@ -1560,13 +1629,24 @@ class Context {
     const active = await config.getActiveAccount(this.ext, oj);
     const legacyCookie = (await config.getSubmitCookies(this.ext))[oj] || '';
     const items = [];
+    const guide = engine.ojLogin.cookieGuide(oj);
+    const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
     items.push({ label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: `打开本机浏览器登录 ${label}，自动抓取全部 Cookie（含 HttpOnly），无需手动复制`, action: 'browserLogin' });
     if (engine.ojLogin.supportsPasswordLogin(oj)) {
       items.push({ label: '$(sign-in) 账号密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'login' });
     } else {
       items.push({ label: '$(info) 该平台不支持账号密码直连', description: engine.ojLogin.loginMeta(oj).hint, action: 'hint' });
     }
-    items.push({ label: '$(key) 粘贴浏览器 Cookie', description: active && active.cookie ? `当前账号「${active.username || active.id}」已保存 Cookie（可替换或清除）` : '从浏览器复制 Cookie 保存为本地账号', action: 'paste' });
+    items.push({
+      label: '$(key) 粘贴浏览器 Cookie',
+      description: `必需：${requiredText}${active && active.cookie ? `；当前账号「${active.username || active.id}」已保存 Cookie（可替换或清除）` : '；从浏览器复制 Cookie 保存为本地账号'}`,
+      action: 'paste',
+    });
+    items.push({
+      label: '$(question) 需要哪些 Cookie / 如何获取',
+      description: `查看 ${label} 的必需 / 可选 Cookie 名称与手动复制步骤（推荐浏览器登录自动获取）`,
+      action: 'cookieHelp',
+    });
     if (accounts.length) {
       items.push({ label: `$(account) 切换已保存账号（${accounts.length}）`, description: active ? `当前：${active.username || active.id}` : '选择要使用的账号', action: 'switch' });
       if (active) items.push({ label: '$(circle-slash) 清除当前账号 Cookie', description: active.username || active.id, action: 'clear' });
@@ -1579,9 +1659,14 @@ class Context {
       await this.browserLoginInteractive(oj);
       return;
     }
+    if (pick.action === 'cookieHelp') {
+      await this.showCookieGuide(oj);
+      return;
+    }
     if (pick.action === 'hint') {
-      const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '浏览器登录', '粘贴 Cookie');
-      if (again === '浏览器登录') await this.browserLoginInteractive(oj);
+      const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '查看需要哪些 Cookie', '浏览器登录', '粘贴 Cookie');
+      if (again === '查看需要哪些 Cookie') await this.showCookieGuide(oj);
+      else if (again === '浏览器登录') await this.browserLoginInteractive(oj);
       else if (again === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
       return;
     }

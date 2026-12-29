@@ -207,6 +207,66 @@ test('waitForLogin：风控且页面仍在登录页时不误判成功', async ()
   assert.equal(res.timeout, true);
 });
 
+test('withTimeout：按时返回、超时/失败用 fallback 兜底', async () => {
+  assert.equal(await browserLogin.withTimeout(Promise.resolve('ok'), 200, 'fallback'), 'ok');
+  const started = Date.now();
+  const timed = await browserLogin.withTimeout(new Promise(() => {}), 40, { ok: null, timeout: true });
+  assert.deepEqual(timed, { ok: null, timeout: true });
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(await browserLogin.withTimeout(Promise.reject(new Error('x')), 200, 'fb'), 'fb');
+  assert.equal(await browserLogin.withTimeout(new Promise(() => {}), 40, () => 'lazy'), 'lazy');
+});
+
+test('waitForLogin：verify 永久挂起时仍按超时返回（不卡住）', async () => {
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => [{ name: 'REVEL_SESSION', value: 's1', domain: '.atcoder.jp' }],
+  };
+  const started = Date.now();
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'atcoder.jp',
+    intervalMs: 5,
+    verifyEveryMs: 30,
+    verifyTimeoutMs: 25,
+    timeoutMs: 140,
+    sleepFn: (ms) => sleep(ms),
+    verify: () => new Promise(() => {}),
+    urlCheck: () => new Promise(() => {}),
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(res.ok, false);
+  assert.equal(res.timeout, true);
+  assert.ok(elapsed < 3000, `等待应在有限时间内结束，实际 ${elapsed}ms`);
+});
+
+test('waitForLogin：urlCheck 挂起时不阻塞且不误判成功', async () => {
+  let fetchCount = 0;
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => {
+      fetchCount++;
+      return [
+        { name: 'A', value: String(fetchCount), domain: '.nowcoder.com' },
+      ];
+    },
+  };
+  const started = Date.now();
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'nowcoder.com',
+    intervalMs: 5,
+    verifyEveryMs: 10,
+    urlCheckTimeoutMs: 20,
+    timeoutMs: 160,
+    sleepFn: (ms) => sleep(ms),
+    verify: async () => ({ ok: null, message: '风控拦截' }),
+    urlCheck: () => new Promise(() => {}),
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.timeout, true);
+  assert.ok(Date.now() - started < 3000);
+  assert.ok(fetchCount >= 2);
+});
+
 test('launchLoginBrowser：缺少浏览器或等待调试端口超时给出明确错误码', async () => {
   await assert.rejects(
     () =>

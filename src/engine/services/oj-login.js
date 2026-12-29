@@ -298,6 +298,154 @@ const LOGIN_HANDLERS = {
   vjudge: loginVjudge,
 };
 
+// ===== 各平台需要的 Cookie 与获取说明（与提交 / 校验逻辑实际依赖一致） =====
+
+const BROWSER_LOGIN_NOTE =
+  '推荐用「浏览器登录」：打开独立浏览器窗口完成登录后自动抓取全部 Cookie（包括 HttpOnly，例如牛客的 csrf_token），无需手动复制';
+
+/**
+ * 每个平台：Cookie 域名、必需 Cookie 名、可选 Cookie 名、手动获取步骤、注意事项。
+ * required 与下方提交逻辑 / verifyLogin 的硬性校验一一对应。
+ */
+const COOKIE_GUIDE = {
+  codeforces: {
+    domain: 'codeforces.com',
+    required: ['JSESSIONID', 'X-User-Sha1'],
+    optional: ['39ce7', 'csrf_token'],
+    steps: [
+      '打开 https://codeforces.com/enter 并完成登录；',
+      '按 F12 打开开发者工具 → Network（网络）→ 刷新页面；',
+      '点任意 codeforces.com 请求 → Request Headers → 复制 Cookie 整行（至少含 JSESSIONID、X-User-Sha1）；',
+      '粘贴到「粘贴浏览器 Cookie」，或直接使用「浏览器登录」自动获取。',
+    ],
+    note: 'Cloudflare 风控（HTTP 403）时在线校验无法判定，以「浏览器登录」窗口离开登录页且 Cookie 变化为准；提交用的 csrf_token 由扩展自动从提交页获取。',
+  },
+  luogu: {
+    domain: 'luogu.com.cn',
+    required: ['_uid', '__client_id'],
+    optional: ['C3VK'],
+    steps: [
+      '打开 https://www.luogu.com.cn/auth/login 并完成登录（可能需要验证码 / 手机验证）；',
+      '按 F12 → Application（应用）→ Storage → Cookies → https://www.luogu.com.cn；',
+      '复制 _uid 与 __client_id 两个值，拼成 _uid=...; __client_id=...；',
+      '或在 Network 里点任意请求，复制 Request Headers 中完整的 Cookie 行。',
+    ],
+    note: '提交代码硬性依赖 _uid 与 __client_id，缺少任何一个都会直接失败；过期后请重新登录。',
+  },
+  atcoder: {
+    domain: 'atcoder.jp',
+    required: ['REVEL_SESSION'],
+    optional: ['REVEL_FLASH'],
+    steps: [
+      '打开 https://atcoder.jp/login 并完成登录；',
+      '按 F12 → Network → 刷新页面 → 点任意 atcoder.jp 请求 → Request Headers → 复制 Cookie 整行；',
+      '其中 REVEL_SESSION 是登录会话（很长、常以 % 结尾），必需。',
+    ],
+    note: 'REVEL_SESSION 是 HttpOnly，无法用 document.cookie 读取，只能从开发者工具或「浏览器登录」获取。',
+  },
+  nowcoder: {
+    domain: 'nowcoder.com',
+    required: ['csrf_token'],
+    optional: ['NOWCODERUID', 'NOWCODERCLINETID', 'acw_tc', 'acw_sc__v2'],
+    steps: [
+      '打开 https://ac.nowcoder.com/login，用密码 / 验证码 / 扫码 / 第三方登录任选一种完成登录；',
+      '按 F12 → Application（应用）→ Storage → Cookies → https://ac.nowcoder.com；',
+      '复制整行（必须含 csrf_token，以及 NOWCODER 开头的登录 Cookie，如 NOWCODERUID、NOWCODERCLINETID）；',
+      '或在 Network 中点任意 ac.nowcoder.com 请求 → Request Headers → 复制完整 Cookie 行。',
+    ],
+    note: '自动提交硬性依赖 csrf_token（HttpOnly，document.cookie 读不到）；缺少它只能抓题、无法交题。浏览器登录会自动保存全部 Cookie。',
+  },
+  qoj: {
+    domain: 'qoj.ac',
+    required: ['__Host-UOJSESSID'],
+    optional: [],
+    steps: [
+      '打开 https://qoj.ac/login 并完成登录；',
+      '按 F12 → Network → 刷新 → 点任意 qoj.ac 请求 → Request Headers → 复制 Cookie 整行；',
+      '其中 __Host-UOJSESSID 是登录会话，必需。',
+    ],
+    note: 'QOJ 可能被 Cloudflare 拦截（403），此时在线校验无法判定，以「浏览器登录」窗口离开登录页且 Cookie 变化为准。',
+  },
+  hdu: {
+    domain: 'hdu.edu.cn',
+    required: ['PHPSESSID'],
+    optional: [],
+    steps: [
+      '打开 https://acm.hdu.edu.cn/userloginex.php?action=login 并完成登录；',
+      '按 F12 → Network → 点任意 acm.hdu.edu.cn 请求 → Request Headers → 复制 Cookie 整行（至少含 PHPSESSID）；',
+      '并在设置面板「提交与账号」→「HDU 用户名」填写用户名 / 学号（浏览器登录成功会自动读取并填入）。',
+    ],
+    note: 'HDU 需要用户名才能定位你的提交并查询判题结果。',
+  },
+  vjudge: {
+    domain: 'vjudge.net',
+    required: ['JSESSIONID'],
+    optional: [],
+    steps: [
+      '打开 https://vjudge.net/ 并完成登录；',
+      '按 F12 → Network → 刷新 → 点任意 vjudge.net 请求 → Request Headers → 复制 Cookie 整行（至少含 JSESSIONID）。',
+    ],
+    note: 'VJudge 仅用于抓取需要登录的题面，不支持自动提交；提交请用「浏览器提交」。',
+  },
+};
+
+/** 返回平台的 Cookie 获取说明（结构见 COOKIE_GUIDE）。 */
+function cookieGuide(oj) {
+  const meta = loginMeta(oj);
+  const guide = COOKIE_GUIDE[oj];
+  if (!guide) {
+    return {
+      oj,
+      label: meta.label,
+      domain: meta.cookieDomain || '',
+      required: [],
+      optional: [],
+      steps: ['在浏览器登录该站点后，按 F12 → Network → 任意请求 → Request Headers → 复制完整 Cookie 行。'],
+      note: '推荐使用「浏览器登录」自动获取完整 Cookie。',
+    };
+  }
+  return { oj, label: meta.label, ...guide };
+}
+
+/** 检查 Cookie 中缺少哪些必需项（返回 Cookie 名数组）。 */
+function missingCookies(oj, cookie) {
+  const parsed = parseCookieString(String(cookie || ''));
+  const guide = cookieGuide(oj);
+  return (guide.required || []).filter((name) => !parsed[name]);
+}
+
+/** 统计 Cookie 中关键项覆盖情况（用于登录成功提示 / 诊断）。 */
+function describeCookieCoverage(oj, cookie) {
+  const parsed = parseCookieString(String(cookie || ''));
+  const guide = cookieGuide(oj);
+  const names = Object.keys(parsed);
+  const required = guide.required || [];
+  return {
+    total: names.length,
+    names,
+    present: required.filter((name) => !!parsed[name]),
+    missing: required.filter((name) => !parsed[name]),
+  };
+}
+
+/** 生成可直接展示的多行说明文本（弹窗 / 日志 / 文档）。 */
+function formatCookieGuide(oj) {
+  const guide = cookieGuide(oj);
+  const lines = [
+    `平台：${guide.label}（Cookie 域名：${guide.domain || '以实际站点为准'}）`,
+    `必需 Cookie：${guide.required.length ? guide.required.join('、') : '无硬性名称要求（复制完整 Cookie 即可）'}`,
+    `可选 / 建议一并带上：${guide.optional.length ? guide.optional.join('、') : '无'}`,
+    '',
+    '手动获取步骤：',
+    ...guide.steps.map((step, index) => `${index + 1}. ${step}`),
+    '',
+    `说明：${guide.note}`,
+    '',
+    `提示：${BROWSER_LOGIN_NOTE}。`,
+  ];
+  return lines.join('\n');
+}
+
 /**
  * 用账号密码登录 OJ，返回 Cookie 字符串。
  * @param {string} oj
@@ -363,10 +511,43 @@ function parseHduUsernameFromHome(html) {
  * @returns {Promise<{ ok: boolean|null, username?: string, ownerId?: string, message?: string }>}
  *   ok=true 已登录；ok=false 未登录 / 已过期；ok=null 被风控拦截或无法判定（调用方可改用页面 URL 等启发式）
  */
-async function verifyLogin(oj, cookie, options = {}) {
+/** 在限定时间内完成一个 Promise；超时或失败都返回 fallback（不抛错、不悬挂）。 */
+function withTimeout(promise, ms, fallback) {
+  const limit = Number(ms) > 0 ? Number(ms) : 1000;
+  const pick = () => (typeof fallback === 'function' ? fallback() : fallback);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(pick()), limit);
+    Promise.resolve(promise).then(finish, () => finish(pick()));
+  });
+}
+
+async function verifyLoginOnce(oj, cookie, options = {}) {
   const requestImpl = options.requestImpl || smartRequest;
   const cookies = parseCookieString(String(cookie || ''));
   if (!cookie || !Object.keys(cookies).length) return { ok: false, message: 'Cookie 为空' };
+  const missing = missingCookies(oj, cookie);
+  // 提交硬性依赖的关键 Cookie 缺失时直接判定未登录，避免“保存成功却无法提交”
+  if (oj === 'luogu' && missing.length) {
+    return {
+      ok: false,
+      missing,
+      message: `洛谷 Cookie 缺少 ${missing.join('、')}，登录未完成或 Cookie 不完整，请重新登录（推荐浏览器登录）`,
+    };
+  }
+  if (oj === 'nowcoder' && missing.includes('csrf_token')) {
+    return {
+      ok: false,
+      missing,
+      message: '牛客 Cookie 缺少 csrf_token（提交必需，登录未完成或 Cookie 不完整），请使用「浏览器登录」自动获取完整 Cookie',
+    };
+  }
   const get = (url, extra = {}) =>
     requestImpl(url, { cookies: Object.assign({}, cookies), accept: 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs: 12000, ...extra });
   try {
@@ -441,11 +622,41 @@ async function verifyLogin(oj, cookie, options = {}) {
   }
 }
 
+/**
+ * 校验 Cookie 是否为有效登录态。带硬超时（默认 15 秒），无论网络如何都会返回结果。
+ * @param {string} oj
+ * @param {string} cookie
+ * @param {{ requestImpl?: Function, timeoutMs?: number }} [options]
+ * @returns {Promise<{ ok: boolean|null, missing: string[], cookieCount: number, username?: string, ownerId?: string, message?: string, timeout?: boolean }>}
+ */
+async function verifyLogin(oj, cookie, options = {}) {
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+  const parsed = parseCookieString(String(cookie || ''));
+  const missing = missingCookies(oj, cookie);
+  const raw = await withTimeout(
+    Promise.resolve()
+      .then(() => verifyLoginOnce(oj, cookie, options))
+      .catch((error) => ({ ok: null, message: '校验请求失败：' + (error && error.message ? error.message : String(error)) })),
+    timeoutMs,
+    { ok: null, timeout: true, message: `校验超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒内无响应），请检查网络后重试或改用「浏览器登录」` },
+  );
+  const result = Object.assign({ missing, cookieCount: Object.keys(parsed).length }, raw || { ok: null, message: '校验无结果' });
+  if (result.ok === true && Array.isArray(result.missing) && result.missing.length && !/缺少/.test(String(result.message || ''))) {
+    result.message = `${result.message || '已登录'}；但缺少关键 Cookie：${result.missing.join('、')}（可能导致提交失败）`;
+  }
+  return result;
+}
+
 module.exports = {
   LOGIN_META,
+  COOKIE_GUIDE,
   LOGIN_HANDLERS,
   LoginUnsupportedError,
   loginMeta,
+  cookieGuide,
+  missingCookies,
+  describeCookieCoverage,
+  formatCookieGuide,
   supportsPasswordLogin,
   loginWithPassword,
   verifyLogin,

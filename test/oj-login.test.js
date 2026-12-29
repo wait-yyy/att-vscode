@@ -224,16 +224,69 @@ test('verifyLogin：牛客 登录成功 / 未登录 / 风控', async () => {
   assert.equal(ok.ok, true);
   assert.equal(ok.ownerId, '123456');
 
-  const out = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+  const out = await ojLogin.verifyLogin('nowcoder', 'csrf_token=a; NOWCODERUID=1', {
     requestImpl: makeRequest({ 'GET https://ac.nowcoder.com/': () => ({ data: '<script>window.isLogin = false;</script>' }) }),
   });
   assert.equal(out.ok, false);
   assert.match(out.message, /未登录|过期/);
 
-  const blocked = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+  const blocked = await ojLogin.verifyLogin('nowcoder', 'csrf_token=a; NOWCODERUID=1', {
     requestImpl: makeRequest({ 'GET https://ac.nowcoder.com/': () => ({ status: 403, data: '<title>Just a moment...</title>' }) }),
   });
   assert.equal(blocked.ok, null);
+});
+
+test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺失项', async () => {
+  let requested = 0;
+  const nowcoder = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+    requestImpl: async () => {
+      requested++;
+      return { status: 200, data: '' };
+    },
+  });
+  assert.equal(nowcoder.ok, false);
+  assert.deepEqual(nowcoder.missing, ['csrf_token']);
+  assert.match(nowcoder.message, /csrf_token/);
+  assert.equal(requested, 0);
+
+  const luogu = await ojLogin.verifyLogin('luogu', '_uid=1', { requestImpl: async () => ({ status: 200, data: '' }) });
+  assert.equal(luogu.ok, false);
+  assert.deepEqual(luogu.missing, ['__client_id']);
+  assert.match(luogu.message, /__client_id/);
+});
+
+test('verifyLogin：底层请求挂起时按 timeoutMs 返回 ok:null（不卡住）', async () => {
+  const started = Date.now();
+  const res = await ojLogin.verifyLogin('codeforces', 'JSESSIONID=abc', {
+    timeoutMs: 60,
+    requestImpl: () => new Promise(() => {}),
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(res.ok, null);
+  assert.equal(res.timeout, true);
+  assert.match(res.message, /校验超时/);
+  assert.ok(elapsed < 2000, `应在超时后立即返回，实际 ${elapsed}ms`);
+});
+
+test('cookieGuide / missingCookies / describeCookieCoverage / formatCookieGuide', () => {
+  for (const oj of ['codeforces', 'luogu', 'atcoder', 'nowcoder', 'qoj', 'hdu', 'vjudge']) {
+    const guide = ojLogin.cookieGuide(oj);
+    assert.ok(guide.domain, `${oj} 应有 Cookie 域名`);
+    assert.ok(Array.isArray(guide.required) && guide.required.length > 0, `${oj} 应列出必需 Cookie`);
+    assert.ok(Array.isArray(guide.steps) && guide.steps.length >= 2, `${oj} 应给出手动获取步骤`);
+    assert.ok(guide.note.length > 0);
+    const text = ojLogin.formatCookieGuide(oj);
+    for (const name of guide.required) assert.ok(text.includes(name), `${oj} 说明应包含必需 Cookie ${name}`);
+    assert.match(text, /F12|Network|Application/);
+  }
+  assert.deepEqual(ojLogin.missingCookies('nowcoder', 'NOWCODERUID=1'), ['csrf_token']);
+  assert.deepEqual(ojLogin.missingCookies('nowcoder', 'csrf_token=t; NOWCODERUID=1'), []);
+  assert.deepEqual(ojLogin.missingCookies('luogu', '_uid=1; __client_id=x'), []);
+  const cover = ojLogin.describeCookieCoverage('luogu', '_uid=1; __client_id=x; C3VK=y');
+  assert.equal(cover.total, 3);
+  assert.deepEqual(cover.present, ['_uid', '__client_id']);
+  assert.deepEqual(cover.missing, []);
+  assert.match(ojLogin.cookieGuide('unknown-oj').steps[0], /F12/);
 });
 
 test('verifyLogin：Codeforces 登录页 / 已登录 / Cloudflare 风控', async () => {

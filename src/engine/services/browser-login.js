@@ -12,6 +12,26 @@ const WebSocket = require('ws');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 让任意 Promise 在限定时间内返回；超时或失败时返回 fallback（可为值或函数），绝不悬挂。
+ * 用于保证网络校验、CDP 调用、页面检查都不会把登录流程卡死。
+ */
+function withTimeout(promise, ms, fallback) {
+  const limit = Number(ms) > 0 ? Number(ms) : 1000;
+  const pick = () => (typeof fallback === 'function' ? fallback() : fallback);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(pick()), limit);
+    Promise.resolve(promise).then(finish, () => finish(pick()));
+  });
+}
+
 // ===== 浏览器定位 =====
 
 /** 各平台常见 Chromium 内核浏览器安装路径（按优先级）。 */
@@ -361,8 +381,9 @@ async function launchLoginBrowser(options = {}) {
 /**
  * 轮询浏览器 Cookie，并用 verify(cookie) 判断是否已登录。
  * @param {object} session launchLoginBrowser 返回的会话
- * @param {object} options { domain, verify, timeoutMs?, intervalMs?, verifyEveryMs?, isCancelled?, urlCheck?, onTick?, sleepFn? }
+ * @param {object} options { domain, verify, timeoutMs?, intervalMs?, verifyEveryMs?, verifyTimeoutMs?, urlCheckTimeoutMs?, isCancelled?, urlCheck?, onTick?, sleepFn? }
  * @returns {Promise<{ ok: boolean, cookie?: string, verify?: object, cancelled?: boolean, closed?: boolean, timeout?: boolean, message?: string }>}
+ *   无论 verify / urlCheck 是否卡住，都会在 timeoutMs + verifyTimeoutMs 内返回。
  */
 async function waitForLogin(session, options = {}) {
   const domain = options.domain;
@@ -370,6 +391,8 @@ async function waitForLogin(session, options = {}) {
   const intervalMs = Number(options.intervalMs) > 0 ? Number(options.intervalMs) : 1200;
   const verifyEveryMs = Number(options.verifyEveryMs) > 0 ? Number(options.verifyEveryMs) : 2500;
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 300000;
+  const verifyTimeoutMs = Number(options.verifyTimeoutMs) > 0 ? Number(options.verifyTimeoutMs) : 15000;
+  const urlCheckTimeoutMs = Number(options.urlCheckTimeoutMs) > 0 ? Number(options.urlCheckTimeoutMs) : 5000;
   const isCancelled = typeof options.isCancelled === 'function' ? options.isCancelled : () => false;
   const onTick = typeof options.onTick === 'function' ? options.onTick : () => {};
   const wait = typeof options.sleepFn === 'function' ? options.sleepFn : sleep;
@@ -385,10 +408,14 @@ async function waitForLogin(session, options = {}) {
 
     let cookies = [];
     try {
-      cookies = await session.fetchCookies();
+      const fetched = await withTimeout(Promise.resolve().then(() => session.fetchCookies()), 9000, null);
+      if (!Array.isArray(fetched)) throw new Error('读取浏览器 Cookie 超时');
+      cookies = fetched;
     } catch (error) {
       if (session.exited && session.exited()) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
-      onTick({ phase: 'waiting', message: '等待浏览器就绪…' });
+      try {
+        onTick({ phase: 'waiting', message: '等待浏览器就绪…', elapsedMs: Date.now() - started });
+      } catch (_) {}
       await wait(intervalMs);
       continue;
     }
@@ -401,29 +428,42 @@ async function waitForLogin(session, options = {}) {
       lastCookie = cookie;
       lastVerifyAt = now;
       try {
-        lastVerify = await verify(cookie);
+        lastVerify = await withTimeout(Promise.resolve().then(() => verify(cookie)), verifyTimeoutMs, {
+          ok: null,
+          timeout: true,
+          message: `校验登录状态超时（${Math.max(1, Math.round(verifyTimeoutMs / 1000))} 秒无响应）`,
+        });
       } catch (error) {
         lastVerify = { ok: null, message: error && error.message ? error.message : String(error) };
       }
       if (lastVerify && lastVerify.ok === true) return { ok: true, cookie, verify: lastVerify };
-      // 校验被风控拦截无法判定（ok === null）时：页面已离开登录页且 Cookie 相比初始已变化，也认为登录完成
+      // 校验被风控拦截 / 超时无法判定（ok === null）时：页面已离开登录页且 Cookie 相比初始已变化，也认为登录完成
       if (lastVerify && lastVerify.ok === null && cookie !== firstCookie && typeof options.urlCheck === 'function') {
         let done = false;
         try {
-          done = await options.urlCheck(session);
+          done = await withTimeout(Promise.resolve().then(() => options.urlCheck(session)), urlCheckTimeoutMs, false);
         } catch (_) {
           done = false;
         }
         if (done) return { ok: true, cookie, verify: Object.assign({}, lastVerify, { ok: true, inferred: true }) };
       }
     }
-    onTick({ phase: 'waiting', cookie, verify: lastVerify, elapsedMs: now - started });
+    try {
+      onTick({ phase: 'waiting', cookie, verify: lastVerify, elapsedMs: now - started, timeoutMs });
+    } catch (_) {}
     await wait(intervalMs);
   }
-  return { ok: false, timeout: true, cookie: lastCookie, verify: lastVerify, message: '等待登录超时' };
+  return {
+    ok: false,
+    timeout: true,
+    cookie: lastCookie,
+    verify: lastVerify,
+    message: `等待登录超时（已超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`,
+  };
 }
 
 module.exports = {
+  withTimeout,
   browserCandidates,
   findBrowserExecutable,
   parseDevToolsActivePort,
