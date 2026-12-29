@@ -1,0 +1,178 @@
+'use strict';
+
+// 命令注册。所有命令统一在 package.json 的 contributes.commands 中声明。
+
+const fs = require('node:fs');
+const vscode = require('vscode');
+const config = require('./config');
+const engine = require('./engine');
+
+function registerCommands(ctx) {
+  const reg = (id, handler) => {
+    ctx.ext.subscriptions.push(vscode.commands.registerCommand(id, handler));
+  };
+  const targetUri = (arg) => (arg && arg.fsPath ? arg : null);
+
+  reg('att.openPanel', async () => {
+    ctx.panel.ensure(false);
+    ctx.syncActive();
+  });
+
+  reg('att.openProblem', () => ctx.openProblemQuickPick());
+
+  reg('att.openProblemById', (arg) => {
+    const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
+    return ctx.openProblem(id);
+  });
+
+  reg('att.randomProblem', () => ctx.randomProblem());
+
+  reg('att.deleteProblem', (arg) => ctx.deleteProblem(arg));
+
+  reg('att.runSamples', async (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    await ctx.runTests({});
+  });
+
+  reg('att.compile', async (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    await ctx.compileCheck();
+  });
+
+  reg('att.crawl', () => ctx.crawlInteractive());
+
+  reg('att.refetchStatement', () => ctx.refetchStatement());
+
+  reg('att.importProblems', () => ctx.importProblems());
+
+  reg('att.companion', () => ctx.showCompanionStatus());
+
+  reg('att.toggleCompanion', () => ctx.toggleCompanion());
+
+  reg('att.cphSubmit', (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    return ctx.cphSubmit();
+  });
+
+  reg('att.submitBrowser', (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    return ctx.submitBrowser();
+  });
+
+  reg('att.ai.hint', async (arg) => {
+    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (!ctx.currentTarget) {
+      vscode.window.showWarningMessage('请先把光标放在一道题的源文件里（.cpp / .c / .py / .java）。');
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(
+      [
+        { label: '$(lightbulb) 方向', description: '关键观察 / 用哪类算法 / 目标复杂度', level: 1 },
+        { label: '$(list-ordered) 步骤', description: '状态定义、转移或贪心策略，不给完整代码', level: 2 },
+        { label: '$(code) 伪代码', description: '结构清晰的伪代码，仍不给可直接提交的代码', level: 3 },
+      ],
+      { title: 'AI 提示 · 选择级别（教练模式）', placeHolder: '逐级给提示，不直接剧透完整代码' },
+    );
+    if (pick) await ctx.runAi('hint', { level: pick.level });
+  });
+
+  reg('att.ai.debug', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    const symptom = await vscode.window.showInputBox({
+      title: 'AI 找错',
+      prompt: '错误症状（可留空）：WA / TLE / RE / 样例不过，或某个具体反例',
+      placeHolder: '例：第 2 个样例输出比期望大 1；或：n 很大时 TLE',
+      ignoreFocusOut: true,
+    });
+    if (symptom === undefined) return;
+    await ctx.runAi('debug', { symptom });
+  });
+
+  reg('att.ai.ask', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    const question = await vscode.window.showInputBox({
+      title: '问 AI',
+      prompt: '结合当前题面与代码提问',
+      placeHolder: '例：我的贪心为什么不对？/ 这个转移方程对吗？',
+      ignoreFocusOut: true,
+    });
+    if (!question) return;
+    await ctx.runAi('ask', { question });
+  });
+
+  reg('att.ai.editorial', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    await ctx.runAi('editorial', {});
+  });
+
+  reg('att.ai.translate', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    await ctx.runAi('translate', {});
+  });
+
+  reg('att.ai.generateTests', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    await ctx.runAi('generateTests', {});
+  });
+
+  reg('att.ai.kouhu', async () => {
+    if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
+    const narration = await vscode.window.showInputBox({
+      title: '口胡生成代码',
+      prompt: '用一段话口述你的完整思路（按口述生成代码，并独立审查有没有擅自补全思路）',
+      placeHolder: '例：读入 n 和一个长度为 n 的数组，排序后从 1 到 n 枚举，维护前缀最大值……',
+      ignoreFocusOut: true,
+    });
+    if (!narration) return;
+    await ctx.runKouhu(narration);
+  });
+
+  reg('att.ai.setApiKey', async () => {
+    const cfg = await config.getLLMConfig(ctx.ext);
+    const value = await vscode.window.showInputBox({
+      title: '设置 AI API Key',
+      prompt: `当前：${cfg.provider} · ${cfg.baseUrl} · ${cfg.model}。Key 保存在 VS Code 安全存储中；留空并回车可清除。`,
+      placeHolder: cfg.apiKey ? '已配置（输入新值可替换）' : 'sk-…',
+      password: true,
+      ignoreFocusOut: true,
+    });
+    if (value === undefined) return;
+    const key = value.trim();
+    if (key) await ctx.ext.secrets.store(config.SECRET_KEY, key);
+    else await ctx.ext.secrets.delete(config.SECRET_KEY);
+    await ctx.refreshAiStatus();
+    vscode.window.showInformationMessage(key ? 'AI API Key 已保存到安全存储。可以运行「ATT: 测试 AI 连接」验证。' : '已清除 AI API Key。');
+  });
+
+  reg('att.ai.test', async () => {
+    const cfg = await config.getLLMConfig(ctx.ext);
+    if (!cfg.apiKey && cfg.provider !== 'custom') {
+      const pick = await vscode.window.showWarningMessage('尚未配置 AI API Key。', '设置 API Key');
+      if (pick) await vscode.commands.executeCommand('att.ai.setApiKey');
+      return;
+    }
+    try {
+      const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在测试 AI 连接（${cfg.model}）…` }, () => engine.llm.llmTest(cfg));
+      vscode.window.showInformationMessage(`AI 连接成功：${cfg.provider} · ${cfg.model} · ${result.latency} ms · 回复「${String(result.text || '').trim().slice(0, 24)}」`);
+    } catch (error) {
+      vscode.window.showErrorMessage('AI 连接失败：' + (error.message || error));
+    }
+  });
+
+  reg('att.ai.settings', () => vscode.commands.executeCommand('workbench.action.openSettings', 'att.ai'));
+
+  reg('att.refresh', () => {
+    ctx.store.invalidate();
+    ctx.syncActive();
+    ctx.refreshTree();
+    ctx.pushState();
+    vscode.window.setStatusBarMessage('$(check) ATT：已重新读取题库与做题记录', 2500);
+  });
+
+  reg('att.openWorkDir', async () => {
+    fs.mkdirSync(ctx.storageRoot, { recursive: true });
+    await vscode.env.openExternal(vscode.Uri.file(ctx.storageRoot));
+  });
+}
+
+module.exports = { registerCommands };

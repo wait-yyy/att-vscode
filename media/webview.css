@@ -1,0 +1,965 @@
+/* ATT 题目面板样式：全部使用 VS Code 主题变量，自动适配浅色 / 深色 / 高对比度主题 */
+
+:root {
+  --att-ok: var(--vscode-testing-iconPassed, #3fb950);
+  --att-bad: var(--vscode-testing-iconFailed, #f85149);
+  --att-warn: var(--vscode-charts-orange, #d29922);
+  --att-link: var(--vscode-textLink-foreground, #3794ff);
+  --att-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.28));
+  --att-card: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.08));
+  --att-code-bg: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.14));
+  --att-muted: var(--vscode-descriptionForeground, #8b949e);
+  --att-radius: 8px;
+  --att-mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.55;
+  color: var(--vscode-foreground, #ccc);
+  background: var(--vscode-editor-background, #1e1e1e);
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  position: relative;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ===== 忙碌条 ===== */
+
+#busy-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 18px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border-bottom: 1px solid var(--att-border);
+  color: var(--att-muted);
+  font-size: 12px;
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--att-border);
+  border-top-color: var(--att-link);
+  display: inline-block;
+  flex: none;
+  animation: att-spin 0.8s linear infinite;
+}
+
+@keyframes att-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== 头部 ===== */
+
+#header {
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--att-border);
+}
+
+.header-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.problem-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+  color: var(--att-muted);
+  font-size: 12px;
+}
+
+.meta {
+  white-space: nowrap;
+}
+
+.meta.link {
+  color: var(--att-link);
+  text-decoration: none;
+}
+
+.meta.link:hover {
+  text-decoration: underline;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.7;
+  background: rgba(128, 128, 128, 0.18);
+  color: var(--vscode-foreground, #ccc);
+  white-space: nowrap;
+}
+
+.pill.diff-easy {
+  background: color-mix(in srgb, var(--att-ok) 20%, transparent);
+  color: var(--att-ok);
+}
+
+.pill.diff-medium {
+  background: color-mix(in srgb, var(--att-warn) 20%, transparent);
+  color: var(--att-warn);
+}
+
+.pill.diff-hard {
+  background: color-mix(in srgb, var(--att-bad) 20%, transparent);
+  color: var(--att-bad);
+}
+
+.pill.ok {
+  background: color-mix(in srgb, var(--att-ok) 20%, transparent);
+  color: var(--att-ok);
+}
+
+.pill.ghost {
+  background: transparent;
+  border: 1px solid var(--att-border);
+  color: var(--att-muted);
+}
+
+/* ===== 按钮 ===== */
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--att-border);
+  background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.16));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, #ccc));
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.28));
+}
+
+.btn.primary {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, #1177bb);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn.small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.btn.tiny {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 4px;
+}
+
+.btn.danger {
+  color: var(--att-bad);
+}
+
+.btn.ghost {
+  background: transparent;
+}
+
+/* ===== 标签页 ===== */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--att-border);
+  background: var(--vscode-editor-background, #1e1e1e);
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  overflow-x: auto;
+}
+
+.tab {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--att-muted);
+  padding: 10px 12px 8px;
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--vscode-foreground, #ccc);
+}
+
+.tab.active {
+  color: var(--vscode-foreground, #ccc);
+  border-bottom-color: var(--vscode-focusBorder, var(--att-link));
+  font-weight: 600;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--att-muted);
+}
+
+.dot.ok {
+  background: var(--att-ok);
+}
+
+.dot.bad {
+  background: var(--att-bad);
+}
+
+.dot.warn {
+  background: var(--att-warn);
+}
+
+/* ===== 通用 ===== */
+
+.tab-panel {
+  padding: 0;
+}
+
+.placeholder {
+  margin: 28px 20px;
+  padding: 22px;
+  border: 1px dashed var(--att-border);
+  border-radius: var(--att-radius);
+  color: var(--att-muted);
+  text-align: center;
+  line-height: 1.9;
+}
+
+.card {
+  background: var(--att-card);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius);
+  padding: 12px 14px;
+}
+
+.card-title {
+  font-weight: 650;
+  margin-bottom: 8px;
+}
+
+.code-block {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--att-code-bg);
+  border-radius: 6px;
+  font-family: var(--att-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.empty-output {
+  color: var(--att-muted);
+  font-style: italic;
+}
+
+.callout {
+  margin: 12px 18px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border-left: 3px solid var(--att-warn);
+  background: color-mix(in srgb, var(--att-warn) 12%, transparent);
+  color: var(--vscode-foreground, #ccc);
+  font-size: 12px;
+}
+
+kbd {
+  font-family: var(--att-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--att-border);
+  background: rgba(128, 128, 128, 0.14);
+}
+
+/* ===== 题面（Markdown + KaTeX） ===== */
+
+.markdown-body {
+  padding: 16px 20px 30px;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+.markdown-body > h1:first-child {
+  display: none;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  line-height: 1.4;
+  margin: 1.25em 0 0.5em;
+}
+
+.markdown-body h2 {
+  font-size: 15px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--att-border);
+}
+
+.markdown-body h3 {
+  font-size: 13.5px;
+}
+
+.markdown-body p {
+  margin: 0.55em 0;
+}
+
+.markdown-body a {
+  color: var(--att-link);
+}
+
+.markdown-body img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.markdown-body pre {
+  background: var(--att-code-bg);
+  padding: 10px 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-family: var(--att-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.markdown-body code {
+  font-family: var(--att-mono);
+  font-size: 0.95em;
+  background: rgba(128, 128, 128, 0.16);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.markdown-body blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--vscode-textBlockQuote-border, var(--att-border));
+  background: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.08));
+  color: var(--att-muted);
+}
+
+.markdown-body table {
+  border-collapse: collapse;
+  margin: 10px 0;
+  display: block;
+  overflow-x: auto;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--att-border);
+  padding: 4px 10px;
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid var(--att-border);
+  margin: 16px 0;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+/* ===== 测试标签页 ===== */
+
+#tab-tests {
+  padding: 12px 16px 28px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.toolbar .hint {
+  color: var(--att-muted);
+  font-size: 12px;
+}
+
+.toolbar .hint.dirty {
+  color: var(--att-warn);
+}
+
+.test-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.test-card {
+  background: var(--att-card);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius);
+  padding: 10px 12px;
+}
+
+.test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.test-title {
+  font-weight: 650;
+  font-size: 12.5px;
+}
+
+.test-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.io-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.io {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--att-muted);
+}
+
+.io textarea,
+.text-input {
+  width: 100%;
+  resize: vertical;
+  background: var(--vscode-input-background, rgba(128, 128, 128, 0.1));
+  color: var(--vscode-input-foreground, var(--vscode-foreground, #ccc));
+  border: 1px solid var(--vscode-input-border, var(--att-border));
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: var(--att-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-height: 44px;
+}
+
+.io textarea:focus,
+.text-input:focus {
+  outline: 1px solid var(--vscode-focusBorder, var(--att-link));
+  outline-offset: -1px;
+}
+
+/* ===== 结果标签页 ===== */
+
+#tab-result {
+  padding: 12px 16px 28px;
+}
+
+.result-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--att-card);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius);
+}
+
+.verdict {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.4px;
+  color: #fff;
+  background: var(--att-muted);
+}
+
+.verdict.ok {
+  background: var(--att-ok);
+  color: var(--vscode-editor-background, #000);
+}
+
+.verdict.bad {
+  background: var(--att-bad);
+}
+
+.verdict.warn {
+  background: var(--att-warn);
+  color: var(--vscode-editor-background, #000);
+}
+
+.verdict-text {
+  font-weight: 600;
+}
+
+.result-kind {
+  margin-left: auto;
+  color: var(--att-muted);
+  font-size: 12px;
+}
+
+.error-card {
+  border-color: color-mix(in srgb, var(--att-bad) 50%, var(--att-border));
+  margin-bottom: 12px;
+}
+
+.error-card .card-title {
+  color: var(--att-bad);
+}
+
+.error-text {
+  color: var(--vscode-errorForeground, var(--att-bad));
+  max-height: 320px;
+}
+
+.case-card {
+  background: var(--att-card);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius);
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.case-card.fail {
+  border-left: 3px solid var(--att-bad);
+}
+
+.case-card.pass {
+  border-left: 3px solid var(--att-ok);
+}
+
+.case-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.case-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.case-card > summary::before {
+  content: '\25B8';
+  color: var(--att-muted);
+  font-size: 11px;
+  transition: transform 0.12s ease;
+  display: inline-block;
+}
+
+.case-card[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.case-index {
+  font-weight: 650;
+}
+
+.case-time {
+  color: var(--att-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.case-hint {
+  margin-left: auto;
+  color: var(--att-bad);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.case-body {
+  padding: 4px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.chip.ok {
+  background: color-mix(in srgb, var(--att-ok) 22%, transparent);
+  color: var(--att-ok);
+}
+
+.chip.bad {
+  background: color-mix(in srgb, var(--att-bad) 22%, transparent);
+  color: var(--att-bad);
+}
+
+.chip.warn {
+  background: color-mix(in srgb, var(--att-warn) 22%, transparent);
+  color: var(--att-warn);
+}
+
+.io-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.io-label {
+  font-size: 11.5px;
+  color: var(--att-muted);
+}
+
+.io-block.bad .code-block {
+  border-left: 2px solid var(--att-bad);
+}
+
+.io-block.good .code-block {
+  border-left: 2px solid var(--att-ok);
+}
+
+.note {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.note.bad {
+  color: var(--att-bad);
+  background: color-mix(in srgb, var(--att-bad) 12%, transparent);
+}
+
+.note.warn {
+  color: var(--att-warn);
+  background: color-mix(in srgb, var(--att-warn) 12%, transparent);
+}
+
+.note.muted {
+  color: var(--att-muted);
+}
+
+/* ===== AI 标签页 ===== */
+
+#tab-ai {
+  padding: 12px 16px 30px;
+}
+
+.ai-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-row .text-input {
+  flex: 1 1 260px;
+  width: auto;
+}
+
+.kouhu-row {
+  align-items: flex-end;
+}
+
+.kouhu-row textarea.text-input {
+  flex: 1 1 320px;
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+}
+
+.ai-output {
+  min-height: 60px;
+}
+
+.ai-title {
+  font-weight: 650;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--att-border);
+}
+
+.ai-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--att-muted);
+  padding: 10px 0;
+}
+
+.error-box {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--att-bad) 12%, transparent);
+  border-left: 3px solid var(--att-bad);
+  color: var(--vscode-foreground, #ccc);
+  word-break: break-word;
+}
+
+.ai-output .markdown-body {
+  padding: 0;
+}
+
+.ai-output .markdown-body > h1:first-child {
+  display: block;
+}
+
+.ai-code-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ===== 空状态 ===== */
+
+#empty {
+  padding: 28px 22px 36px;
+}
+
+.hero {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.hero-logo {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  color: var(--vscode-button-foreground, #fff);
+  background: var(--vscode-button-background, #0e639c);
+  margin-bottom: 12px;
+}
+
+.hero h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.hero-sub {
+  margin: 0 0 16px;
+  color: var(--att-muted);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.stat {
+  background: var(--att-card);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius);
+  padding: 8px 12px;
+  min-width: 96px;
+}
+
+.stat b {
+  display: block;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.stat span {
+  color: var(--att-muted);
+  font-size: 11.5px;
+}
+
+.hero-companion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--att-radius);
+  border: 1px solid var(--att-border);
+  background: var(--att-card);
+  font-size: 12px;
+  margin-bottom: 16px;
+}
+
+.hero-companion.ok {
+  border-left: 3px solid var(--att-ok);
+}
+
+.hero-companion.bad {
+  border-left: 3px solid var(--att-bad);
+}
+
+.hero-companion.muted {
+  border-left: 3px solid var(--att-muted);
+}
+
+.hero-tips p {
+  margin: 6px 0;
+  color: var(--att-muted);
+  font-size: 12.5px;
+}
+
+/* ===== Toast ===== */
+
+#toasts {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 50;
+  pointer-events: none;
+}
+
+.toast {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--vscode-notifications-background, var(--vscode-editorWidget-background, #252526));
+  color: var(--vscode-notifications-foreground, var(--vscode-foreground, #ccc));
+  border: 1px solid var(--att-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  font-size: 12.5px;
+  max-width: 340px;
+  animation: att-toast-in 0.16s ease-out;
+}
+
+.toast.ok {
+  border-left: 3px solid var(--att-ok);
+}
+
+.toast.warn {
+  border-left: 3px solid var(--att-warn);
+}
+
+.toast.error {
+  border-left: 3px solid var(--att-bad);
+}
+
+@keyframes att-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

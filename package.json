@@ -1,0 +1,398 @@
+{
+  "name": "att-vscode",
+  "displayName": "ATT · 算法训练助手",
+  "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、样例与自定义测试（C++/C/Python/Java 本地编译运行）、cph-submit 提交、Codeforces/洛谷爬题、AI 分级提示/找错/题解/翻译/造数据与口胡生成。",
+  "version": "0.1.0",
+  "publisher": "waityyy",
+  "author": "wait-yyy",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wait-yyy/att-vscode.git"
+  },
+  "homepage": "https://github.com/wait-yyy/att-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/wait-yyy/att-vscode/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=18"
+  },
+  "categories": [
+    "Education",
+    "Programming Languages",
+    "Testing"
+  ],
+  "keywords": [
+    "competitive programming",
+    "cph",
+    "codeforces",
+    "atcoder",
+    "luogu",
+    "algorithm",
+    "judge",
+    "companion",
+    "ai"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:att.problems"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "att",
+          "title": "ATT 算法训练",
+          "icon": "media/att-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "att": [
+        {
+          "id": "att.problems",
+          "name": "题库",
+          "icon": "media/att-activity.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "att.openPanel",
+        "title": "打开题目面板",
+        "category": "ATT",
+        "icon": "$(book)"
+      },
+      {
+        "command": "att.openProblem",
+        "title": "打开题目…",
+        "category": "ATT",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "att.openProblemById",
+        "title": "打开指定题目（内部）",
+        "category": "ATT",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "att.randomProblem",
+        "title": "随机一题（优先未通过）",
+        "category": "ATT",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "att.runSamples",
+        "title": "运行样例",
+        "category": "ATT",
+        "icon": "$(play)"
+      },
+      {
+        "command": "att.compile",
+        "title": "仅编译检查",
+        "category": "ATT",
+        "icon": "$(check)"
+      },
+      {
+        "command": "att.crawl",
+        "title": "爬取题目（Codeforces / 洛谷）",
+        "category": "ATT",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "att.refetchStatement",
+        "title": "重新抓取当前题面",
+        "category": "ATT",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "att.importProblems",
+        "title": "导入题目 JSON…",
+        "category": "ATT",
+        "icon": "$(json)"
+      },
+      {
+        "command": "att.companion",
+        "title": "Companion 接收器状态",
+        "category": "ATT",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "att.toggleCompanion",
+        "title": "启用 / 停用 Companion 接收器",
+        "category": "ATT"
+      },
+      {
+        "command": "att.cphSubmit",
+        "title": "CPH 提交（cph-submit 浏览器扩展）",
+        "category": "ATT",
+        "icon": "$(send)"
+      },
+      {
+        "command": "att.submitBrowser",
+        "title": "浏览器提交（复制代码并打开提交页）",
+        "category": "ATT",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "att.ai.hint",
+        "title": "AI 提示（分级，教练模式）",
+        "category": "ATT",
+        "icon": "$(lightbulb)"
+      },
+      {
+        "command": "att.ai.debug",
+        "title": "AI 找错（当前题）",
+        "category": "ATT",
+        "icon": "$(bug)"
+      },
+      {
+        "command": "att.ai.ask",
+        "title": "问 AI（当前题）",
+        "category": "ATT",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "att.ai.editorial",
+        "title": "AI 题解（当前题）",
+        "category": "ATT",
+        "icon": "$(note)"
+      },
+      {
+        "command": "att.ai.translate",
+        "title": "AI 翻译当前题面为中文",
+        "category": "ATT",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "att.ai.generateTests",
+        "title": "AI 造测试数据（5 组）",
+        "category": "ATT",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "att.ai.kouhu",
+        "title": "口胡生成代码…",
+        "category": "ATT",
+        "icon": "$(mic)"
+      },
+      {
+        "command": "att.ai.setApiKey",
+        "title": "设置 AI API Key",
+        "category": "ATT",
+        "icon": "$(key)"
+      },
+      {
+        "command": "att.ai.test",
+        "title": "测试 AI 连接",
+        "category": "ATT",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "att.ai.settings",
+        "title": "打开 AI 设置",
+        "category": "ATT"
+      },
+      {
+        "command": "att.refresh",
+        "title": "刷新题库",
+        "category": "ATT",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "att.openWorkDir",
+        "title": "打开做题目录（.att/work）",
+        "category": "ATT",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "att.deleteProblem",
+        "title": "从「我的题目」中移除",
+        "category": "ATT",
+        "icon": "$(trash)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "att.randomProblem",
+          "when": "view == att.problems",
+          "group": "navigation@1"
+        },
+        {
+          "command": "att.crawl",
+          "when": "view == att.problems",
+          "group": "navigation@2"
+        },
+        {
+          "command": "att.refresh",
+          "when": "view == att.problems",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "att.openProblemById",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "inline@1"
+        },
+        {
+          "command": "att.deleteProblem",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem\\.user/",
+          "group": "1_modification@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "att.openProblemById",
+          "when": "false"
+        },
+        {
+          "command": "att.deleteProblem",
+          "when": "view == att.problems"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "att.runSamples",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus && att.activeProblem"
+      },
+      {
+        "command": "att.cphSubmit",
+        "key": "ctrl+alt+enter",
+        "mac": "cmd+alt+enter",
+        "when": "editorTextFocus && att.activeProblem"
+      },
+      {
+        "command": "att.ai.hint",
+        "key": "ctrl+alt+h",
+        "mac": "cmd+alt+h",
+        "when": "editorTextFocus && att.activeProblem"
+      }
+    ],
+    "configuration": {
+      "title": "ATT 算法训练助手",
+      "properties": {
+        "att.ai.provider": {
+          "type": "string",
+          "enum": [
+            "openai",
+            "anthropic",
+            "custom"
+          ],
+          "default": "openai",
+          "description": "AI 接口协议：openai（Chat Completions / Responses 兼容，DeepSeek 等选它）、anthropic、custom（自建网关）"
+        },
+        "att.ai.baseUrl": {
+          "type": "string",
+          "default": "https://api.deepseek.com",
+          "description": "AI 接口 Base URL（如 https://api.deepseek.com、https://api.openai.com/v1）"
+        },
+        "att.ai.model": {
+          "type": "string",
+          "default": "deepseek-flash",
+          "description": "模型名（DeepSeek 可用 deepseek-flash / deepseek-v4-pro）"
+        },
+        "att.ai.temperature": {
+          "type": "number",
+          "default": 0.3,
+          "minimum": 0,
+          "maximum": 2,
+          "description": "采样温度（越低越稳定）"
+        },
+        "att.ai.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "AI API Key。推荐改用命令「ATT: 设置 AI API Key」存入安全存储；此处仅作回退，请勿提交到仓库"
+        },
+        "att.compiler.cppStandard": {
+          "type": "string",
+          "default": "gnu++23",
+          "description": "C++ 编译标准（-std=…），如 gnu++23 / c++17"
+        },
+        "att.compiler.cStandard": {
+          "type": "string",
+          "default": "c11",
+          "description": "C 编译标准（-std=…）"
+        },
+        "att.compiler.stackSizeMb": {
+          "type": "number",
+          "default": 256,
+          "description": "C/C++ 栈大小（MB，Windows 以 -Wl,--stack 传入，避免深递归爆栈）；0 表示不设置"
+        },
+        "att.compiler.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "追加到 C/C++ 编译命令的额外参数（如 -DDEBUG）"
+        },
+        "att.template.path": {
+          "type": "string",
+          "default": "",
+          "description": "新建题目使用的代码模板文件（绝对路径或相对工作区；留空用内置模板）"
+        },
+        "att.template.language": {
+          "type": "string",
+          "enum": [
+            "cpp",
+            "c",
+            "python",
+            "java"
+          ],
+          "default": "cpp",
+          "description": "新建题目时生成的源文件语言"
+        },
+        "att.companion.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "启动时自动开启 Competitive Companion 接收器（与 CPH 相同默认端口 27121）"
+        },
+        "att.companion.port": {
+          "type": "number",
+          "default": 27121,
+          "description": "Competitive Companion / CPH Submit 接收端口"
+        },
+        "att.companion.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Companion 收到题目后自动创建并打开源文件与题面面板"
+        },
+        "att.panel.autoOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "打开题目时自动在侧边打开题面面板"
+        },
+        "att.cphSubmit.languageId": {
+          "type": "number",
+          "default": 54,
+          "description": "CPH 提交使用的 Codeforces 语言 ID（54 = GNU G++17 64-bit，89 = GNU G++20 64-bit）"
+        }
+      }
+    },
+    "viewsWelcome": [
+      {
+        "view": "att.problems",
+        "contents": "还没有题目。\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n也可以在浏览器安装 Competitive Companion，在题目页点「+」：题目会自动保存到这里，并创建工作目录与题面面板。"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "watch": "node scripts/build.js --watch",
+    "test": "node --test test/core.test.js test/server.test.js",
+    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js",
+    "package": "node scripts/package.js"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0"
+  }
+}

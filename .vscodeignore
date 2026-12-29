@@ -1,0 +1,22 @@
+# 源码、测试、脚本与开发产物都不需要进入 .vsix
+src/**
+test/**
+scripts/**
+ref/**
+node_modules/**
+.vscode/**
+.github/**
+.att/**
+.temp/**
+
+# 各类开发配置与杂物
+.gitignore
+.eslintrc*
+.eslintignore
+.prettierrc*
+.gitattributes
+tsconfig.json
+*.vsix
+*.tgz
+*.log
+package-lock.json

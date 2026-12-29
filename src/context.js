@@ -1,0 +1,1149 @@
+'use strict';
+
+// 扩展核心编排：当前题目解析、运行测试、AI、爬取、Companion、面板状态同步。
+
+const vscode = require('vscode');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const config = require('./config');
+const engine = require('./engine');
+const statement = require('./core/statement');
+const companionCore = require('./core/companion');
+const workspaceCore = require('./core/workspace');
+const judge = require('./core/judge');
+const diagnosticsCore = require('./core/diagnostics');
+const aiCore = require('./core/ai');
+const { Store, sourceGroupOf, cleanTests } = require('./core/store');
+const { CompanionServer } = require('./companion-server');
+const { ProblemTreeProvider } = require('./tree');
+const { AttPanel } = require('./panel');
+
+const AI_TITLES = {
+  hint: 'AI 提示',
+  debug: 'AI 找错',
+  ask: '问 AI',
+  editorial: 'AI 题解',
+  translate: 'AI 翻译题面',
+  generateTests: 'AI 生成测试数据',
+  kouhu: '口胡生成代码',
+};
+
+const HINT_LEVEL_LABELS = ['方向', '步骤', '伪代码'];
+
+class Context {
+  /** @param {vscode.ExtensionContext} extContext */
+  constructor(extContext) {
+    this.ext = extContext;
+    this.extensionUri = extContext.extensionUri;
+    this.resourceRoot = path.join(this.extensionUri.fsPath, 'resources');
+
+    this.output = vscode.window.createOutputChannel('ATT 算法训练');
+    this.diagnostics = vscode.languages.createDiagnosticCollection('att');
+    this.statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+    this.aiStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+
+    this._store = null;
+    this.treeProvider = new ProblemTreeProvider(this);
+    this.treeView = null;
+    this.panel = new AttPanel(this);
+    this.companion = new CompanionServer({
+      getPort: () => config.companionSettings().port,
+      onProblem: (data) => this.receiveCompanion(data),
+      onLog: (message) => this.log(message),
+    });
+
+    this.currentTarget = null;
+    this.lastResult = null;
+    this.aiState = null;
+    this.aiConfigured = false;
+    this.diagUri = null;
+    this._runBusy = false;
+    this._busyLabel = '';
+  }
+
+  log(message) {
+    const now = new Date();
+    const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+    this.output.appendLine(`[${stamp}] ${message}`);
+  }
+
+  // ===== 存储 =====
+
+  get storageRoot() {
+    const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+    if (folder) return path.join(folder.uri.fsPath, '.att');
+    return path.join(this.ext.globalStorageUri.fsPath, 'library');
+  }
+
+  get store() {
+    const root = this.storageRoot;
+    if (!this._store || this._store.root !== root) this._store = new Store({ root });
+    return this._store;
+  }
+
+  // ===== 状态栏 / 侧边栏 =====
+
+  refreshTree() {
+    this.treeProvider.refresh();
+    this.updateViewDescription();
+  }
+
+  updateViewDescription() {
+    if (!this.treeView) return;
+    const s = this.store.getProgressSummary();
+    if (!s.total) {
+      this.treeView.description = '还没有题目';
+      return;
+    }
+    const parts = [`已通过 ${s.solved}/${s.total}`];
+    if (s.streakDays > 1) parts.push(`连续 ${s.streakDays} 天`);
+    this.treeView.description = parts.join(' · ');
+  }
+
+  updateStatusBar() {
+    this.statusBar.command = 'att.openPanel';
+    const aiBusy = !!(this.aiState && this.aiState.status === 'start');
+    if (this._runBusy || aiBusy) {
+      const label = this._runBusy ? this._busyLabel || '运行中…' : this.aiState.title || 'AI 处理中…';
+      this.statusBar.text = `$(sync~spin) ${label}`;
+      this.statusBar.tooltip = 'ATT 正在处理…';
+      this.statusBar.show();
+      return;
+    }
+    const t = this.currentTarget;
+    if (!t) {
+      this.statusBar.text = '$(book) ATT';
+      this.statusBar.tooltip = 'ATT 算法训练：点击打开题目面板';
+    } else {
+      const solved = t.problem.id > 0 && this.store.isSolved(t.problem.id);
+      const title = t.problem.title.length > 22 ? t.problem.title.slice(0, 21) + '…' : t.problem.title;
+      this.statusBar.text = `$(beaker) ${solved ? '$(pass-filled) ' : ''}${title}`;
+      this.statusBar.tooltip = `${t.problem.title}\n${t.filePath}\n点击打开 / 聚焦题目面板`;
+    }
+    this.statusBar.show();
+  }
+
+  async refreshAiStatus() {
+    const cfg = await config.getLLMConfig(this.ext);
+    this.aiConfigured = !!(cfg.apiKey || cfg.provider === 'custom');
+    this.aiStatusBar.text = this.aiConfigured ? `$(sparkle) ${cfg.model || 'AI'}` : '$(sparkle) AI 未配置';
+    this.aiStatusBar.tooltip = this.aiConfigured
+      ? `ATT AI：${cfg.provider} · ${cfg.baseUrl} · ${cfg.model}\n点击修改 API Key`
+      : 'ATT AI 尚未配置，点击设置 API Key';
+    this.aiStatusBar.command = 'att.ai.setApiKey';
+    this.aiStatusBar.show();
+    this.pushState();
+  }
+
+  // ===== 当前题目解析 =====
+
+  /**
+   * @param {vscode.Uri|undefined|null} uri
+   * @returns {null | object} 工作目录题目或独立文件题目
+   */
+  resolveTarget(uri) {
+    if (!uri || uri.scheme !== 'file') return null;
+    const filePath = path.resolve(uri.fsPath);
+    const language = judge.detectLanguage(filePath);
+    if (!language) return null;
+
+    const workRoot = path.join(this.storageRoot, 'work');
+    const rel = path.relative(workRoot, filePath);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const dirName = rel.split(path.sep)[0];
+      const workDir = path.join(workRoot, dirName);
+      const data = workspaceCore.readWorkdir(workDir);
+      if (!data) return null;
+      return {
+        kind: 'work',
+        key: `work:${workDir}`,
+        workDir,
+        problem: data.problem,
+        tests: data.tests,
+        statementMarkdown: null,
+        testsPath: path.join(workDir, 'tests.json'),
+        filePath,
+        language,
+      };
+    }
+
+    const standalone = workspaceCore.readStandalone(filePath);
+    if (!standalone) return null;
+    return {
+      kind: 'standalone',
+      key: `file:${filePath}`,
+      workDir: path.dirname(filePath),
+      problem: standalone.problem,
+      tests: standalone.tests,
+      statementMarkdown: standalone.statementMarkdown,
+      testsPath: standalone.testsPath,
+      dataPath: standalone.dataPath,
+      filePath,
+      language,
+    };
+  }
+
+  // CodeLens 传入的是 document.uri；确保运行 / 提交作用在点击的那个文件上。
+  ensureTargetFor(uri) {
+    if (!uri || !uri.fsPath) return this.currentTarget;
+    const current = this.currentTarget;
+    if (current && path.resolve(current.filePath).toLowerCase() === path.resolve(uri.fsPath).toLowerCase()) return current;
+    const target = this.resolveTarget(uri);
+    if (!target) return current;
+    this.currentTarget = target;
+    this.lastResult = null;
+    this.aiState = null;
+    vscode.commands.executeCommand('setContext', 'att.activeProblem', true);
+    this.pushState();
+    this.updateStatusBar();
+    return target;
+  }
+
+  syncActive() {
+    const editor = vscode.window.activeTextEditor;
+    const uri = editor && editor.document ? editor.document.uri : null;
+    const target = this.resolveTarget(uri);
+    const newKey = target ? target.key : null;
+    const oldKey = this.currentTarget ? this.currentTarget.key : null;
+    if (newKey !== oldKey) {
+      this.lastResult = null;
+      this.aiState = null;
+    }
+    this.currentTarget = target;
+    vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
+    this.pushState();
+    this.updateStatusBar();
+  }
+
+  // ===== 面板状态 =====
+
+  buildState() {
+    const summary = this.store.getProgressSummary();
+    const base = {
+      stats: summary,
+      aiConfigured: this.aiConfigured,
+      companion: {
+        running: this.companion.running,
+        port: this.companion.port || config.companionSettings().port,
+        error: this.companion.lastError || '',
+      },
+      busy: this._runBusy ? this._busyLabel || '运行中…' : '',
+    };
+    const t = this.currentTarget;
+    if (!t) return { ...base, empty: true };
+
+    const markdown = t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem);
+    const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
+    return {
+      ...base,
+      empty: false,
+      key: t.key,
+      kind: t.kind,
+      problemId: t.problem.id > 0 ? t.problem.id : 0,
+      title: t.problem.title,
+      difficulty: t.problem.difficulty,
+      difficultyLabel: statement.difficultyLabel(t.problem.difficulty),
+      tags: statement.tagsOf(t.problem),
+      timeLimitMs: t.problem.time_limit,
+      memoryLimitMB: t.problem.memory_limit,
+      sourceUrl: t.problem.source_url || '',
+      group: sourceGroupOf(t.problem),
+      statementMarkdown: markdown,
+      tests: t.tests,
+      language: t.language,
+      languageLabel: judge.languageLabel(t.language),
+      fileName: path.basename(t.filePath),
+      filePath: t.filePath,
+      solved: t.problem.id > 0 ? this.store.isSolved(t.problem.id) : false,
+      result,
+      ai: this.aiState,
+    };
+  }
+
+  pushState() {
+    if (!this.panel.exists) return;
+    this.panel.post({ type: 'state', state: this.buildState() });
+  }
+
+  toast(level, message) {
+    this.panel.post({ type: 'toast', level, message });
+  }
+
+  // ===== 文件读写 =====
+
+  async readSource(filePath) {
+    const normalized = path.resolve(filePath).toLowerCase();
+    const open = vscode.workspace.textDocuments.find((doc) => doc.uri.scheme === 'file' && path.resolve(doc.uri.fsPath).toLowerCase() === normalized);
+    if (open) return open.getText();
+    return fs.promises.readFile(filePath, 'utf8');
+  }
+
+  readTemplateText() {
+    return config.templateText();
+  }
+
+  async openUntitled(code, language) {
+    const doc = await vscode.workspace.openTextDocument({ language: language || 'cpp', content: String(code || '') });
+    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+  }
+
+  // ===== 打开题目 =====
+
+  async openProblem(id) {
+    const problem = this.store.getProblem(id);
+    if (!problem) {
+      vscode.window.showWarningMessage(`没有找到题目 #${id}（可能已从「我的题目」移除）`);
+      return;
+    }
+    const workDir = this.store.workDirFor(problem);
+    const existingLang = this.existingSourceLanguage(workDir);
+    const language = existingLang || config.templateLanguage();
+    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText() });
+
+    const uri = vscode.Uri.file(scaffold.sourcePath);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+    if (config.autoOpenPanel()) this.panel.ensure(true);
+    this.syncActive();
+    this.refreshTree();
+  }
+
+  existingSourceLanguage(workDir) {
+    for (const [language, file] of Object.entries(workspaceCore.SOURCE_FILE_BY_LANGUAGE)) {
+      if (fs.existsSync(path.join(workDir, file))) return language;
+    }
+    return null;
+  }
+
+  async openProblemQuickPick() {
+    const problems = this.store.problems();
+    if (!problems.length) {
+      const pick = await vscode.window.showInformationMessage('还没有题目。可以爬取一道题、导入 JSON，或在浏览器用 Competitive Companion 发送题目。', '爬取题目', '导入 JSON', 'Companion 状态');
+      if (pick === '爬取题目') vscode.commands.executeCommand('att.crawl');
+      else if (pick === '导入 JSON') vscode.commands.executeCommand('att.importProblems');
+      else if (pick === 'Companion 状态') vscode.commands.executeCommand('att.companion');
+      return;
+    }
+    const items = problems
+      .slice()
+      .sort((a, b) => sourceGroupOf(a).localeCompare(sourceGroupOf(b)) || b.id - a.id)
+      .map((problem) => ({
+        label: `${this.store.isSolved(problem.id) ? '$(pass-filled) ' : '$(file-code) '}${problem.title}`,
+        description: `${sourceGroupOf(problem)} · ${statement.difficultyLabel(problem.difficulty)} · ${problem.tests.length} 例`,
+        detail: problem.source_url || `#${problem.id}`,
+        id: problem.id,
+      }));
+    const pick = await vscode.window.showQuickPick(items, {
+      title: 'ATT · 打开题目',
+      placeHolder: '输入关键词过滤，回车打开（会在 .att/work 下准备源文件与题面面板）',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (pick) await this.openProblem(pick.id);
+  }
+
+  async randomProblem() {
+    const problems = this.store.problems();
+    if (!problems.length) {
+      const pick = await vscode.window.showInformationMessage('「我的题目」还是空的：先爬取 / Companion / 导入一道题吧。', '爬取题目', '导入 JSON');
+      if (pick === '爬取题目') vscode.commands.executeCommand('att.crawl');
+      else if (pick === '导入 JSON') vscode.commands.executeCommand('att.importProblems');
+      return;
+    }
+    let candidates = problems.filter((p) => !this.store.isSolved(p.id));
+    if (!candidates.length) candidates = problems;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    await this.openProblem(chosen.id);
+  }
+
+  async deleteProblem(arg) {
+    const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
+    const problem = this.store.getProblem(id);
+    if (!problem) return;
+    const pick = await vscode.window.showWarningMessage(`从「我的题目」中移除「${problem.title}」？`, { modal: true, detail: '只移除题目记录（problems.json）；.att/work 下的代码目录会保留。' }, '移除');
+    if (pick !== '移除') return;
+    this.store.removeProblem(problem.id);
+    this.refreshTree();
+    this.pushState();
+    vscode.window.showInformationMessage(`已移除：${problem.title}`);
+  }
+
+  // ===== 运行测试 / 编译 =====
+
+  async runTests({ singleIndex = null } = {}) {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('当前文件没有题目数据：请从侧边栏打开题目，或用 Companion / 爬取 / 导入获得题目。');
+      return;
+    }
+    if (this._runBusy) {
+      vscode.window.showInformationMessage('上一次运行还没结束，请稍候…');
+      return;
+    }
+    const tests = singleIndex == null ? t.tests : [t.tests[singleIndex]].filter(Boolean);
+    if (!tests.length) {
+      this.toast('warn', '没有测试用例：请在「测试」标签页添加，或用 Companion / 爬取补充样例。');
+      this.panel.showTab('tests');
+      return;
+    }
+
+    const code = await this.readSource(t.filePath);
+    this._runBusy = true;
+    this._busyLabel = singleIndex == null ? '正在编译并运行测试…' : `正在运行测试 #${singleIndex + 1}…`;
+    this.panel.post({ type: 'busy', busy: this._busyLabel });
+    this.updateStatusBar();
+
+    let result;
+    try {
+      const compileOptions = judge.buildCompileOptions(t.language, config.compilerSettings());
+      result = await judge.runTests({
+        language: t.language,
+        sourceCode: code,
+        tests,
+        timeLimitMs: t.problem.time_limit,
+        memoryLimitMB: t.problem.memory_limit,
+        compileOptions,
+      });
+    } catch (error) {
+      result = { language: t.language, verdict: 'CE', total: tests.length, passed: 0, cases: [], timeMs: 0, compileError: error.message || String(error), error: '' };
+    }
+
+    if (singleIndex != null) {
+      result = {
+        ...result,
+        total: 1,
+        cases: result.cases.map((item) => ({ ...item, index: singleIndex })),
+        passed: result.cases.filter((item) => item.pass).length,
+      };
+    }
+
+    const payload = { key: t.key, ts: Date.now(), singleIndex, ...result };
+    this.lastResult = payload;
+    this._runBusy = false;
+    this._busyLabel = '';
+    await this.applyDiagnostics(t, result);
+
+    if (singleIndex == null && t.problem.id > 0) {
+      try {
+        this.store.recordRun({
+          problemId: t.problem.id,
+          title: t.problem.title,
+          verdict: result.verdict,
+          passed: result.passed,
+          total: result.total,
+          timeMs: result.timeMs,
+          language: t.language,
+        });
+      } catch (error) {
+        this.log('记录运行结果失败：' + error.message);
+      }
+    }
+
+    this.panel.post({ type: 'busy', busy: '' });
+    this.panel.post({ type: 'result', result: payload });
+    this.refreshTree();
+    this.updateStatusBar();
+  }
+
+  async compileCheck() {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('当前文件没有题目数据。');
+      return;
+    }
+    const code = await this.readSource(t.filePath);
+    const result = await judge.compileOnly({
+      language: t.language,
+      sourceCode: code,
+      compileOptions: judge.buildCompileOptions(t.language, config.compilerSettings()),
+    });
+    if (result.compiled) {
+      this.diagnostics.clear();
+      this.diagUri = null;
+      vscode.window.showInformationMessage(`编译通过（${judge.languageLabel(t.language)}）。`);
+      return;
+    }
+    const payload = { key: t.key, ts: Date.now(), kind: 'compile', singleIndex: null, language: t.language, verdict: 'CE', total: 0, passed: 0, cases: [], timeMs: 0, compileError: result.error || '编译失败', error: '', timeLimitMs: t.problem.time_limit, memoryLimitMB: t.problem.memory_limit };
+    this.lastResult = payload;
+    await this.applyDiagnostics(t, payload);
+    this.panel.ensure(true);
+    this.panel.post({ type: 'result', result: payload });
+    vscode.window.showErrorMessage('编译失败：已把错误标注到编辑器和「问题」面板。');
+  }
+
+  async applyDiagnostics(target, result) {
+    this.diagnostics.clear();
+    this.diagUri = null;
+    if (!result.compileError) return;
+    const parsed = diagnosticsCore.parseCompileDiagnostics(result.compileError, { language: target.language });
+    if (!parsed.length) return;
+    const uri = vscode.Uri.file(target.filePath);
+    let doc = null;
+    try {
+      doc = await vscode.workspace.openTextDocument(uri);
+    } catch {
+      return;
+    }
+    const list = parsed.map((item) => {
+      const line = Math.min(Math.max(item.line - 1, 0), Math.max(doc.lineCount - 1, 0));
+      const lineText = doc.lineAt(line).text;
+      const column = Math.min(Math.max(item.column - 1, 0), lineText.length);
+      const diagnostic = new vscode.Diagnostic(new vscode.Range(line, column, line, lineText.length), item.message, vscode.DiagnosticSeverity.Error);
+      diagnostic.source = 'ATT';
+      return diagnostic;
+    });
+    this.diagnostics.set(uri, list);
+    this.diagUri = uri.fsPath.toLowerCase();
+  }
+
+  clearDiagnosticsIfMatch(doc) {
+    if (!doc || !doc.uri || doc.uri.scheme !== 'file') return;
+    if (this.diagUri && path.resolve(doc.uri.fsPath).toLowerCase() === this.diagUri) {
+      this.diagnostics.clear();
+      this.diagUri = null;
+    }
+  }
+
+  // ===== 测试用例 =====
+
+  saveTargetTests(rawTests) {
+    const t = this.currentTarget;
+    if (!t) return [];
+    const tests = cleanTests(rawTests);
+    t.tests = tests;
+    t.problem.tests = tests;
+    if (t.kind === 'work') {
+      workspaceCore.saveWorkdirTests(t.workDir, tests);
+      workspaceCore.refreshCphCache(t.workDir, t.problem, t.filePath);
+    } else {
+      workspaceCore.saveStandaloneTests(t.filePath, tests);
+    }
+    return tests;
+  }
+
+  /** 面板里改了测试：保存到 tests.json / 独立覆盖文件。announce=true 时才弹 toast（自动保存保持安静）。 */
+  handleSaveTests(rawTests, announce) {
+    const t = this.currentTarget;
+    if (!t) return;
+    try {
+      const tests = this.saveTargetTests(rawTests);
+      if (announce) this.toast('ok', `已保存 ${tests.length} 组测试`);
+      this.log(`保存测试：${t.problem.title}（${tests.length} 组${announce ? '，手动' : '，自动'}）`);
+    } catch (error) {
+      this.toast('error', `保存测试失败：${error.message}`);
+    }
+  }
+
+  appendTests(target, newTests) {
+    const appended = cleanTests(newTests);
+    if (!appended.length) return 0;
+    const next = [...target.tests, ...appended];
+    this.saveTargetTests(next);
+    this.panel.post({ type: 'tests', tests: next });
+    return appended.length;
+  }
+
+  // ===== 面板消息 =====
+
+  async handleWebviewMessage(message) {
+    if (!message || typeof message !== 'object') return;
+    switch (message.type) {
+      case 'ready':
+        this.pushState();
+        break;
+      case 'run':
+        await this.runTests({ singleIndex: Number.isInteger(message.index) ? message.index : null });
+        break;
+      case 'compile':
+        await this.compileCheck();
+        break;
+      case 'saveTests':
+        this.handleSaveTests(message.tests, !!message.announce);
+        break;
+      case 'openFile':
+        if (this.currentTarget) {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(this.currentTarget.filePath));
+          await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+        }
+        break;
+      case 'openExternal':
+        await this.openExternalUrl(message.url);
+        break;
+      case 'command':
+        if (['att.randomProblem', 'att.openProblem', 'att.crawl', 'att.importProblems', 'att.companion', 'att.ai.setApiKey'].includes(message.name)) {
+          await vscode.commands.executeCommand(message.name);
+        }
+        break;
+      case 'ai':
+        await this.runAi(message.action, message.payload || {});
+        break;
+      case 'kouhu':
+        await this.runKouhu(message.narration || '');
+        break;
+      case 'applyCode':
+        await this.openUntitled(message.code || '', message.language || (this.currentTarget ? this.currentTarget.language : 'cpp'));
+        break;
+      case 'submit':
+        if (message.method === 'browser') await this.submitBrowser();
+        else await this.cphSubmit();
+        break;
+      case 'refetch':
+        await this.refetchStatement();
+        break;
+      case 'copy':
+        await vscode.env.clipboard.writeText(String(message.text || ''));
+        this.toast('ok', '已复制到剪贴板');
+        break;
+      default:
+        break;
+    }
+  }
+
+  async openExternalUrl(rawUrl) {
+    const url = String(rawUrl || '');
+    if (!/^https?:\/\//i.test(url)) return;
+    try {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+    } catch (error) {
+      this.log('打开链接失败：' + error.message);
+    }
+  }
+
+  // ===== AI =====
+
+  pushAi(state) {
+    this.aiState = { ...state, ts: Date.now() };
+    this.panel.post({ type: 'ai', ai: this.aiState });
+    this.updateStatusBar();
+  }
+
+  async ensureAiReady() {
+    const cfg = await config.getLLMConfig(this.ext);
+    if (cfg.apiKey || cfg.provider === 'custom') return cfg;
+    const pick = await vscode.window.showWarningMessage('尚未配置 AI API Key。', '设置 API Key', '打开 AI 设置');
+    if (pick === '设置 API Key') await vscode.commands.executeCommand('att.ai.setApiKey');
+    else if (pick === '打开 AI 设置') await vscode.commands.executeCommand('att.ai.settings');
+    return null;
+  }
+
+  async runAi(action, payload = {}) {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    const cfg = await this.ensureAiReady();
+    if (!cfg) return;
+
+    const title = action === 'hint' ? `${AI_TITLES.hint}（${HINT_LEVEL_LABELS[Math.min(3, Math.max(1, Number(payload.level) || 1)) - 1]}）` : AI_TITLES[action] || 'AI';
+    if (action === 'ask' && !String(payload.question || '').trim()) {
+      this.toast('warn', '请先输入要问的问题');
+      this.panel.showTab('ai');
+      return;
+    }
+
+    const code = await this.readSource(t.filePath);
+    const problem = { ...t.problem };
+    this.panel.ensure(true);
+    this.panel.post({ type: 'showTab', tab: 'ai' });
+    this.pushAi({ action, status: 'start', title, markdown: '', error: '', code: null });
+
+    try {
+      let markdown = '';
+      let codeOut = null;
+      if (action === 'hint') {
+        const level = Math.min(3, Math.max(1, Number(payload.level) || 1));
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.hintMessages(problem, code, level), 4096);
+      } else if (action === 'debug') {
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.debugMessages(problem, code, payload.symptom || ''), 4096);
+      } else if (action === 'ask') {
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.askMessages(problem, code, payload.question), 4096);
+      } else if (action === 'editorial') {
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.editorialMessages(problem), 8192);
+      } else if (action === 'translate') {
+        markdown = await this.translateCurrent(cfg);
+      } else if (action === 'generateTests') {
+        const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem), 8192);
+        const cases = engine.testCases.extractTestCaseArray(text);
+        if (!cases.length) throw new Error('模型没有返回可解析的测试用例 JSON，请重试或更换模型');
+        const base = t.tests.length;
+        const added = this.appendTests(t, cases);
+        markdown = [
+          `已追加 **${added}** 组测试并保存到「测试」标签页。请自行核对期望输出（模型生成，可能有误）。`,
+          '',
+          ...cases.map((item, index) => `**#${base + index + 1}**\n\n输入：\n${statement.codeFence(item.input)}\n\n输出：\n${statement.codeFence(item.output)}`),
+        ].join('\n\n');
+      } else {
+        throw new Error('未知的 AI 操作：' + action);
+      }
+      this.pushAi({ action, status: 'done', title, markdown, error: '', code: codeOut });
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.pushAi({ action, status: 'error', title, markdown: '', error: message, code: null });
+      vscode.window.showErrorMessage(`${title} 失败：${message}`);
+    }
+  }
+
+  async translateCurrent(cfg) {
+    const t = this.currentTarget;
+    let result;
+    if (cfg.apiKey || cfg.provider === 'custom') {
+      result = await engine.translator.translateProblemWithLLM(cfg, t.problem, 'zh-CN');
+    } else {
+      result = await engine.translator.translateProblemFree(t.problem, 'zh-CN');
+    }
+    const translation = (result && result.translation) || {};
+    const merged = { ...t.problem };
+    for (const key of ['title', 'description', 'input_format', 'output_format', 'constraints']) {
+      if (typeof translation[key] === 'string' && translation[key].trim()) merged[key] = translation[key];
+    }
+    let persisted = false;
+    if (t.kind === 'work' && t.problem.id > 0) {
+      const { problem: saved } = this.store.upsertProblem(merged);
+      workspaceCore.updateWorkdir(t.workDir, saved);
+      t.problem = saved;
+      persisted = true;
+      this.refreshTree();
+    } else {
+      t.problem = merged;
+    }
+    this.updateStatusBar();
+    this.panel.post({ type: 'state', state: this.buildState() });
+    const lines = [
+      `题面已翻译${persisted ? '并保存' : '（仅本次会话生效）'} · 模型：\`${(result && result.model) || cfg.model}\``,
+      '',
+      `## ${merged.title}`,
+      '',
+      merged.description || '',
+    ];
+    if (merged.input_format) lines.push('', '### 输入格式', '', merged.input_format);
+    if (merged.output_format) lines.push('', '### 输出格式', '', merged.output_format);
+    if (merged.constraints) lines.push('', '### 数据范围与提示', '', merged.constraints);
+    return lines.join('\n');
+  }
+
+  renderKouhuMarkdown(result) {
+    const lines = [];
+    const passed = !!(result.audit && result.audit.passed);
+    lines.push(`**审查结果**：${passed ? '✅ 通过（代码忠实实现了你的口述步骤）' : '⚠️ 未通过（代码做了口述里没有的算法决策，请检查）'}`);
+    const steps = Array.isArray(result.explicitSteps) ? result.explicitSteps : [];
+    if (steps.length) {
+      lines.push('', '### 识别到的口述步骤');
+      for (const step of steps) lines.push(`- **${step.id}** ${step.text}`);
+    }
+    const violations = result.audit && Array.isArray(result.audit.violations) ? result.audit.violations : [];
+    if (violations.length) {
+      lines.push('', '### 审查发现的问题');
+      for (const item of violations) lines.push(`- \`${item.kind || 'violation'}\`：${item.reason || ''}${item.evidence ? `（\`${item.evidence}\`）` : ''}`);
+    }
+    const pending = Array.isArray(result.pendingDecisions) ? result.pendingDecisions : [];
+    if (pending.length) {
+      lines.push('', '### 口述里没定、需要你补充的决策');
+      for (const item of pending) lines.push(`- **${item.topic || ''}**：${item.reason || ''}`);
+    }
+    const omissions = Array.isArray(result.omissions) ? result.omissions : [];
+    if (omissions.length) {
+      lines.push('', '### 口述中缺失的步骤');
+      for (const item of omissions) lines.push(`- **${item.topic || ''}**：${item.problemReference || ''}`);
+    }
+    lines.push('', '### 生成的代码', '', statement.codeFence(result.code || ''));
+    lines.push('', '_点击下方「应用到新文件」在编辑器中打开，检查编译通过后再保存。_');
+    return lines.join('\n');
+  }
+
+  async runKouhu(narration) {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    this.panel.ensure(true);
+    this.panel.post({ type: 'showTab', tab: 'ai' });
+    const text = String(narration || '').trim();
+    if (!text) {
+      this.pushAi({ action: 'kouhu', status: 'error', title: AI_TITLES.kouhu, markdown: '', error: '请先在输入框写下你的口述思路。', code: null });
+      return;
+    }
+    const cfg = await this.ensureAiReady();
+    if (!cfg) return;
+
+    this.pushAi({ action: 'kouhu', status: 'start', title: '口胡：正在按口述生成代码…', markdown: '', error: '', code: null });
+    try {
+      const kouhu = engine.kouhu.createKouhuService({
+        llmChat: engine.llm.llmChat,
+        skillPath: path.join(this.resourceRoot, 'kouhu', 'SKILL.md'),
+      });
+      const problem = { ...t.problem, id: t.problem.id > 0 ? t.problem.id : 1 };
+      const result = await kouhu.generate({
+        config: cfg,
+        problem,
+        language: t.language,
+        narration: text,
+        onProgress: (progress) => {
+          this.pushAi({ action: 'kouhu', status: 'start', title: progress.message || '口胡生成中…', markdown: '', error: '', code: null });
+        },
+      });
+      this.pushAi({ action: 'kouhu', status: 'done', title: AI_TITLES.kouhu, markdown: this.renderKouhuMarkdown(result), error: '', code: result.code || null });
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.pushAi({ action: 'kouhu', status: 'error', title: AI_TITLES.kouhu, markdown: '', error: message, code: null });
+      vscode.window.showErrorMessage('口胡生成失败：' + message);
+    }
+  }
+
+  // ===== 提交到 OJ =====
+
+  async cphSubmit() {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    const url = String(t.problem.source_url || '');
+    const m = /codeforces\.(?:com|ru)\/(?:contest|gym)\/(\d+)\/problem\/([A-Za-z0-9]+)/i.exec(url);
+    if (!m) {
+      vscode.window.showWarningMessage('CPH 提交（cph-submit）目前只支持带 Codeforces 链接的题目；其他平台请用「浏览器提交」。');
+      return;
+    }
+    if (!this.companion.running) this.startCompanion();
+    const code = await this.readSource(t.filePath);
+    const languageId = String(config.cphSubmitLanguageId());
+    this.companion.setPendingSubmit({ problemName: m[1] + m[2], languageId, sourceCode: code, url });
+    const pick = await vscode.window.showInformationMessage(
+      `已准备 CPH 提交：${m[1]}${m[2]}（languageId=${languageId}）。请保持浏览器和 cph-submit 扩展开启，它会在几秒内取走代码并自动打开交题页。`,
+      '复制说明',
+    );
+    if (pick === '复制说明') {
+      await vscode.env.clipboard.writeText(
+        'CPH 提交使用说明：\n1. 浏览器（Chrome/Firefox）安装 cph-submit 扩展并保持开启；\n2. 保持 Codeforces 已登录；\n3. 在 VS Code 运行「ATT: CPH 提交（cph-submit 浏览器扩展）」；\n4. 几秒内 cph-submit 会取走代码并打开提交页、自动选语言并填入代码，确认后点 Submit。',
+      );
+      this.toast('ok', '说明已复制');
+    }
+  }
+
+  async submitBrowser() {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    const code = await this.readSource(t.filePath);
+    await vscode.env.clipboard.writeText(code);
+    const url = String(t.problem.source_url || '');
+    let submitUrl = url;
+    let m;
+    if (/codeforces\.(?:com|ru)/i.test(url)) {
+      m = /\/(contest|gym)\/(\d+)/i.exec(url);
+      if (m) submitUrl = `https://codeforces.com/${m[1].toLowerCase()}/${m[2]}/submit`;
+    } else if ((m = /atcoder\.jp\/contests\/([^/?#]+)\/tasks\/([^/?#]+)/i.exec(url))) {
+      submitUrl = `https://atcoder.jp/contests/${m[1]}/tasks/${m[2]}/submit`;
+    }
+    if (/^https?:\/\//i.test(submitUrl)) {
+      await vscode.env.openExternal(vscode.Uri.parse(submitUrl));
+      vscode.window.showInformationMessage('代码已复制到剪贴板，并已打开提交页：粘贴代码、选择语言后提交。');
+    } else {
+      vscode.window.showInformationMessage('代码已复制到剪贴板。当前题目缺少原题链接，请手动打开对应 OJ 提交页。');
+    }
+  }
+
+  // ===== 爬取 / 导入 =====
+
+  async crawlInteractive() {
+    const input = await vscode.window.showInputBox({
+      title: 'ATT · 爬取题目',
+      prompt: '粘贴 Codeforces 题目 / 比赛链接、洛谷题号（如 P1000）或题单链接；纯数字 = Codeforces 比赛 ID',
+      placeHolder: '例：https://codeforces.com/contest/2278/problem/A ｜ P1000 ｜ https://www.luogu.com.cn/training/123',
+      ignoreFocusOut: true,
+      validateInput: (value) => (companionCore.parseCrawlInput(value) ? null : '无法识别：支持 Codeforces 题目/比赛链接、cf:2278、洛谷 P 题号、ps:123 题单'),
+    });
+    if (!input) return;
+    await this.crawl(input);
+  }
+
+  async crawl(rawText) {
+    const plan = companionCore.parseCrawlInput(rawText);
+    if (!plan) {
+      vscode.window.showWarningMessage('无法识别输入：支持 Codeforces 题目/比赛链接、cf:比赛ID、洛谷题号（P1000）、ps:题单ID。AtCoder / 牛客 请使用 Competitive Companion。');
+      return;
+    }
+    const labels = {
+      'cf-single': '正在抓取 Codeforces 题目…',
+      'cf-contest': '正在抓取 Codeforces 整场比赛…',
+      'lg-single': '正在抓取洛谷题目…',
+      'lg-set': '正在抓取洛谷题单…',
+    };
+    let localized;
+    let translateError = '';
+    try {
+      localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: labels[plan.target], cancellable: false }, async (progress) => {
+        let raw;
+        if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url);
+        else if (plan.target === 'cf-contest') raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId);
+        else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid);
+        else raw = await engine.luogu.crawlLuoguProblemSet(plan.psId);
+
+        let result = raw;
+        progress.report({ message: '正在转换为简体中文…' });
+        try {
+          result = await engine.translator.translateCrawledResultToChinese(raw, (done, total, item) => {
+            progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
+          });
+        } catch (error) {
+          translateError = error.message || String(error);
+          this.log('自动翻译失败，保留原文：' + translateError);
+        }
+        return result;
+      });
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.log('爬取失败：' + message);
+      vscode.window.showErrorMessage('爬取失败：' + message);
+      return;
+    }
+
+    try {
+      if (localized && Array.isArray(localized.problems)) {
+        const added = localized.problems.map((item) => this.store.upsertProblem(this.normalizeCrawled(item)).problem);
+        this.refreshTree();
+        this.pushState();
+        if (translateError) vscode.window.showWarningMessage(`已添加 ${added.length} 道题（自动翻译失败，保留原文）：${translateError}`);
+        else vscode.window.showInformationMessage(`已添加 ${added.length} 道题到「我的题目」。`);
+        const pick = await vscode.window.showQuickPick(
+          added.map((problem) => ({ label: problem.title, description: `${problem.tests.length} 组样例 · ${problem.time_limit} ms`, id: problem.id })),
+          { title: '选择一道题打开', placeHolder: '选择要打开的题目（Esc 跳过）' },
+        );
+        if (pick) await this.openProblem(pick.id);
+      } else {
+        const { problem } = this.store.upsertProblem(this.normalizeCrawled(localized));
+        this.refreshTree();
+        this.pushState();
+        if (translateError) vscode.window.showWarningMessage(`题目已添加，但自动翻译失败（保留原文）：${translateError}`);
+        await this.openProblem(problem.id);
+      }
+    } catch (error) {
+      vscode.window.showErrorMessage('保存题目失败：' + (error.message || error));
+    }
+  }
+
+  normalizeCrawled(problem) {
+    const { _cfInfo, _lgInfo, ...rest } = problem || {};
+    const id = Number(rest.id);
+    return { ...rest, id: Number.isSafeInteger(id) && id > 0 ? id : undefined };
+  }
+
+  async importProblems() {
+    const uris = await vscode.window.showOpenDialog({ canSelectMany: true, filters: { '题目 JSON': ['json'] }, title: '选择要导入的题目 JSON（数组，或 { problems: [...] }）' });
+    if (!uris || !uris.length) return;
+    let added = 0;
+    const errors = [];
+    for (const uri of uris) {
+      try {
+        const parsed = JSON.parse(await fs.promises.readFile(uri.fsPath, 'utf8'));
+        const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.problems) ? parsed.problems : [parsed];
+        for (const raw of list) {
+          if (!raw || typeof raw !== 'object' || !(raw.title || raw.name)) {
+            errors.push(`${path.basename(uri.fsPath)}：有一项缺少 title`);
+            continue;
+          }
+          this.store.upsertProblem(companionCore.problemFromImport(raw));
+          added += 1;
+        }
+      } catch (error) {
+        errors.push(`${path.basename(uri.fsPath)}：${error.message}`);
+      }
+    }
+    this.refreshTree();
+    this.pushState();
+    if (added) vscode.window.showInformationMessage(`已导入 ${added} 道题到「我的题目」。${errors.length ? `（${errors.length} 项被跳过）` : ''}`);
+    if (errors.length) vscode.window.showWarningMessage('部分内容未导入：' + errors.slice(0, 3).join('；'));
+  }
+
+  // ===== Companion =====
+
+  startCompanion() {
+    this.companion.start();
+    setTimeout(() => this.updateCompanionUi(), 50);
+  }
+
+  stopCompanion() {
+    this.companion.stop();
+    this.updateCompanionUi();
+  }
+
+  updateCompanionUi() {
+    this.pushState();
+  }
+
+  companionStatusText() {
+    if (this.companion.running) return `运行中 · http://127.0.0.1:${this.companion.port}/`;
+    if (this.companion.lastError) return `启动失败：${this.companion.lastError}`;
+    return '未启动';
+  }
+
+  async showCompanionStatus() {
+    const text = this.companionStatusText();
+    const pick = await vscode.window.showInformationMessage(
+      `Competitive Companion 接收器：${text}\n在浏览器安装 Competitive Companion 后，打开题目页点「+」，题目会自动进入「我的题目」并打开。CPH Submit 也使用同一端口。`,
+      '复制地址',
+      this.companion.running ? '停用' : '启用',
+      '打开日志',
+    );
+    if (pick === '复制地址') await vscode.env.clipboard.writeText(`http://127.0.0.1:${this.companion.port || config.companionSettings().port}/`);
+    else if (pick === '停用') this.stopCompanion();
+    else if (pick === '启用') this.startCompanion();
+    else if (pick === '打开日志') this.output.show(true);
+  }
+
+  async toggleCompanion() {
+    if (this.companion.running) {
+      this.stopCompanion();
+      vscode.window.showInformationMessage('已停用 Companion 接收器（仅本次会话；可在设置 att.companion.enabled 中永久关闭）。');
+    } else {
+      this.startCompanion();
+      vscode.window.showInformationMessage(`已启用 Companion 接收器：http://127.0.0.1:${config.companionSettings().port}/`);
+    }
+  }
+
+  /**
+   * Companion POST 处理入口：同步保存并返回结果，打开文件与补全题面放到下一拍异步执行。
+   */
+  receiveCompanion(data) {
+    const payload = data && typeof data === 'object' ? data : {};
+    const url = String(payload.url || '').trim();
+    const existing = url ? this.store.findBySourceUrl(url) : null;
+    const problem = companionCore.companionToProblem(payload, existing);
+    const { problem: saved, created } = this.store.upsertProblem(problem);
+    this.log(`[Companion] ${created ? '新增' : '更新'}题目：${saved.title}（${saved.tests.length} 组样例）`);
+    setTimeout(() => {
+      this.afterCompanion(saved).catch((error) => this.log('[Companion] 打开题目失败：' + (error && error.message ? error.message : error)));
+    }, 60);
+    return { title: saved.title, tests: saved.tests.length, created };
+  }
+
+  async afterCompanion(problem) {
+    this.refreshTree();
+    if (config.companionSettings().autoOpen) {
+      await this.openProblem(problem.id);
+      vscode.window.setStatusBarMessage(`$(check) 已接收题目：${problem.title}（${problem.tests.length} 组样例）`, 5000);
+    } else {
+      const pick = await vscode.window.showInformationMessage(`已接收题目：${problem.title}（${problem.tests.length} 组样例）`, '打开');
+      if (pick === '打开') await this.openProblem(problem.id);
+    }
+    const url = String(problem.source_url || '');
+    if (/codeforces\.(?:com|ru)|luogu\./i.test(url)) {
+      this.enrichProblem(problem.id, { notify: false })
+        .then((ok) => {
+          if (ok) this.log(`[Companion] 已自动补全题面：${problem.title}`);
+        })
+        .catch((error) => this.log(`[Companion] 后台补全题面失败（${problem.title}）：${error.message}`));
+    }
+  }
+
+  async refetchStatement() {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    if (t.kind === 'work' && t.problem.id > 0) {
+      try {
+        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: '正在重新抓取题面…', cancellable: false }, async () => {
+          await this.enrichProblem(t.problem.id, { notify: true });
+        });
+      } catch (error) {
+        vscode.window.showErrorMessage('重新抓取题面失败：' + (error.message || error));
+      }
+      return;
+    }
+    vscode.window.showWarningMessage('独立文件没有题库记录，无法自动重新抓取；请在「我的题目」中打开题目后重试。');
+  }
+
+  /**
+   * 用爬虫补全 / 刷新题目题面（Codeforces / 洛谷），自动翻译并同步工作目录与面板。
+   * @returns {Promise<boolean>}
+   */
+  async enrichProblem(problemId, { notify = true } = {}) {
+    const problem = this.store.getProblem(problemId);
+    if (!problem) throw new Error('题目不存在');
+    const url = String(problem.source_url || '');
+    if (!url) throw new Error('该题没有原题链接');
+    let crawled;
+    if (/codeforces\.(?:com|ru)/i.test(url)) {
+      crawled = await engine.codeforces.crawlCodeforcesSingle(url);
+    } else if (/luogu\./i.test(url)) {
+      const m = /luogu\.(?:com\.cn|com)\/problem\/([PU]?\d+)/i.exec(url);
+      if (!m) throw new Error('无法从链接识别洛谷题号');
+      crawled = await engine.luogu.crawlLuoguSingle(m[1]);
+    } else {
+      throw new Error('目前只支持 Codeforces / 洛谷 的题面抓取；AtCoder / 牛客 请使用 Competitive Companion 的样例，或手动粘贴题面到题目描述');
+    }
+
+    let localized = crawled;
+    try {
+      localized = await engine.translator.translateCrawledProblemToChinese(crawled);
+    } catch (error) {
+      this.log('题面自动翻译失败（保留原文）：' + error.message);
+    }
+
+    const merged = {
+      ...problem,
+      title: localized.title || problem.title,
+      difficulty: localized.difficulty || problem.difficulty,
+      description: localized.description || problem.description,
+      input_format: localized.input_format || problem.input_format,
+      output_format: localized.output_format || problem.output_format,
+      constraints: localized.constraints || problem.constraints,
+      time_limit: Number(localized.time_limit) > 0 ? localized.time_limit : problem.time_limit,
+      memory_limit: Number(localized.memory_limit) > 0 ? localized.memory_limit : problem.memory_limit,
+      tests: Array.isArray(localized.tests) && localized.tests.length ? localized.tests : problem.tests,
+      tags: [...new Set([...statement.tagsOf(problem), ...statement.tagsOf(localized)])],
+      source: localized.source || problem.source,
+      source_url: problem.source_url || localized.source_url,
+    };
+    const { problem: saved } = this.store.upsertProblem(merged);
+    const workDir = this.store.findWorkDir(saved.id) || this.store.workDirFor(saved);
+    if (fs.existsSync(workDir)) workspaceCore.updateWorkdir(workDir, saved);
+
+    // 当前正在编辑这道题：刷新面板
+    if (this.currentTarget && this.currentTarget.kind === 'work' && path.resolve(this.currentTarget.workDir) === path.resolve(workDir)) {
+      this.currentTarget = this.resolveTarget(vscode.Uri.file(this.currentTarget.filePath)) || this.currentTarget;
+      this.pushState();
+      this.updateStatusBar();
+    }
+    this.refreshTree();
+    if (notify) vscode.window.showInformationMessage(`题面已更新：${saved.title}`);
+    return true;
+  }
+
+  // ===== 工作区 / 配置变化 =====
+
+  handleWorkspaceFoldersChanged() {
+    this._store = null;
+    this.currentTarget = null;
+    this.lastResult = null;
+    this.aiState = null;
+    this.syncActive();
+    this.refreshTree();
+  }
+
+  async handleConfigurationChanged(event) {
+    if (event.affectsConfiguration('att.companion')) {
+      this.companion.stop();
+      if (config.companionSettings().enabled) this.startCompanion();
+      else this.updateCompanionUi();
+    }
+    if (event.affectsConfiguration('att.ai')) await this.refreshAiStatus();
+    this.pushState();
+  }
+
+  dispose() {
+    this.companion.stop();
+    this.statusBar.dispose();
+    this.aiStatusBar.dispose();
+    this.output.dispose();
+    this.diagnostics.dispose();
+  }
+}
+
+module.exports = { Context, AI_TITLES, HINT_LEVEL_LABELS };
