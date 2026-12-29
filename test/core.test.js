@@ -66,9 +66,13 @@ test('statement: problemToMarkdown 渲染完整题面并处理代码围栏', () 
   );
   assert.doesNotMatch(preview, /难度：简单/);
   assert.doesNotMatch(preview, /原题链接/);
+  assert.doesNotMatch(preview, /`基础` `数学`/);
   assert.match(preview, /## 题目描述/);
   assert.match(preview, /## 样例/);
-  assert.match(preview, /`基础` `数学`/);
+  // 完整版（写盘 / 导出 / AI 提示词）仍保留标签与元信息
+  const full = statement.problemToMarkdown(sampleProblem({ source_url: 'https://codeforces.com/contest/2072/problem/A' }));
+  assert.match(full, /难度：简单/);
+  assert.match(full, /`基础` `数学`/);
 });
 
 test('companion: hashId 稳定、为正整数', () => {
