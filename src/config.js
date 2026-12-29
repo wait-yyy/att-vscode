@@ -29,23 +29,60 @@ function templateLanguage() {
   return ['cpp', 'c', 'python', 'java'].includes(value) ? value : 'cpp';
 }
 
+const TEMPLATE_PATH_KEYS = {
+  cpp: 'template.cppPath',
+  c: 'template.cPath',
+  python: 'template.pythonPath',
+  java: 'template.javaPath',
+};
+const TEMPLATE_LABELS = { cpp: 'C++', c: 'C', python: 'Python', java: 'Java' };
+
+/** 把模板文件路径解析为绝对路径（相对路径按工作区根目录解析）。 */
+function resolveTemplatePath(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  if (path.isAbsolute(raw)) return raw;
+  const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  if (!folder) return null;
+  return path.join(folder.uri.fsPath, raw);
+}
+
 /**
- * 解析模板文件路径（绝对路径或相对工作区）。未配置或文件不存在时返回 null（使用内置模板）。
+ * 读取指定语言的代码模板文本：按语言的模板路径 → 旧版通用 template.path → 都缺失时返回 null（使用内置模板）。
+ * @param {string} [language]
  */
-function templateText() {
-  const value = String(cfg().get('template.path', '') || '').trim();
-  if (!value) return null;
-  let resolved = value;
-  if (!path.isAbsolute(value)) {
-    const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
-    if (!folder) return null;
-    resolved = path.join(folder.uri.fsPath, value);
+function templateText(language) {
+  const lang = Object.prototype.hasOwnProperty.call(TEMPLATE_PATH_KEYS, language) ? language : templateLanguage();
+  const candidates = [cfg().get(TEMPLATE_PATH_KEYS[lang], ''), cfg().get('template.path', '')];
+  for (const candidate of candidates) {
+    const resolved = resolveTemplatePath(candidate);
+    if (!resolved) continue;
+    try {
+      return require('node:fs').readFileSync(resolved, 'utf8');
+    } catch {
+      /* 继续尝试下一个候选 */
+    }
   }
-  try {
-    return require('node:fs').readFileSync(resolved, 'utf8');
-  } catch {
-    return null;
+  return null;
+}
+
+/** 各语言模板当前是否自定义（用于设置面板概览）。 */
+function templateInfo() {
+  const out = [];
+  for (const lang of Object.keys(TEMPLATE_PATH_KEYS)) {
+    const configured = cfg().get(TEMPLATE_PATH_KEYS[lang], '') || '';
+    const resolved = resolveTemplatePath(configured);
+    let exists = false;
+    if (resolved) {
+      try {
+        exists = require('node:fs').existsSync(resolved);
+      } catch {
+        exists = false;
+      }
+    }
+    out.push({ language: lang, label: TEMPLATE_LABELS[lang], path: configured ? String(configured) : '', resolved: resolved || '', exists, custom: !!(configured && exists) });
   }
+  return out;
 }
 
 function companionSettings() {
@@ -60,6 +97,32 @@ function companionSettings() {
 
 function autoOpenPanel() {
   return cfg().get('panel.autoOpen', true) !== false;
+}
+
+/** 题面面板与代码编辑器的左右排列：right（代码左/题面右）、left（题面左/代码右）、same（同一标签组）。 */
+function panelSettings() {
+  const value = cfg().get('panel.layout', 'right');
+  return {
+    layout: ['right', 'left', 'same'].includes(value) ? value : 'right',
+    autoOpen: autoOpenPanel(),
+  };
+}
+
+/** 独立文件模式：任意源文件即使没有题面，也可以运行测试/在测试侧边栏管理用例。 */
+function standaloneSettings() {
+  return { enabled: cfg().get('standalone.enabled', true) !== false };
+}
+
+/** 题库侧边栏的分类 / 排序设置。 */
+function problemsSettings() {
+  const c = cfg();
+  const groupBy = String(c.get('problems.groupBy', 'source') || 'source');
+  const sortBy = String(c.get('problems.sortBy', 'recent') || 'recent');
+  return {
+    groupBy: ['source', 'category', 'status', 'difficulty', 'tag', 'none'].includes(groupBy) ? groupBy : 'source',
+    sortBy: ['recent', 'id', 'title', 'difficulty', 'tests'].includes(sortBy) ? sortBy : 'recent',
+    hideSolved: c.get('problems.hideSolved', false) === true,
+  };
 }
 
 function cphSubmitLanguageId() {
@@ -297,8 +360,15 @@ module.exports = {
   compilerSettings,
   templateLanguage,
   templateText,
+  templateInfo,
+  resolveTemplatePath,
+  TEMPLATE_PATH_KEYS,
+  TEMPLATE_LABELS,
   companionSettings,
   autoOpenPanel,
+  panelSettings,
+  standaloneSettings,
+  problemsSettings,
   cphSubmitLanguageId,
   submitSettings,
   uiSettings,

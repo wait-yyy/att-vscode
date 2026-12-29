@@ -75,3 +75,19 @@ test('validateSettingsPayload 过滤未知键并收集错误', () => {
   assert.equal('unknown.key' in updates, false);
   assert.equal('ui.mutedColor' in updates, false);
 });
+
+test('设置项 schema 与 package.json contributes.configuration 保持同步', () => {
+  const pkg = require('../package.json');
+  const properties = (pkg.contributes && pkg.contributes.configuration && pkg.contributes.configuration.properties) || {};
+  for (const key of FIELDS_BY_KEY.keys()) {
+    const prop = properties[`att.${key}`];
+    assert.ok(prop, `package.json 缺少配置项 att.${key}`);
+    assert.deepEqual(prop.default, SETTING_DEFAULTS[key], `配置项 att.${key} 的默认值与 schema 不一致`);
+  }
+  for (const [name, prop] of Object.entries(properties)) {
+    const fieldKey = name.replace(/^att\./, '');
+    if (FIELDS_BY_KEY.has(fieldKey)) continue;
+    // 动作项对应的不是配置项；其余配置都必须能在设置面板中找到入口。
+    assert.ok(fieldKey === 'ai.apiKey', `package.json 配置项 ${name} 未加入设置面板 schema`);
+  }
+});

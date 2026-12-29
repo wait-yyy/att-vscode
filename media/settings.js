@@ -17,6 +17,12 @@
     code: '<path d="m8 8-5 4 5 4"/><path d="m16 8 5 4-5 4"/><path d="m13.5 5-3 14"/>',
     cloud: '<path d="M18 16.5a4 4 0 0 0-.6-8 6 6 0 0 0-11.4 1.6A3.5 3.5 0 0 0 6.5 17"/>',
     send: '<path d="M21.5 2.5 10.8 13.2"/><path d="M21.5 2.5 14.8 21.5l-4-8.3-8.3-4z"/>',
+    layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/>',
+    fileCode: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m10 13-2 2 2 2"/><path d="m14 13 2 2-2 2"/>',
+    radio: '<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/>',
+    mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/><path d="M8 22h8"/>',
+    terminal: '<path d="m5 8 4 4-4 4"/><path d="M12 16h7"/>',
   };
 
   function icon(name, size) {
@@ -24,7 +30,19 @@
     return `<svg class="ico" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
   }
 
-  const SECTION_ICONS = { ui: 'palette', ai: 'sparkles', editor: 'code', crawl: 'cloud', submit: 'send' };
+  const SECTION_ICONS = {
+    ui: 'palette',
+    layout: 'layout',
+    problems: 'list',
+    templates: 'fileCode',
+    compile: 'terminal',
+    crawl: 'cloud',
+    companion: 'radio',
+    ai: 'sparkles',
+    kouhu: 'mic',
+    submit: 'send',
+    misc: 'settings',
+  };
   const SCHEMA = window.ATTSettingsSchema || [];
   const FIELDS = {};
   SCHEMA.forEach((section) => (section.fields || []).forEach((field) => { FIELDS[field.key] = field; }));
@@ -118,7 +136,24 @@
         meta.hduUsername ? `<div class="st-hint">当前 HDU 用户名：${esc(meta.hduUsername)}</div>` : ''
       }</div>`;
     }
-    if (sectionId === 'editor' && meta.dataDir) {
+    if (sectionId === 'layout') {
+      const labels = { right: '代码在左、题面在右', left: '题面在左、代码在右', same: '题面与代码同一标签组' };
+      return `<div class="st-status-row"><span class="chip muted">当前布局：${esc(labels[meta.layout] || labels.right)}</span><span class="st-hint">修改后打开题目即生效；也可点上方按钮立即切换</span></div>`;
+    }
+    if (sectionId === 'templates') {
+      const list = Array.isArray(meta.templates) ? meta.templates : [];
+      const rows = list
+        .map(
+          (item) => `<div class="st-tpl-row ${item.custom ? 'active' : ''}">
+            <span class="st-account-oj">${esc(item.label)}</span>
+            <span class="st-account-name">${esc(item.path || '内置模板')}</span>
+            <span class="st-account-tags">${item.custom ? '<span class="chip ok">自定义</span>' : item.path ? '<span class="chip warn">文件不存在</span>' : '<span class="chip muted">内置</span>'}</span>
+          </div>`,
+        )
+        .join('');
+      return `<div class="st-block"><div class="st-block-title">各语言模板状态</div><div class="st-accounts">${rows}</div><div class="st-hint">模板文件默认放在 .att/templates/ 下；修改并保存模板后，新建题目会直接使用。</div></div>`;
+    }
+    if (sectionId === 'misc' && meta.dataDir) {
       return `<div class="st-block"><div class="st-block-title">数据目录</div><div class="st-path">${esc(meta.dataDir)}</div><div class="st-hint">题目、测试与做题记录保存在工作区的 .att 目录（无工作区时存于插件全局存储）。</div></div>`;
     }
     return '';

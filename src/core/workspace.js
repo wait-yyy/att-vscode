@@ -202,6 +202,25 @@ function updateWorkdir(workDir, problem, options = {}) {
 }
 
 /**
+ * 独立文件（无题面、无 json 的普通源文件）：读取同名 .att-tests.json 与同名 .md（如果存在）。
+ * 用于「直接编辑文件不引用题面」模式，测试结果保存在同目录 `<文件名>.att-tests.json`。
+ */
+function readPlainFile(filePath) {
+  const dir = path.dirname(filePath);
+  const stem = path.basename(filePath).replace(/\.[^.]+$/, '');
+  const testsPath = path.join(dir, `${stem}.att-tests.json`);
+  const record = readJsonFile(testsPath);
+  const tests = record && Array.isArray(record.tests) ? cleanTests(record.tests) : [];
+  let statementMarkdown = null;
+  try {
+    statementMarkdown = fs.readFileSync(path.join(dir, `${stem}.md`), 'utf8');
+  } catch {
+    /* 没有同名 md */
+  }
+  return { tests, testsPath, statementMarkdown };
+}
+
+/**
  * 独立文件（不在 .att/work 下）：读取同名 .json / .att-tests.json / .cph 缓存 / 同名 .md 题面。
  * 兼容 CPH 的 `.cph/.<文件名>_<md5>.prob` 与 cph-add-tool 的 `<题号>.json` 布局。
  *
@@ -311,5 +330,6 @@ module.exports = {
   saveWorkdirTests,
   updateWorkdir,
   readStandalone,
+  readPlainFile,
   saveStandaloneTests,
 };

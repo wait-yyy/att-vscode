@@ -23,6 +23,7 @@ const { TestsSidebarProvider } = require('./tests-view');
 const { KouhuPanel } = require('./kouhu-panel');
 const { SettingsPanel } = require('./settings-panel');
 const { FIELDS_BY_KEY, SETTING_DEFAULTS, validateSettingsPayload } = require('./settings-schema');
+const { GROUP_OPTIONS, SORT_OPTIONS } = require('./core/problem-list');
 
 const AI_TITLES = {
   hint: 'AI 提示',
@@ -188,20 +189,54 @@ class Context {
       };
     }
 
+    // .att/templates 下的模板文件只是普通编辑文件，不进入独立文件模式。
+    const relStorage = path.relative(this.storageRoot, filePath);
+    if (relStorage && !relStorage.startsWith('..') && !path.isAbsolute(relStorage) && relStorage.split(path.sep)[0] === 'templates') return null;
+
     const standalone = workspaceCore.readStandalone(filePath);
-    if (!standalone) return null;
-    return {
-      kind: 'standalone',
-      key: `file:${filePath}`,
-      workDir: path.dirname(filePath),
-      problem: standalone.problem,
-      tests: standalone.tests,
-      statementMarkdown: standalone.statementMarkdown,
-      testsPath: standalone.testsPath,
-      dataPath: standalone.dataPath,
-      filePath,
-      language,
-    };
+    if (standalone) {
+      return {
+        kind: 'standalone',
+        key: `file:${filePath}`,
+        workDir: path.dirname(filePath),
+        problem: standalone.problem,
+        tests: standalone.tests,
+        statementMarkdown: standalone.statementMarkdown,
+        testsPath: standalone.testsPath,
+        dataPath: standalone.dataPath,
+        filePath,
+        language,
+      };
+    }
+
+    // 独立文件模式：任意源文件（无题面、无题目 json）也可以直接运行与在侧边栏管理测试。
+    if (config.standaloneSettings().enabled) {
+      const plain = workspaceCore.readPlainFile(filePath);
+      return {
+        kind: 'plain',
+        key: `file:${filePath}`,
+        workDir: path.dirname(filePath),
+        problem: {
+          id: 0,
+          title: path.basename(filePath),
+          difficulty: '',
+          tags: [],
+          description: '',
+          input_format: '',
+          output_format: '',
+          constraints: '',
+          time_limit: 0,
+          memory_limit: 0,
+          tests: plain.tests,
+        },
+        tests: plain.tests,
+        statementMarkdown: plain.statementMarkdown,
+        testsPath: plain.testsPath,
+        filePath,
+        language,
+      };
+    }
+    return null;
   }
 
   // CodeLens 传入的是 document.uri；确保运行 / 提交作用在点击的那个文件上。
@@ -253,7 +288,22 @@ class Context {
     const t = this.currentTarget;
     if (!t) return { ...base, empty: true };
 
-    const markdown = t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem, { preview: true });
+    const isPlain = t.kind === 'plain';
+    const plainMarkdown = isPlain
+      ? t.statementMarkdown ||
+        [
+          '# 独立文件模式',
+          '',
+          `当前文件 \`${path.basename(t.filePath)}\` 没有关联题面，可以直接编写代码并在侧边栏「测试」视图中添加用例、运行测试与仅编译。`,
+          '',
+          '### 说明',
+          '',
+          `- 测试用例保存在同目录的 \`${path.basename(t.testsPath)}\`，不会生成额外题目。`,
+          '- 如果同目录存在同名 `.md` 文件，会作为题面显示在这里。',
+          '- 想使用样例自动爬取、翻译、AI 题解、提交判题等功能时，请在「我的题目」中打开题目或使用「爬取题目」。',
+        ].join('\n')
+      : '';
+    const markdown = isPlain ? plainMarkdown : t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem, { preview: true });
     const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
     const sourceUrl = t.problem.source_url || '';
     const ref = sourceUrl ? ojCore.parseProblemUrl(sourceUrl) : null;
@@ -265,22 +315,23 @@ class Context {
       kind: t.kind,
       problemId: t.problem.id > 0 ? t.problem.id : 0,
       title: t.problem.title,
-      difficulty: t.problem.difficulty,
-      difficultyLabel: statement.difficultyLabel(t.problem.difficulty),
-      tags: statement.tagsOf(t.problem),
-      timeLimitMs: t.problem.time_limit,
-      memoryLimitMB: t.problem.memory_limit,
+      difficulty: isPlain ? '' : t.problem.difficulty,
+      difficultyLabel: isPlain ? '独立文件' : statement.difficultyLabel(t.problem.difficulty),
+      tags: isPlain ? [] : statement.tagsOf(t.problem),
+      timeLimitMs: isPlain ? 0 : t.problem.time_limit,
+      memoryLimitMB: isPlain ? 0 : t.problem.memory_limit,
       sourceUrl,
       oj,
       ojLabel: oj ? ojCore.ojLabel(oj) : '',
       autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
-      group: sourceGroupOf(t.problem),
+      group: isPlain ? '' : sourceGroupOf(t.problem),
       statementMarkdown: markdown,
       tests: t.tests,
       language: t.language,
       languageLabel: judge.languageLabel(t.language),
       fileName: path.basename(t.filePath),
       filePath: t.filePath,
+      panelLayout: config.panelSettings().layout,
       solved: t.problem.id > 0 ? this.store.isSolved(t.problem.id) : false,
       result,
       ai: this.aiState,
@@ -393,8 +444,137 @@ class Context {
     return fs.promises.readFile(filePath, 'utf8');
   }
 
-  readTemplateText() {
-    return config.templateText();
+  readTemplateText(language) {
+    return config.templateText(language);
+  }
+
+  /** 当前题面布局（供面板与设置面板使用）。 */
+  panelLayout() {
+    return config.panelSettings().layout;
+  }
+
+  /** 默认把题面面板放在哪一列（新建面板时用）。 */
+  defaultPanelColumn() {
+    const layout = config.panelSettings().layout;
+    if (layout === 'same') return vscode.ViewColumn.Active;
+    if (layout === 'left') return vscode.ViewColumn.One;
+    return vscode.ViewColumn.Beside;
+  }
+
+  /** 根据布局返回当前源文件应在的列。 */
+  sourceViewColumn() {
+    return config.panelSettings().layout === 'left' ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+  }
+
+  /** 打开源文件并按 att.panel.layout 排列题面与代码（right：代码左/题面右；left：题面左/代码右；same：同一标签组）。 */
+  async showSourceAndPanel(filePath, { tab = 'statement' } = {}) {
+    const layout = config.panelSettings().layout;
+    const autoOpen = config.autoOpenPanel();
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+    if (layout === 'left' && autoOpen) {
+      this.panel.ensure(true, vscode.ViewColumn.One);
+      await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Two, preserveFocus: false });
+    } else if (layout === 'same' && autoOpen) {
+      await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+      this.panel.ensure(true, vscode.ViewColumn.One);
+    } else {
+      await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+      if (autoOpen) this.panel.ensure(true, vscode.ViewColumn.Two);
+    }
+    if (autoOpen) this.panel.showTab(tab);
+  }
+
+  /** 循环切换题面与代码的左右排列（右侧 → 左侧 → 同标签组）。 */
+  async cyclePanelLayout() {
+    const order = ['right', 'left', 'same'];
+    const current = config.panelSettings().layout;
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    await config.cfg().update('panel.layout', next, vscode.ConfigurationTarget.Global);
+    const labels = { right: '代码在左、题面在右', left: '题面在左、代码在右', same: '题面与代码同一标签组' };
+    this.log(`题面布局切换为：${labels[next]}`);
+    if (this.currentTarget) {
+      try {
+        await this.showSourceAndPanel(this.currentTarget.filePath, { tab: 'statement' });
+      } catch (error) {
+        this.log('应用题面布局失败：' + (error && error.message ? error.message : error));
+      }
+      this.syncActive();
+    } else {
+      this.panel.ensure(true);
+    }
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(layout) 题面布局：${labels[next]}`, 3000);
+  }
+
+  /** 侧边栏题库视图配置（分类方式 / 排序 / 隐藏已通过）。 */
+  problemViewConfig() {
+    return config.problemsSettings();
+  }
+
+  /** 快速切换题库分类方式、排序方式与隐藏已通过。 */
+  async problemViewOptions() {
+    const settings = this.problemViewConfig();
+    const items = [];
+    items.push({ label: '分类方式', kind: vscode.QuickPickItemKind.Separator });
+    for (const [value, label] of GROUP_OPTIONS) {
+      items.push({ label: `${settings.groupBy === value ? '$(check)' : '$(list-tree)'} ${label}`, description: settings.groupBy === value ? '当前' : '', group: 'groupBy', value });
+    }
+    items.push({ label: '排序方式', kind: vscode.QuickPickItemKind.Separator });
+    for (const [value, label] of SORT_OPTIONS) {
+      items.push({ label: `${settings.sortBy === value ? '$(check)' : '$(sort-precedence)'} ${label}`, description: settings.sortBy === value ? '当前' : '', group: 'sortBy', value });
+    }
+    items.push({ label: '显示过滤', kind: vscode.QuickPickItemKind.Separator });
+    items.push({
+      label: `${settings.hideSolved ? '$(check)' : '$(circle-outline)'} 隐藏已通过题目`,
+      description: settings.hideSolved ? '当前：已隐藏' : '当前：显示全部',
+      group: 'hideSolved',
+      value: !settings.hideSolved,
+    });
+    const pick = await vscode.window.showQuickPick(items, {
+      title: 'ATT · 题库分类与排序',
+      placeHolder: '选择分类方式 / 排序方式 / 是否隐藏已通过（立即生效）',
+    });
+    if (!pick || !pick.group) return;
+    await config.cfg().update(`problems.${pick.group}`, pick.value, vscode.ConfigurationTarget.Global);
+    this.refreshTree();
+    const labels = { groupBy: '分类方式', sortBy: '排序方式', hideSolved: '隐藏已通过' };
+    vscode.window.setStatusBarMessage(`$(check) 已更新题库${labels[pick.group]}`, 2500);
+  }
+
+  /** 设置某道题的自定义分类（题库侧边栏右键「设置分类…」）。 */
+  async setProblemCategory(arg) {
+    const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
+    const problem = this.store.getProblem(id);
+    if (!problem) return;
+    const current = String(problem.category || '').trim();
+    const existing = this.store.categories().filter((name) => name !== current);
+    const items = [];
+    items.push({ label: '$(edit) 输入新的分类名…', description: current ? `当前：${current}` : '例如：DP 专项 / 补题 / 比赛', action: 'input' });
+    for (const name of existing) items.push({ label: `$(folder) ${name}`, action: 'set', value: name });
+    if (current) items.push({ label: '$(clear-all) 清除分类', description: `移出「${current}」`, action: 'clear' });
+    const pick = await vscode.window.showQuickPick(items, {
+      title: `设置分类 · ${problem.title}`,
+      placeHolder: '选择已有分类、输入新分类，或清除分类（Esc 取消）',
+    });
+    if (!pick) return;
+    let category = '';
+    if (pick.action === 'set') category = pick.value;
+    else if (pick.action === 'clear') category = '';
+    else {
+      const input = await vscode.window.showInputBox({
+        title: `设置分类 · ${problem.title}`,
+        prompt: '自定义分类名（留空并回车 = 清除分类）',
+        value: current,
+        placeHolder: '例如：DP 专项 / 补题 / 比赛',
+        ignoreFocusOut: true,
+      });
+      if (input === undefined) return;
+      category = input.trim();
+    }
+    this.store.upsertProblem({ ...problem, category });
+    this.refreshTree();
+    this.pushState();
+    vscode.window.setStatusBarMessage(category ? `$(folder) 已归入分类「${category}」` : `$(circle-slash) 已清除「${problem.title}」的分类`, 2500);
   }
 
   async openUntitled(code, language) {
@@ -413,15 +593,10 @@ class Context {
     const workDir = this.store.workDirFor(problem);
     const existingLang = this.existingSourceLanguage(workDir);
     const language = existingLang || config.templateLanguage();
-    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText() });
+    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText(language) });
 
-    const uri = vscode.Uri.file(scaffold.sourcePath);
-    const doc = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
-    if (config.autoOpenPanel()) {
-      this.panel.ensure(true);
-      this.panel.showTab('statement');
-    }
+    this.store.recordOpened(problem.id);
+    await this.showSourceAndPanel(scaffold.sourcePath, { tab: 'statement' });
     this.syncActive();
     this.refreshTree();
   }
@@ -447,7 +622,7 @@ class Context {
       .sort((a, b) => sourceGroupOf(a).localeCompare(sourceGroupOf(b)) || b.id - a.id)
       .map((problem) => ({
         label: `${this.store.isSolved(problem.id) ? '$(pass-filled) ' : '$(file-code) '}${problem.title}`,
-        description: `${sourceGroupOf(problem)} · ${statement.difficultyLabel(problem.difficulty)} · ${problem.tests.length} 例`,
+        description: `${problem.category ? problem.category + ' · ' : ''}${sourceGroupOf(problem)} · ${statement.difficultyLabel(problem.difficulty)} · ${problem.tests.length} 例`,
         detail: problem.source_url || `#${problem.id}`,
         id: problem.id,
       }));
@@ -491,7 +666,7 @@ class Context {
   async runTests({ singleIndex = null } = {}) {
     const t = this.currentTarget;
     if (!t) {
-      vscode.window.showWarningMessage('当前文件没有题目数据：请从侧边栏打开题目，或用 Companion / 爬取 / 导入获得题目。');
+      vscode.window.showWarningMessage('当前文件没有题目数据：请从侧边栏打开题目、使用爬取 / Companion / 导入，或打开任意 .cpp/.c/.py/.java 源文件（独立文件模式，可直接运行测试）。');
       return;
     }
     if (this._runBusy) {
@@ -568,7 +743,7 @@ class Context {
   async compileCheck() {
     const t = this.currentTarget;
     if (!t) {
-      vscode.window.showWarningMessage('当前文件没有题目数据。');
+      vscode.window.showWarningMessage('当前文件没有可编译的数据。');
       return;
     }
     const code = await this.readSource(t.filePath);
@@ -684,7 +859,7 @@ class Context {
       case 'openFile':
         if (this.currentTarget) {
           const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(this.currentTarget.filePath));
-          await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+          await vscode.window.showTextDocument(doc, { preview: false, viewColumn: this.sourceViewColumn() });
         }
         break;
       case 'openExternal':
@@ -707,6 +882,8 @@ class Context {
             'att.tests.open',
             'att.kouhu.open',
             'att.settings.open',
+            'att.panel.cycleLayout',
+            'att.problems.view',
           ].includes(message.name)
         ) {
           const oj = message.oj ? String(message.oj) : '';
@@ -770,6 +947,10 @@ class Context {
     const t = this.currentTarget;
     if (!t) {
       vscode.window.showWarningMessage('请先打开一道题的源文件。');
+      return;
+    }
+    if (t.kind === 'plain' && ['hint', 'editorial', 'translate', 'generateTests'].includes(action)) {
+      vscode.window.showWarningMessage('当前是「独立文件」（没有关联题面）：AI 题解 / 提示 / 翻译 / 造测试需要题面。请在「我的题目」中打开题目，或先用「爬取题目」关联题面；「问 AI」「AI 找错」仍可直接使用当前代码。');
       return;
     }
     const cfg = await this.ensureAiReady();
@@ -1778,6 +1959,8 @@ class Context {
         accounts: accountList,
         hduUsername: config.submitSettings().hduUsername,
         dataDir: this.storageRoot,
+        templates: config.templateInfo(),
+        layout: config.panelSettings().layout,
         companion: { running: this.companion.running, port: this.companion.port || config.companionSettings().port },
       },
     };
@@ -1808,6 +1991,63 @@ class Context {
       }
     }
     this.log('已恢复 ATT 默认设置');
+  }
+
+  // ===== 代码模板 =====
+
+  /** 创建 / 打开指定语言的自定义模板文件并启用（设置面板与命令共用）。 */
+  async manageTemplates() {
+    const items = [
+      { label: 'C++ 模板', description: config.templateInfo().find((x) => x.language === 'cpp').path || '内置模板', language: 'cpp' },
+      { label: 'C 模板', description: config.templateInfo().find((x) => x.language === 'c').path || '内置模板', language: 'c' },
+      { label: 'Python 模板', description: config.templateInfo().find((x) => x.language === 'python').path || '内置模板', language: 'python' },
+      { label: 'Java 模板', description: config.templateInfo().find((x) => x.language === 'java').path || '内置模板', language: 'java' },
+    ];
+    const pick = await vscode.window.showQuickPick(items, {
+      title: 'ATT · 自定义代码模板',
+      placeHolder: '选择要创建 / 编辑的模板文件（会自动启用；新建题目或未指定语言的独立模板时使用）',
+    });
+    if (!pick) return;
+    const lang = pick.language;
+    const fileNames = { cpp: 'main.cpp', c: 'main.c', python: 'main.py', java: 'Main.java' };
+    const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+    const key = config.TEMPLATE_PATH_KEYS[lang];
+    const configured = String(config.cfg().get(key, '') || '').trim();
+    let target = configured ? config.resolveTemplatePath(configured) : null;
+    if (!target) {
+      const dir = folder ? path.join(folder.uri.fsPath, '.att', 'templates') : path.join(this.ext.globalStorageUri.fsPath, 'templates');
+      target = path.join(dir, fileNames[lang]);
+    }
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (!fs.existsSync(target)) fs.writeFileSync(target, workspaceCore.DEFAULT_TEMPLATES[lang], 'utf8');
+    } catch (error) {
+      vscode.window.showErrorMessage('创建模板文件失败：' + (error && error.message ? error.message : error));
+      return;
+    }
+    const stored = folder && path.resolve(target).toLowerCase().startsWith(path.resolve(folder.uri.fsPath).toLowerCase() + path.sep)
+      ? path.relative(folder.uri.fsPath, target).split(path.sep).join('/')
+      : target;
+    await config.cfg().update(key, stored, vscode.ConfigurationTarget.Global);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target));
+    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: this.sourceViewColumn() });
+    this.log(`已启用 ${config.TEMPLATE_LABELS[lang]} 模板：${stored}`);
+    vscode.window.showInformationMessage(`已启用 ${config.TEMPLATE_LABELS[lang]} 模板：${stored}（编辑保存后，新建题目会直接使用该模板）`);
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+  }
+
+  /** 清除所有按语言的自定义模板，恢复内置模板。 */
+  async resetTemplates() {
+    const keys = [...Object.values(config.TEMPLATE_PATH_KEYS), 'template.path'];
+    for (const key of keys) {
+      try {
+        await config.cfg().update(key, undefined, vscode.ConfigurationTarget.Global);
+      } catch (error) {
+        this.log(`重置模板设置失败 ${key}：${error.message}`);
+      }
+    }
+    vscode.window.showInformationMessage('已恢复全部内置代码模板（自定义模板文件仍保留在磁盘上，可再次启用）。');
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
   }
 
   /** 保存源文件后自动运行测试（att.tests.autoRunOnSave 开启时）。 */
@@ -1844,6 +2084,7 @@ class Context {
       this.kouhuPanel.refreshTheme();
       if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     }
+    if (event.affectsConfiguration('att.problems')) this.refreshTree();
     if (event.affectsConfiguration('att.ai')) await this.refreshAiStatus();
     this.updateStatusBar();
     this.pushState();

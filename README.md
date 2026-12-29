@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.0.1**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题 → 侧边栏测试 → 本地编译运行对比 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道**。
+当前版本 **v1.1.0**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题 → 可定制的题库分类与自定义分类 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -24,9 +24,9 @@
 | Competitive Companion | 与 CPH 相同的 HTTP 接收器，默认监听 `127.0.0.1:27121`，任意路径 `POST` 均可。在 Codeforces / 洛谷 / AtCoder 等题页点 Companion 的「+」即可入库并自动建好源文件与面板；Codeforces / 洛谷题还会在后台补全完整题面并翻译为中文。 |
 | 爬取（多 OJ） | 命令「ATT: 爬取题目」，支持输入链接或简写：Codeforces（题目/比赛/gym 链接、`2278` / `cf:2278`）、洛谷（`P1000` / 题目链接 / 题单 `ps:123`）、AtCoder（链接、`at:abc402` 整场、`at:abc402_a` 单题）、牛客（链接、`nc:16692`、`nc:5657/A`）、QOJ（链接、`qoj:9`、`qojc:比赛ID`）、HDU（`hdu:1000` 或 `showproblem.php?pid=1000`）、VJudge（`vj:CodeForces-1A`、`vj:AtCoder-abc402_a` 或题目链接，自动回源原站抓取题面与样例）。 |
 | 导入 JSON | 命令「ATT: 导入题目 JSON」，兼容 att-web 导出格式与精简格式（`title/name`、`description`、`tests`/`samples`、`timeLimitMs/timeLimit`、`memoryLimitMb/memoryLimit` 等）。 |
-| 打开任意独立文件 | 直接打开一个 `.cpp` / `.c` / `.py` / `.java` 文件（或同目录下已有 `.cph`、`<文件名>.json`、`<文件名>.md`），扩展自动把它当作一道题：读取/生成测试、保存 `.cph` 缓存、显示 CodeLens。 |
+| 打开任意独立文件 | 直接打开任意 `.cpp` / `.c` / `.py` / `.java` 文件即可作为**独立文件**直接写代码与测试：有同目录 `.cph` / `<文件名>.json` 时按题目读取；没有题面和题目 JSON 时也支持（独立文件模式，测试保存在 `<文件名>.att-tests.json`，同名 `.md` 会作为题面显示）。 |
 
-侧边栏「ATT 算法训练 → 题库」按来源分组（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge / Companion / 导入 / 其他），显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
+侧边栏「ATT 算法训练 → 题库」可自由选择分类方式（`att.problems.groupBy`）：按来源平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge / Companion / 导入 / 其他）、按自定义分类、按完成状态（未通过 / 已通过）、按难度、按算法标签分组，或按排序平铺；排序支持最近使用 / 添加优先（默认）、编号、标题、难度、测试数量，可隐藏已通过题目。题库标题栏新增分类按钮（`att.problems.view`）可快速切换；右键任意题目「设置分类…」可归入自定义分类（如「DP 专项」「补题」）。显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
 
 **爬取（含 Companion 补全）后的行为**（设置 `att.crawl.openAfterCrawl`，默认开启）：抓取完成后自动在 `.att/work/<id>_<slug>/` 生成当前语言的模板源文件并打开编辑器，同时在侧边打开题目面板展示题面；一次新增多道题时弹出快速选择列表。样例解析覆盖多组样例、换行与缩进保留、HTML 实体解码（QOJ 新旧排版、Codeforces 逐行 `div`、HDU 多面板、牛客多 `textarea`、洛谷数组/对象结构、AtCoder 无编号标题）。`att.crawl.translate` 可关闭自动翻译，`att.crawl.useAI` 控制是否优先用 AI 翻译。
 
@@ -54,7 +54,9 @@
 
 所有界面（题目面板 / 测试侧边栏 / 口胡通道 / 设置面板）共用一套基于 VS Code 主题变量派生的设计变量，自动适配深色 / 浅色主题，并响应你设置的字号、行高、内容宽度与文字颜色：
 
-- **题目面板（三标签：题面 / 结果 / AI 助手）**：头部显示标题 +「已通过」标记、难度色点、来源、时限 / 内存 / 语言文件与「原题」链接；右上角烧瓶按钮一键打开侧边栏「测试」，`⋯` 菜单收纳次要操作（仅编译检查、在侧边栏管理测试、打开口胡通道、重新抓取题面、浏览器提交、CPH 提交、设置 OJ 登录 / 账号、打开原题、打开设置面板）；主操作栏固定为「运行测试 (n)」与「提交判题」（不支持自动提交的 OJ 显示「浏览器提交」）。
+- **题目面板（三标签：题面 / 结果 / AI 助手）**：头部显示标题 +「已通过」标记、难度色点、来源、时限 / 内存 / 语言文件与「原题」链接；右上角烧瓶按钮一键打开侧边栏「测试」，`⋯` 菜单收纳次要操作（仅编译检查、在侧边栏管理测试、题面与代码布局切换、打开口胡通道、重新抓取题面、浏览器提交、CPH 提交、设置 OJ 登录 / 账号、打开原题、打开设置面板）；主操作栏固定为「运行测试 (n)」与「提交判题」（不支持自动提交的 OJ 显示「浏览器提交」）。
+- **题面与代码的左右布局**（`att.panel.layout`）：`right` 代码在左、题面在右（默认，左右并排）；`left` 题面在左、代码在右（左右并排）；`same` 题面与代码在同一标签组（不并排）。可在设置面板「面板与文件」中选择，或点面板 `⋯` 菜单 / 命令「ATT: 切换题面与代码布局」一键循环切换。
+- **独立文件模式**（`att.standalone.enabled`，默认开启）：没有题面和题目 JSON 的源文件也能直接使用运行测试、仅编译、测试侧边栏与 CodeLens；测试保存在同目录 `<文件名>.att-tests.json`，若同目录有 `<文件名>.md` 会作为题面显示。
 - **题面**：Markdown + KaTeX 离线渲染，标签显示为小标签行，标题带强调色竖条，代码块 / 表格 / 引用块卡片化，内容栏宽度可配置（默认 940px）、窄屏自适应。
 - **测试侧边栏（独立 Webview 视图）**：见下文「测试与运行」。
 - **结果**：着色汇总卡（verdict 徽标、通过数、总耗时、语言、时限、内存 + 「再运行」按钮）+ 逐测试点可折叠卡片与 diff 提示。
@@ -84,7 +86,7 @@
 - **输出对比**：按行去除行尾空白、忽略首尾空行（与 CPH 一致的宽松比较；不做浮点误差容忍）。
 - **语言**：C++（默认 `gnu++23`）、C（`c11`）、Python、Java；C/C++ 默认附加 `-O2 -DONLINE_JUDGE`，Windows 上额外加 `-Wl,--stack=256MB` 防深递归爆栈（可配置）。
 - **进度**：运行全部测试得到 AC 即记为通过，统计已通过题数、今日运行/通过、连续打卡天数。
-- **代码模板**：内置 4 种语言模板；可通过 `att.template.path` 指向你自己的模板文件，`att.template.language` 指定默认语言。
+- **代码模板**：内置 4 种语言模板；支持按语言自定义模板文件 `att.template.cppPath` / `cPath` / `pythonPath` / `javaPath`（旧版 `att.template.path` 兼容保留），`att.template.language` 指定新题默认语言；设置面板或命令「ATT: 创建 / 编辑代码模板…」会在 `.att/templates/` 下生成并启用模板文件（保留已有内容），「恢复内置代码模板」可一键恢复。
 
 ### 4. 兼容 CPH 的细节
 
@@ -116,18 +118,23 @@
 
 ### 7. 设置面板
 
-命令「ATT: 打开 ATT 设置面板」（`att.settings.open`，或题库视图标题栏的齿轮图标），集中管理全部 35 项设置，schema 驱动、分 5 个分区：
+命令「ATT: 打开 ATT 设置面板」（`att.settings.open`，或题库视图标题栏的齿轮图标），集中管理全部 43 项设置，schema 驱动、重新整理为 11 个分区（顶栏显示版本号与 Companion 状态，提供 `settings.json` 快捷打开、恢复默认、「保存设置」`Ctrl+S` 与「未保存」提示）：
 
-- **界面与文字颜色**：文字风格、自定义正文 / 次要文字 / 强调色、字号、代码字号、行高、内容最大宽度 —— 修改即实时预览。
+- **外观与文字颜色**：文字风格、自定义正文 / 次要文字 / 强调色、字号、代码字号、行高、内容最大宽度 —— 修改即实时预览。
+- **面板与文件**：题面与代码左右布局（代码左 / 题面左 / 同标签组 + 一键循环切换）、打开题目自动显示面板、独立文件模式开关。
+- **题库分类与侧边栏**：分类方式（来源 / 自定义分类 / 状态 / 难度 / 标签 / 不分组）、排序方式、隐藏已通过、快速切换按钮。
+- **代码模板**：新题默认语言、C++ / C / Python / Java 模板文件路径、旧版通用模板兼容、创建 / 编辑模板文件与恢复内置模板；下方显示各语言模板当前状态（内置 / 自定义）。
+- **编译、运行与测试**：C++ / C 标准、栈大小、额外编译参数、保存自动运行测试、打开测试侧边栏。
+- **爬题与翻译**：爬题后自动打开模板源文件与题面、自动翻译、AI 优先翻译。
+- **Companion 接收器**：自动开启、端口、收到题目后自动打开。
 - **AI 助手**：协议、Base URL、模型、温度、API Key 与连接测试。
-- **编译与测试**：C++ / C 标准、栈大小、额外编译参数、保存自动运行、口胡默认语言、代码模板、新题默认语言。
-- **爬取与 Companion**：爬题后自动打开模板与题面、自动翻译、AI 优先翻译、面板自动打开、Companion 开关 / 端口 / 自动打开、状态栏显示。
+- **口胡通道**：默认生成语言、打开口胡通道按钮。
 - **提交与账号**：提交轮询超时与间隔、HDU 用户名、自动登录、记住密码、cph-submit 语言 ID；下方列出每个 OJ 已保存的账号（当前账号、是否有 Cookie、是否有密码）与登录 / 账号管理入口。
-- 顶栏显示版本号、Companion 运行状态，提供 `settings.json` 快捷打开、恢复默认、「保存设置」（`Ctrl+S`）与「未保存」提示；底部有打开做题目录、刷新题库、测试 AI 连接。
+- **状态栏与数据**：状态栏显示开关、打开做题目录（并显示 `.att` 数据目录）、刷新题库。
 
 ### 8. 编辑器集成
 
-- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」；有原题链接时追加「提交判题」（支持自动提交的平台，`Ctrl+Alt+Enter`）或「浏览器提交」，Codeforces 题目另外保留「CPH 提交」。
+- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」；独立文件模式显示「运行测试(n) / 仅编译 / 管理测试(n)」；有原题链接时追加「提交判题」（支持自动提交的平台，`Ctrl+Alt+Enter`）或「浏览器提交」，Codeforces 题目另外保留「CPH 提交」。
 - **状态栏**：已通过/总数、Companion 状态、AI 状态。
 - **题面渲染**：Markdown + LaTeX（markdown-it + KaTeX，全部本地离线打包，不加载任何 CDN）、`<details>` 折叠、样例代码块高亮，跟随 VS Code 主题。
 
@@ -135,7 +142,7 @@
 
 ## 快速开始
 
-1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.0.1.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
+1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.1.0.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
 2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
 3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板；写代码后按 `Ctrl+Alt+R` 运行测试，测试点在左侧「测试」侧边栏里编辑与运行。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
@@ -151,6 +158,11 @@
 | --- | --- | --- |
 | ATT: 打开题目面板 | 打开/聚焦题目面板（题面 / 结果 / AI 助手） | |
 | ATT: 打开题目… | 从题库快速选择并打开 | |
+| ATT: 题库分类与排序… | 快速切换题库分类方式 / 排序方式 / 隐藏已通过 | |
+| ATT: 设置分类… | 给当前题目设置自定义分类（也可在侧边栏右键题目） | |
+| ATT: 切换题面与代码布局（右 / 左 / 同标签组） | 循环切换题面与代码左右排列 | |
+| ATT: 创建 / 编辑代码模板… | 选择语言创建并启用自定义模板文件 | |
+| ATT: 恢复内置代码模板 | 清除所有按语言模板设置，恢复内置模板 | |
 | ATT: 随机一题（优先未通过） | 随机抽题 | |
 | ATT: 运行样例 | 运行全部测试（或 CodeLens 指定文件） | `Ctrl+Alt+R` / `Cmd+Alt+R` |
 | ATT: 仅编译检查 | 只编译并报告诊断 | |
@@ -179,9 +191,9 @@
 
 ## 设置项
 
-全部设置也可在「ATT: 打开 ATT 设置面板」中可视化修改（带实时预览与校验）。共 35 项：
+全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 43 项设置：
 
-### 界面与文字颜色（`att.ui.*`）
+### 外观与文字颜色（`att.ui.*`）
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -194,6 +206,59 @@
 | `att.ui.lineHeight` | `1.6` | 正文行高 |
 | `att.ui.contentMaxWidth` | `940` | 题面 / 结果等内容最大宽度（px） |
 
+### 面板与文件
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.panel.layout` | `right` | `right` 代码左 / 题面右（并排）、`left` 题面左 / 代码右（并排）、`same` 同一标签组 |
+| `att.panel.autoOpen` | `true` | 打开题目时自动在侧边打开题面面板 |
+| `att.standalone.enabled` | `true` | 独立文件模式：无题面的任意源文件也可运行测试与管理用例 |
+
+### 题库分类与侧边栏
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.problems.groupBy` | `source` | 分类方式：`source` 来源平台 / `category` 自定义分类 / `status` 状态 / `difficulty` 难度 / `tag` 标签 / `none` 不分组 |
+| `att.problems.sortBy` | `recent` | 排序方式：`recent` 最近使用 / `id` 编号 / `title` 标题 / `difficulty` 难度 / `tests` 测试数 |
+| `att.problems.hideSolved` | `false` | 隐藏已通过题目 |
+
+### 代码模板
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.template.language` | `cpp` | 新题默认语言（`cpp` / `c` / `python` / `java`） |
+| `att.template.cppPath` | 空 | C++ 模板文件路径（相对工作区或绝对路径；留空用内置模板） |
+| `att.template.cPath` | 空 | C 模板文件路径 |
+| `att.template.pythonPath` | 空 | Python 模板文件路径 |
+| `att.template.javaPath` | 空 | Java 模板文件路径 |
+| `att.template.path` | 空 | 旧版通用模板路径（兼容保留，优先级低于分语言模板） |
+
+### 编译、运行与测试
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.compiler.cppStandard` | `gnu++23` | C++ 标准 |
+| `att.compiler.cStandard` | `c11` | C 标准 |
+| `att.compiler.stackSizeMb` | `256` | C/C++ 栈大小（Windows `-Wl,--stack`；0 不设置） |
+| `att.compiler.extraArgs` | `[]` | 追加到 C/C++ 编译命令的参数 |
+| `att.tests.autoRunOnSave` | `false` | 保存当前题目源文件时自动运行全部测试 |
+
+### 爬题与翻译
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.crawl.openAfterCrawl` | `true` | 爬取（或 Companion 补全）后自动打开模板源文件与题面面板 |
+| `att.crawl.translate` | `true` | 爬取后自动翻译题面为简体中文 |
+| `att.crawl.useAI` | `true` | 自动翻译时优先使用已配置的 AI（关闭则直接用免费翻译） |
+
+### Companion 接收器
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.companion.enabled` | `true` | 启动时自动开启 Companion 接收器 |
+| `att.companion.port` | `27121` | 接收端口 |
+| `att.companion.autoOpen` | `true` | 收到题目后自动打开 |
+
 ### AI 助手（`att.ai.*`）
 
 | 设置 | 默认值 | 说明 |
@@ -204,31 +269,11 @@
 | `att.ai.temperature` | `0.3` | 采样温度 |
 | `att.ai.apiKey` | 空 | 回退用；推荐用「ATT: 设置 AI API Key」存入 SecretStorage |
 
-### 编译与测试
+### 口胡通道
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `att.compiler.cppStandard` | `gnu++23` | C++ 标准 |
-| `att.compiler.cStandard` | `c11` | C 标准 |
-| `att.compiler.stackSizeMb` | `256` | C/C++ 栈大小（Windows `-Wl,--stack`；0 不设置） |
-| `att.compiler.extraArgs` | `[]` | 追加到 C/C++ 编译命令的参数 |
-| `att.template.path` | 空 | 自定义代码模板文件路径 |
-| `att.template.language` | `cpp` | 新题默认语言（`cpp` / `c` / `python` / `java`） |
-| `att.tests.autoRunOnSave` | `false` | 保存当前题目源文件时自动运行全部测试 |
-| `att.kouhu.language` | `auto` | 口胡通道默认生成语言（`auto` 跟随当前题目） |
-
-### 爬取与 Companion
-
-| 设置 | 默认值 | 说明 |
-| --- | --- | --- |
-| `att.crawl.openAfterCrawl` | `true` | 爬取（或 Companion 补全）后自动打开模板源文件与题面面板 |
-| `att.crawl.translate` | `true` | 爬取后自动翻译题面为简体中文 |
-| `att.crawl.useAI` | `true` | 自动翻译时优先使用已配置的 AI（关闭则直接用免费翻译） |
-| `att.companion.enabled` | `true` | 启动时自动开启 Companion 接收器 |
-| `att.companion.port` | `27121` | 接收端口 |
-| `att.companion.autoOpen` | `true` | 收到题目后自动打开 |
-| `att.panel.autoOpen` | `true` | 打开题目时自动在侧边打开面板 |
-| `att.statusBar.show` | `true` | 状态栏显示进度 / Companion / AI 状态 |
+| `att.kouhu.language` | `auto` | 默认生成语言（`auto` 跟随当前题目） |
 
 ### 提交与账号
 
@@ -241,13 +286,19 @@
 | `att.account.rememberPassword` | `true` | 保存账号时记住密码（用于自动登录）；关闭后仅保存 Cookie |
 | `att.cphSubmit.languageId` | `54` | CPH 提交使用的 Codeforces 语言 ID |
 
+### 状态栏与数据
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `att.statusBar.show` | `true` | 状态栏显示当前题目 / AI / Companion 入口 |
+
 ---
 
 ## 数据存放与隐私
 
-- **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`work/<id>_<slug>/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。
+- **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`work/<id>_<slug>/`，自定义模板默认在 `templates/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。题目自定义分类保存在 `problems.json` 的 `category` 字段。
 - **没有打开工作区**：使用 VS Code 的扩展全局存储目录（`globalStorageUri/library`）。
-- **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
+- **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`（无题面的普通源文件也同样使用 `<文件名>.att-tests.json` 保存测试）；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
 - AI API Key、各 OJ 登录 Cookie 与保存的 OJ 账号（用户名 / 密码 / Cookie）均存于 VS Code SecretStorage；不会写入设置文件、题面或仓库（设置面板只展示账号备注名与是否有 Cookie / 密码）。
 - 口胡历史记录（最多 20 条）保存在扩展全局存储 `att.kouhu.history`。
 - 所有渲染资源（KaTeX、markdown-it 等）均为本地文件，题面不会向外部发起资源请求。爬虫与 AI 仅访问你填写的 OJ 站点和 AI 接口。
@@ -274,7 +325,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（84 个用例：核心判题、多 OJ 爬虫与样例、登录接口、UI 主题、设置 schema、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（90 个用例：核心判题、多 OJ 爬虫与样例、登录接口、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

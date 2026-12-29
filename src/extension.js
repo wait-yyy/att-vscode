@@ -32,6 +32,20 @@ class AttCodeLensProvider {
         command: 'att.compile',
         arguments: [uri],
       }),
+    ];
+    if (target.kind === 'plain') {
+      // 独立文件模式：不要求题面，直接在侧边栏管理测试与运行。
+      lenses.push(
+        new vscode.CodeLens(top, {
+          title: `$(beaker) 管理测试 (${target.tests.length})`,
+          tooltip: '在侧边栏「测试」视图添加用例（独立文件模式，无需题面）',
+          command: 'att.tests.open',
+          arguments: [],
+        }),
+      );
+      return lenses;
+    }
+    lenses.push(
       new vscode.CodeLens(top, {
         title: '$(lightbulb) AI 提示',
         tooltip: '按级别给出提示（Ctrl+Alt+H）',
@@ -44,7 +58,7 @@ class AttCodeLensProvider {
         command: 'att.openPanel',
         arguments: [],
       }),
-    ];
+    );
     if (target.problem.source_url) {
       const ojCore = require('./core/oj');
       const ref = ojCore.parseProblemUrl(target.problem.source_url);

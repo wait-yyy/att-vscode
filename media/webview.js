@@ -48,6 +48,7 @@
     shuffle: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
     download: '<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1z"/>',
+    columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
   };
 
   function icon(name, size) {
@@ -141,9 +142,12 @@
         : `<button class="btn tonal" id="btn-browser" title="复制代码并打开 ${esc(ojName)} 提交页，手动粘贴提交">${icon('external', 14)}<span>浏览器提交</span></button>`;
     }
 
+    const layoutLabels = { right: '题面与代码：代码在左 / 题面在右', left: '题面与代码：题面在左 / 代码在右', same: '题面与代码：同一标签组（不并排）' };
+    const layoutLabel = layoutLabels[String((S && S.panelLayout) || 'right')] || layoutLabels.right;
     const menuItems = [];
     menuItems.push(['compile', '仅编译检查', '只检查语法与编译错误，不运行测试', 'terminal']);
     menuItems.push(['tests', '在侧边栏管理测试', '打开侧边栏「测试」视图：编辑 / 增删 / 单测运行', 'flask']);
+    menuItems.push(['layout', `${layoutLabel}（点击切换）`, '循环切换题面与代码布局：代码左→题面左→同一标签组', 'columns']);
     menuItems.push(['kouhu', '打开口胡通道', '独立面板：口述思路 → 生成代码 + 独立审查', 'pen']);
     if (hasUrl) menuItems.push(['refetch', '重新抓取题面', '用爬虫刷新题面、样例并自动翻译', 'refresh']);
     if (hasUrl && auto) menuItems.push(['browser', '浏览器提交（复制代码）', '打开提交页手动粘贴代码', 'external']);
@@ -210,6 +214,7 @@
     if (action === 'compile') post({ type: 'compile' });
     else if (action === 'refetch') post({ type: 'refetch' });
     else if (action === 'tests') post({ type: 'command', name: 'att.tests.open' });
+    else if (action === 'layout') post({ type: 'command', name: 'att.panel.cycleLayout' });
     else if (action === 'kouhu') post({ type: 'command', name: 'att.kouhu.open' });
     else if (action === 'settings') post({ type: 'command', name: 'att.settings.open' });
     else if (action === 'browser') post({ type: 'submit', method: 'browser' });

@@ -80,6 +80,12 @@ function cleanProblem(problem) {
   };
   if (raw.source_url) record.source_url = String(raw.source_url);
   if (raw.source) record.source = String(raw.source);
+  const category = String(raw.category == null ? '' : raw.category).trim();
+  if (category) record.category = category;
+  else delete record.category;
+  const createdAt = Number(raw.createdAt);
+  if (Number.isFinite(createdAt) && createdAt > 0) record.createdAt = createdAt;
+  else delete record.createdAt;
   return record;
 }
 
@@ -188,14 +194,14 @@ class Store {
 
     if (index < 0) {
       if (!isPositiveId(incomingId)) incoming.id = this.nextProblemId();
-      const record = cleanProblem({ ...incoming, source: incoming.source || 'user' });
+      const record = cleanProblem({ ...incoming, source: incoming.source || 'user', createdAt: incoming.createdAt || Date.now() });
       list.push(record);
       this.saveProblems(list);
       return { problem: record, created: true };
     }
 
     const existing = list[index];
-    const merged = cleanProblem({ ...existing, ...incoming, id: existing.id, source: existing.source || incoming.source || 'user' });
+    const merged = cleanProblem({ ...existing, ...incoming, id: existing.id, source: existing.source || incoming.source || 'user', createdAt: existing.createdAt || incoming.createdAt || Date.now() });
     list[index] = merged;
     this.saveProblems(list);
     return { problem: merged, created: false };
@@ -301,6 +307,35 @@ class Store {
   isSolved(id) {
     const entry = this.loadProgress().problems[String(id)];
     return !!(entry && entry.solved);
+  }
+
+  /** 记录题目最近打开时间（侧边栏「最近使用」排序使用）。 */
+  recordOpened(id) {
+    const numeric = Number(id);
+    if (!isPositiveId(numeric)) return;
+    const progress = this.loadProgress();
+    const key = String(numeric);
+    const entry = progress.problems[key] || { solved: false, attempts: 0, solvedAt: null };
+    entry.lastOpenedAt = new Date().toISOString();
+    progress.problems[key] = entry;
+    this.saveProgress(progress);
+  }
+
+  lastOpenedAt(id) {
+    const entry = this.loadProgress().problems[String(id)];
+    if (!entry || !entry.lastOpenedAt) return 0;
+    const parsed = Date.parse(entry.lastOpenedAt);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  /** 所有自定义分类（去重、按名称排序）。 */
+  categories() {
+    const set = new Set();
+    for (const problem of this.problems()) {
+      const category = String(problem.category || '').trim();
+      if (category) set.add(category);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
   }
 
   getProgressSummary(now = new Date()) {

@@ -28,6 +28,16 @@ function registerCommands(ctx) {
 
   reg('att.openProblem', () => ctx.openProblemQuickPick());
 
+  reg('att.problems.view', () => ctx.problemViewOptions());
+
+  reg('att.setProblemCategory', (arg) => ctx.setProblemCategory(arg));
+
+  reg('att.panel.cycleLayout', () => ctx.cyclePanelLayout());
+
+  reg('att.template.manage', () => ctx.manageTemplates());
+
+  reg('att.template.reset', () => ctx.resetTemplates());
+
   reg('att.openProblemById', (arg) => {
     const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
     return ctx.openProblem(id);

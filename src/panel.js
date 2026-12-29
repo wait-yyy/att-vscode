@@ -25,18 +25,21 @@ class AttPanel {
   }
 
   /**
-   * 确保面板存在；默认开在编辑区右侧并保留焦点（不打断写代码）。
+   * 确保面板存在；默认按 att.panel.layout 决定所在列（右/左/同标签组），并保留焦点（不打断写代码）。
    */
-  ensure(preserveFocus = true, viewColumn = vscode.ViewColumn.Beside) {
+  ensure(preserveFocus = true, viewColumn) {
+    const column = viewColumn === undefined ? this.ctx.defaultPanelColumn() : viewColumn;
     if (this.panel) {
-      this.panel.reveal(undefined, preserveFocus);
+      const moveTo = typeof column === 'number' && column > 0 ? column : undefined;
+      if (moveTo && this.panel.viewColumn && this.panel.viewColumn !== moveTo) this.panel.reveal(moveTo, preserveFocus);
+      else this.panel.reveal(undefined, preserveFocus);
       return;
     }
     const mediaRoot = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
     const panel = vscode.window.createWebviewPanel(
       'att.panel',
       'ATT 题目面板',
-      { viewColumn, preserveFocus },
+      { viewColumn: column, preserveFocus },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] },
     );
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
@@ -47,6 +50,13 @@ class AttPanel {
       if (this.panel === panel) this.panel = null;
     });
     this.panel = panel;
+    // 「题面在左、代码在右」直接点开面板时，把当前源文件挪到右侧，保证仍是左右并排。
+    if (this.ctx.panelLayout() === 'left' && column === vscode.ViewColumn.One) {
+      const editor = vscode.window.activeTextEditor;
+      if (editor && editor.document && editor.document.uri.scheme === 'file' && editor.viewColumn === vscode.ViewColumn.One) {
+        vscode.window.showTextDocument(editor.document, { preview: false, viewColumn: vscode.ViewColumn.Two, preserveFocus: true }).then(undefined, () => {});
+      }
+    }
   }
 
   post(message) {
@@ -55,7 +65,7 @@ class AttPanel {
   }
 
   showTab(tab) {
-    this.ensure(true);
+    if (!this.panel) this.ensure(true);
     this.post({ type: 'showTab', tab });
   }
 

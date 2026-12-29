@@ -1,8 +1,8 @@
 {
   "name": "att-vscode",
   "displayName": "ATT · 算法训练助手",
-  "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、侧边栏测试与自定义用例（C++/C/Python/Java 本地编译运行）、Codeforces/洛谷/AtCoder/牛客/QOJ/HDU/VJudge 多 OJ 爬题（完整样例 + AI 翻译中文）、多 OJ 账号登录与 Cookie 自动提交查判题结果、独立口胡通道（口述思路→代码+审查）、集中设置面板（文字颜色/字号/编译/爬题/提交）、cph-submit 与 AI 分级提示/找错/题解/翻译/造数据。",
-  "version": "1.0.1",
+  "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、多 OJ 爬题（完整样例 + AI 翻译中文）、可定制分类与排序的题库（来源/自定义分类/状态/难度/标签）、侧边栏测试与无题面独立文件模式、本地编译运行（C++/C/Python/Java）、题面与代码左右分屏/同标签布局、Cookie 自动提交与多账号登录、独立口胡通道、分区设置面板与按语言自定义模板、cph-submit 与 AI 提示/找错/题解/翻译/造数据。",
+  "version": "1.1.0",
   "publisher": "waityyy",
   "author": "wait-yyy",
   "license": "GPL-3.0-only",
@@ -83,6 +83,36 @@
         "title": "打开指定题目（内部）",
         "category": "ATT",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "att.problems.view",
+        "title": "题库分类与排序…",
+        "category": "ATT",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "att.setProblemCategory",
+        "title": "设置分类…",
+        "category": "ATT",
+        "icon": "$(tag)"
+      },
+      {
+        "command": "att.panel.cycleLayout",
+        "title": "切换题面与代码布局（右 / 左 / 同标签组）",
+        "category": "ATT",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "att.template.manage",
+        "title": "创建 / 编辑代码模板…",
+        "category": "ATT",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "att.template.reset",
+        "title": "恢复内置代码模板",
+        "category": "ATT",
+        "icon": "$(discard)"
       },
       {
         "command": "att.randomProblem",
@@ -266,6 +296,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "att.problems.view",
+          "when": "view == att.problems",
+          "group": "navigation@0"
+        },
+        {
           "command": "att.randomProblem",
           "when": "view == att.problems",
           "group": "navigation@1"
@@ -293,6 +328,11 @@
       ],
       "view/item/context": [
         {
+          "command": "att.setProblemCategory",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "inline@2"
+        },
+        {
           "command": "att.openProblemById",
           "when": "view == att.problems && viewItem =~ /^att\\.problem/",
           "group": "inline@1"
@@ -306,6 +346,10 @@
       "commandPalette": [
         {
           "command": "att.openProblemById",
+          "when": "false"
+        },
+        {
+          "command": "att.setProblemCategory",
           "when": "false"
         },
         {
@@ -395,7 +439,27 @@
         "att.template.path": {
           "type": "string",
           "default": "",
-          "description": "新建题目使用的代码模板文件（绝对路径或相对工作区；留空用内置模板）"
+          "description": "（旧版兼容）通用代码模板文件路径；对应语言未单独设置模板时生效，推荐用 att.template.cppPath 等分语言模板或命令「ATT: 创建 / 编辑代码模板」"
+        },
+        "att.template.cppPath": {
+          "type": "string",
+          "default": "",
+          "description": "C++ 自定义代码模板文件（绝对路径或相对工作区，如 .att/templates/main.cpp）；留空使用内置模板"
+        },
+        "att.template.cPath": {
+          "type": "string",
+          "default": "",
+          "description": "C 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
+        },
+        "att.template.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
+        },
+        "att.template.javaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Java 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
         },
         "att.template.language": {
           "type": "string",
@@ -427,6 +491,26 @@
           "type": "boolean",
           "default": true,
           "description": "打开题目时自动在侧边打开题面面板"
+        },
+        "att.panel.layout": {
+          "type": "string",
+          "enum": [
+            "right",
+            "left",
+            "same"
+          ],
+          "enumDescriptions": [
+            "代码在左、题面在右（左右并排，默认）",
+            "题面在左、代码在右（左右并排）",
+            "题面与代码在同一标签组（不并排）"
+          ],
+          "default": "right",
+          "description": "题面面板与代码编辑器的左右排列方式"
+        },
+        "att.standalone.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "独立文件模式：打开任意 .cpp / .c / .py / .java 文件（即使没有题面）也可以运行测试、仅编译并在侧边栏管理用例（用例存同目录 <文件名>.att-tests.json）"
         },
         "att.cphSubmit.languageId": {
           "type": "number",
@@ -510,6 +594,51 @@
           "maximum": 1600,
           "description": "题面与面板内容居中显示的最大宽度（px）"
         },
+        "att.problems.groupBy": {
+          "type": "string",
+          "enum": [
+            "source",
+            "category",
+            "status",
+            "difficulty",
+            "tag",
+            "none"
+          ],
+          "enumDescriptions": [
+            "按来源平台分组（默认）",
+            "按自定义分类分组（右键题目设置分类）",
+            "按完成状态分组（未通过 / 已通过）",
+            "按难度分组（简单 / 中等 / 困难）",
+            "按算法标签分组（取第一个标签）",
+            "不分组（按排序平铺）"
+          ],
+          "default": "source",
+          "description": "侧边栏「题库」的分类方式"
+        },
+        "att.problems.sortBy": {
+          "type": "string",
+          "enum": [
+            "recent",
+            "id",
+            "title",
+            "difficulty",
+            "tests"
+          ],
+          "enumDescriptions": [
+            "最近使用 / 添加优先（默认）",
+            "按题目编号（从早到晚）",
+            "按标题",
+            "按难度（简单 → 困难）",
+            "按测试数量（多 → 少）"
+          ],
+          "default": "recent",
+          "description": "侧边栏「题库」的排序方式"
+        },
+        "att.problems.hideSolved": {
+          "type": "boolean",
+          "default": false,
+          "description": "侧边栏「题库」隐藏已通过的题目"
+        },
         "att.crawl.openAfterCrawl": {
           "type": "boolean",
           "default": true,
@@ -576,8 +705,8 @@
   "scripts": {
     "build": "node scripts/build.js",
     "watch": "node scripts/build.js --watch",
-    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js",
-    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js",
+    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js",
+    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js",
     "package": "node scripts/package.js",
     "release:bump": "node scripts/version.js"
   },
