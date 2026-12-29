@@ -52,15 +52,17 @@ function clampNumber(value, min, max, fallback) {
  * 把扩展设置翻译成 evaluator 的编译选项。
  * @param {string} language
  * @param {{ cppStandard?: string, cStandard?: string, stackSizeMb?: number, extraArgs?: string[] }} settings
+ * @param {string} [platform] 目标平台，默认 process.platform（仅 Windows 支持 -Wl,--stack）
  */
-function buildCompileOptions(language, settings = {}) {
+function buildCompileOptions(language, settings = {}, platform = process.platform) {
   const opts = {};
   const extraArgs = [];
   if (language === 'cpp') opts.cppStandard = String(settings.cppStandard || DEFAULT_CPP_STANDARD).trim() || DEFAULT_CPP_STANDARD;
   if (language === 'c') opts.cStandard = String(settings.cStandard || DEFAULT_C_STANDARD).trim() || DEFAULT_C_STANDARD;
   if (language === 'cpp' || language === 'c') {
     const stackMb = Number(settings.stackSizeMb);
-    if (Number.isFinite(stackMb) && stackMb > 0) {
+    // -Wl,--stack 仅为 Windows 链接器（PE）选项，Linux / macOS 传入会导致 ld 报错
+    if (platform === 'win32' && Number.isFinite(stackMb) && stackMb > 0) {
       extraArgs.push(`-Wl,--stack=${Math.round(stackMb * 1024 * 1024)}`);
     }
     for (const arg of Array.isArray(settings.extraArgs) ? settings.extraArgs : []) {

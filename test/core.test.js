@@ -355,9 +355,13 @@ test('judge: 语言识别与编译选项', () => {
   assert.equal(judge.detectLanguage('a.PY'), 'python');
   assert.equal(judge.detectLanguage('Main.java'), 'java');
   assert.equal(judge.detectLanguage('a.txt'), null);
-  const opts = judge.buildCompileOptions('cpp', { cppStandard: 'gnu++23', stackSizeMb: 256, extraArgs: ['-DDEBUG'] });
+  const opts = judge.buildCompileOptions('cpp', { cppStandard: 'gnu++23', stackSizeMb: 256, extraArgs: ['-DDEBUG'] }, 'win32');
   assert.equal(opts.cppStandard, 'gnu++23');
   assert.deepEqual(opts.extraArgs, ['-Wl,--stack=268435456', '-DDEBUG']);
+  const linuxOpts = judge.buildCompileOptions('cpp', { cppStandard: 'gnu++23', stackSizeMb: 256, extraArgs: ['-DDEBUG'] }, 'linux');
+  assert.equal(linuxOpts.cppStandard, 'gnu++23');
+  assert.deepEqual(linuxOpts.extraArgs, ['-DDEBUG']);
+  assert.equal(judge.buildCompileOptions('c', { cStandard: 'c11', stackSizeMb: 256 }, 'darwin').extraArgs, undefined);
   assert.deepEqual(judge.buildCompileOptions('python', { cppStandard: 'gnu++23' }), {});
   assert.equal(judge.verdictOf([{ pass: true }]), 'AC');
   assert.equal(judge.verdictOf([{ pass: false, timeOut: true, exitCode: 0 }]), 'TLE');
