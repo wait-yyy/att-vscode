@@ -3,6 +3,8 @@
 // 题面 / 测试 / 结果 / AI 面板（Webview）。只负责生命周期与 HTML 骨架，业务由 Context 处理。
 
 const vscode = require('vscode');
+const config = require('./config');
+const { buildThemeCss } = require('./ui-theme');
 
 function makeNonce() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -57,6 +59,10 @@ class AttPanel {
     this.post({ type: 'showTab', tab });
   }
 
+  refreshTheme() {
+    this.post({ type: 'theme', css: buildThemeCss(config.uiSettings()) });
+  }
+
   buildHtml(webview, mediaRoot) {
     const uri = (name) => webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, name)).toString();
     const nonce = makeNonce();
@@ -75,6 +81,7 @@ class AttPanel {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <link rel="stylesheet" href="${uri('vendor/katex/katex.min.css')}">
 <link rel="stylesheet" href="${uri('webview.css')}">
+<style>:root{${buildThemeCss(config.uiSettings())}}</style>
 <title>ATT</title>
 </head>
 <body>
@@ -84,7 +91,6 @@ class AttPanel {
   <nav id="tabs" class="tabs" hidden></nav>
   <main id="body">
     <section id="tab-statement" class="tab-panel markdown-body"></section>
-    <section id="tab-tests" class="tab-panel"></section>
     <section id="tab-result" class="tab-panel"></section>
     <section id="tab-ai" class="tab-panel"></section>
   </main>

@@ -20,3 +20,4 @@ tsconfig.json
 *.tgz
 *.log
 package-lock.json
+RELEASING.md

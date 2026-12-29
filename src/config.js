@@ -7,6 +7,8 @@ const path = require('node:path');
 
 const SECRET_KEY = 'att.ai.apiKey';
 const COOKIES_SECRET_KEY = 'att.submit.cookies';
+const ACCOUNTS_SECRET_KEY = 'att.submit.accounts';
+const ACTIVE_ACCOUNTS_SECRET_KEY = 'att.submit.activeAccounts';
 
 function cfg() {
   return vscode.workspace.getConfiguration('att');
@@ -73,7 +75,174 @@ function submitSettings() {
     pollTimeoutMs: (Number.isFinite(timeout) && timeout > 0 ? timeout : 120) * 1000,
     pollIntervalMs: (Number.isFinite(interval) && interval > 0 ? interval : 3) * 1000,
     hduUsername: String(c.get('submit.hduUsername', '') || '').trim(),
+    autoLogin: c.get('submit.autoLogin', true) !== false,
   };
+}
+
+// ===== 界面 / 行为设置 =====
+
+function toNumberInRange(value, fallback, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/** 面板与侧边栏的文字 / 排版设置（文字颜色、字号、行高、内容宽度、强调色）。 */
+function uiSettings() {
+  const c = cfg();
+  const styles = ['auto', 'high-contrast', 'soft', 'custom'];
+  const textStyle = styles.includes(c.get('ui.textStyle', 'auto')) ? c.get('ui.textStyle', 'auto') : 'auto';
+  return {
+    fontSize: toNumberInRange(c.get('ui.fontSize', 13), 13, 11, 20),
+    codeFontSize: toNumberInRange(c.get('ui.codeFontSize', 12.5), 12.5, 10, 20),
+    lineHeight: toNumberInRange(c.get('ui.lineHeight', 1.6), 1.6, 1.3, 2.2),
+    contentMaxWidth: toNumberInRange(c.get('ui.contentMaxWidth', 940), 940, 640, 1600),
+    textStyle,
+    textColor: String(c.get('ui.textColor', '') || '').trim(),
+    mutedColor: String(c.get('ui.mutedColor', '') || '').trim(),
+    accentColor: String(c.get('ui.accentColor', '') || '').trim(),
+  };
+}
+
+function crawlSettings() {
+  const c = cfg();
+  return {
+    openAfterCrawl: c.get('crawl.openAfterCrawl', true) !== false,
+    translate: c.get('crawl.translate', true) !== false,
+    useAI: c.get('crawl.useAI', true) !== false,
+  };
+}
+
+function accountSettings() {
+  return { rememberPassword: cfg().get('account.rememberPassword', true) !== false };
+}
+
+function kouhuSettings() {
+  const value = cfg().get('kouhu.language', 'auto');
+  return { language: ['auto', 'cpp', 'c', 'python', 'java'].includes(value) ? value : 'auto' };
+}
+
+function testsSettings() {
+  return { autoRunOnSave: cfg().get('tests.autoRunOnSave', false) === true };
+}
+
+function statusBarVisible() {
+  return cfg().get('statusBar.show', true) !== false;
+}
+
+/** 读取包在 JSON 里的安全存储映射。 */
+async function readSecretJson(extContext, key) {
+  const raw = await extContext.secrets.get(key);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+// ===== 多 OJ 账号（本地安全存储，可多账号切换） =====
+
+/**
+ * 所有已保存账号：{ [oj]: [{ id, username, password, cookie, updatedAt }] }。
+ * 账号与 Cookie / 密码都保存在 VS Code SecretStorage，不会写入 settings.json。
+ */
+async function getAccounts(extContext) {
+  const map = await readSecretJson(extContext, ACCOUNTS_SECRET_KEY);
+  const out = {};
+  for (const [oj, list] of Object.entries(map)) {
+    if (!Array.isArray(list)) continue;
+    out[oj] = list
+      .filter((item) => item && typeof item === 'object' && item.id)
+      .map((item) => ({
+        id: String(item.id),
+        username: String(item.username || ''),
+        password: String(item.password || ''),
+        cookie: String(item.cookie || ''),
+        updatedAt: Number(item.updatedAt) || 0,
+      }));
+  }
+  return out;
+}
+
+async function writeAccounts(extContext, map) {
+  await extContext.secrets.store(ACCOUNTS_SECRET_KEY, JSON.stringify(map || {}));
+}
+
+async function getAccountsFor(extContext, oj) {
+  const map = await getAccounts(extContext);
+  return map[oj] || [];
+}
+
+/**
+ * 新增或更新一个账号（同 oj 下按账号名 id 去重）。保存成功后自动设为该 OJ 的当前账号。
+ * @returns {Promise<{ id: string, username: string, password: string, cookie: string, updatedAt: number }>}
+ */
+async function saveAccount(extContext, oj, input = {}) {
+  const map = await getAccounts(extContext);
+  const list = Array.isArray(map[oj]) ? map[oj] : [];
+  const username = String(input.username || '').trim();
+  const id = String(input.id || username || `local-${Date.now().toString(36)}`).trim();
+  const existing = list.find((item) => item.id === id || (username && item.username.toLowerCase() === username.toLowerCase()));
+  const password = input.password === undefined ? (existing ? existing.password : '') : String(input.password || '');
+  const cookie = input.cookie === undefined ? (existing ? existing.cookie : '') : String(input.cookie || '').trim();
+  const account = {
+    id: existing ? existing.id : id,
+    username: username || (existing ? existing.username : ''),
+    password,
+    cookie,
+    updatedAt: Date.now(),
+  };
+  if (existing) Object.assign(existing, account);
+  else list.push(account);
+  map[oj] = list;
+  await writeAccounts(extContext, map);
+  await setActiveAccountId(extContext, oj, account.id);
+  return account;
+}
+
+async function removeAccount(extContext, oj, id) {
+  const map = await getAccounts(extContext);
+  const list = Array.isArray(map[oj]) ? map[oj] : [];
+  const next = list.filter((item) => item.id !== id);
+  map[oj] = next;
+  await writeAccounts(extContext, map);
+  const active = await readSecretJson(extContext, ACTIVE_ACCOUNTS_SECRET_KEY);
+  if (active[oj] === id) {
+    if (next.length) active[oj] = next[0].id;
+    else delete active[oj];
+    await extContext.secrets.store(ACTIVE_ACCOUNTS_SECRET_KEY, JSON.stringify(active));
+  }
+  return next;
+}
+
+async function getActiveAccountId(extContext, oj) {
+  const active = await readSecretJson(extContext, ACTIVE_ACCOUNTS_SECRET_KEY);
+  return String(active[oj] || '');
+}
+
+async function setActiveAccountId(extContext, oj, id) {
+  const active = await readSecretJson(extContext, ACTIVE_ACCOUNTS_SECRET_KEY);
+  if (id) active[oj] = String(id);
+  else delete active[oj];
+  await extContext.secrets.store(ACTIVE_ACCOUNTS_SECRET_KEY, JSON.stringify(active));
+}
+
+/** 当前选中的账号；没有选中时返回该 OJ 最近更新的账号。 */
+async function getActiveAccount(extContext, oj) {
+  const list = await getAccountsFor(extContext, oj);
+  if (!list.length) return null;
+  const id = await getActiveAccountId(extContext, oj);
+  return list.find((item) => item.id === id) || list.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+
+/** 当前账号 Cookie 优先，其次旧版「单 Cookie」映射。 */
+async function getEffectiveCookie(extContext, oj) {
+  const account = await getActiveAccount(extContext, oj);
+  if (account && account.cookie) return account.cookie;
+  const map = await getSubmitCookies(extContext);
+  return String(map[oj] || '');
 }
 
 /** 读取所有 OJ 的登录 Cookie（保存在 VS Code 安全存储里的 JSON 映射）。 */
@@ -89,8 +258,7 @@ async function getSubmitCookies(extContext) {
 }
 
 async function getSubmitCookie(extContext, oj) {
-  const map = await getSubmitCookies(extContext);
-  return String(map[oj] || '');
+  return getEffectiveCookie(extContext, oj);
 }
 
 async function setSubmitCookie(extContext, oj, cookie) {
@@ -123,6 +291,8 @@ async function getLLMConfig(extContext) {
 module.exports = {
   SECRET_KEY,
   COOKIES_SECRET_KEY,
+  ACCOUNTS_SECRET_KEY,
+  ACTIVE_ACCOUNTS_SECRET_KEY,
   cfg,
   compilerSettings,
   templateLanguage,
@@ -131,6 +301,20 @@ module.exports = {
   autoOpenPanel,
   cphSubmitLanguageId,
   submitSettings,
+  uiSettings,
+  crawlSettings,
+  accountSettings,
+  kouhuSettings,
+  testsSettings,
+  statusBarVisible,
+  getAccounts,
+  getAccountsFor,
+  saveAccount,
+  removeAccount,
+  getActiveAccountId,
+  setActiveAccountId,
+  getActiveAccount,
+  getEffectiveCookie,
   getSubmitCookies,
   getSubmitCookie,
   setSubmitCookie,

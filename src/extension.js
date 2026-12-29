@@ -95,6 +95,10 @@ function activate(extContext) {
   ctx.treeView = treeView;
   extContext.subscriptions.push(treeView);
 
+  extContext.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('att.tests', ctx.testsView, { webviewOptions: { retainContextWhenHidden: true } }),
+  );
+
   registerCommands(ctx);
 
   extContext.subscriptions.push(
@@ -103,6 +107,9 @@ function activate(extContext) {
       if (editor) ctx.syncActive();
     }),
     vscode.workspace.onDidChangeTextDocument((event) => ctx.clearDiagnosticsIfMatch(event.document)),
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      ctx.handleDocumentSaved(document).catch((error) => ctx.log('保存后自动运行测试失败：' + (error && error.message ? error.message : error)));
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => ctx.handleWorkspaceFoldersChanged()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       ctx.handleConfigurationChanged(event).catch((error) => ctx.log('配置更新失败：' + (error && error.message ? error.message : error)));

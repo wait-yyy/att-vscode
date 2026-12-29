@@ -77,6 +77,7 @@ async function loadAllProblems(fetchJsonImpl) {
 async function defaultFetchText(url, options = {}) {
   const res = await smartRequest(url, {
     timeoutMs: options.timeoutMs,
+    cookie: options.cookie || undefined,
     accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
   });
   return { status: res.status, data: res.data };
@@ -92,7 +93,7 @@ async function fetchCodeforcesPage(contestId, problemIndex, options = {}) {
       typeof source.buildUrl === 'function' ? source.buildUrl(contestId, problemIndex) : String(source.url || '');
     if (!url) continue;
     try {
-      const response = await fetchImpl(url, { timeoutMs: source.timeoutMs });
+      const response = await fetchImpl(url, { timeoutMs: source.timeoutMs, cookie: options.cookie || undefined });
       if (response.status !== 200) {
         lastError = new Error(`${source.name} 返回 HTTP ${response.status}`);
         continue;

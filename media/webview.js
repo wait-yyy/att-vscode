@@ -47,6 +47,7 @@
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     shuffle: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
     download: '<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1z"/>',
   };
 
   function icon(name, size) {
@@ -58,8 +59,6 @@
   let S = null; // 扩展推送的完整状态
   let activeTab = 'statement';
   let tests = [];
-  let testsDirty = false;
-  let testSaveTimer = 0;
   let result = null;
   let ai = null;
   let busy = '';
@@ -144,11 +143,14 @@
 
     const menuItems = [];
     menuItems.push(['compile', '仅编译检查', '只检查语法与编译错误，不运行测试', 'terminal']);
+    menuItems.push(['tests', '在侧边栏管理测试', '打开侧边栏「测试」视图：编辑 / 增删 / 单测运行', 'flask']);
+    menuItems.push(['kouhu', '打开口胡通道', '独立面板：口述思路 → 生成代码 + 独立审查', 'pen']);
     if (hasUrl) menuItems.push(['refetch', '重新抓取题面', '用爬虫刷新题面、样例并自动翻译', 'refresh']);
     if (hasUrl && auto) menuItems.push(['browser', '浏览器提交（复制代码）', '打开提交页手动粘贴代码', 'external']);
     if (hasUrl && isCph) menuItems.push(['cph', 'CPH 提交', '通过 cph-submit 浏览器扩展提交到 Codeforces', 'send']);
-    if (hasUrl) menuItems.push(['cookie', `设置 ${ojName} 登录 Cookie`, '用于 Cookie 自动提交，保存在 VS Code 安全存储', 'key']);
+    if (hasUrl) menuItems.push(['cookie', `设置 ${ojName} 登录 / 账号`, 'Cookie 自动提交；支持账号密码登录与多账号保存', 'key']);
     if (hasUrl) menuItems.push(['openExternal', '打开原题页面', sourceUrl, 'globe']);
+    menuItems.push(['settings', '打开 ATT 设置面板', '界面文字颜色、AI、编译、爬题、提交与账号集中设置', 'settings']);
 
     header.innerHTML = `
       <div class="header-inner">
@@ -166,6 +168,7 @@
             </div>
           </div>
           <div class="header-tools">
+            <button class="icon-btn" id="btn-tests" title="在侧边栏管理测试（${tests.length} 组）" aria-label="在侧边栏管理测试">${icon('flask', 17)}</button>
             <div class="menu-wrap">
               <button class="icon-btn" id="btn-more" title="更多操作" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">${icon('more', 18)}</button>
               <div class="menu" id="more-menu" role="menu" hidden>
@@ -206,6 +209,9 @@
     closeMenu();
     if (action === 'compile') post({ type: 'compile' });
     else if (action === 'refetch') post({ type: 'refetch' });
+    else if (action === 'tests') post({ type: 'command', name: 'att.tests.open' });
+    else if (action === 'kouhu') post({ type: 'command', name: 'att.kouhu.open' });
+    else if (action === 'settings') post({ type: 'command', name: 'att.settings.open' });
     else if (action === 'browser') post({ type: 'submit', method: 'browser' });
     else if (action === 'cph') post({ type: 'submit', method: 'cph' });
     else if (action === 'cookie') post({ type: 'command', name: 'att.setCookies', oj: (S && S.oj) || '' });
@@ -224,7 +230,6 @@
     const verdictDot = result ? (VERDICTS[result.verdict] || {}).cls : '';
     const tabs = [
       { id: 'statement', label: '题面', icon: 'book' },
-      { id: 'tests', label: '测试', icon: 'flask', badge: tests.length ? String(tests.length) : '' },
       { id: 'result', label: '结果', icon: 'activity', dot: verdictDot && verdictDot !== 'muted' ? verdictDot : '' },
       {
         id: 'ai',
@@ -245,12 +250,11 @@
   }
 
   function renderActivePanel() {
-    const map = { statement: 'tab-statement', tests: 'tab-tests', result: 'tab-result', ai: 'tab-ai' };
+    const map = { statement: 'tab-statement', result: 'tab-result', ai: 'tab-ai' };
     Object.keys(map).forEach((name) => {
       $(map[name]).hidden = name !== activeTab;
     });
     if (activeTab === 'statement') ensureStatement();
-    else if (activeTab === 'tests') renderTests();
     else if (activeTab === 'result') renderResult();
     else if (activeTab === 'ai') renderAiTab();
   }
@@ -281,97 +285,6 @@
       body = `<pre class="code-block">${esc(markdown)}</pre>`;
     }
     el.innerHTML = tagsHtml + body;
-  }
-
-  // ===== 测试 =====
-
-  function autoGrow(el) {
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.min(Math.max(el.scrollHeight + 2, 56), 300) + 'px';
-  }
-
-  function renderTests() {
-    const el = $('tab-tests');
-    const cards = tests
-      .map(
-        (test, index) => `
-        <div class="test-card" data-index="${index}">
-          <div class="test-head">
-            <span class="test-index">#${index + 1}</span>
-            <span class="test-actions">
-              <button class="btn ghost tiny" data-action="run" data-index="${index}" title="只运行这一组">${icon('play', 11)}运行此例</button>
-              <button class="btn ghost tiny icon-only danger" data-action="delete" data-index="${index}" title="删除这组测试" aria-label="删除第 ${index + 1} 组测试">${icon('trash', 14)}</button>
-            </span>
-          </div>
-          <div class="io-grid">
-            <label class="io"><span class="io-name">输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="2">${esc(test.input)}</textarea></label>
-            <label class="io"><span class="io-name">期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="2">${esc(test.output)}</textarea></label>
-          </div>
-        </div>`,
-      )
-      .join('');
-
-    el.innerHTML = `
-      <div class="toolbar">
-        <button class="btn primary small" id="t-run-all" ${tests.length ? '' : 'disabled'}>${icon('play', 12)}运行全部</button>
-        <button class="btn tonal small" id="t-add">${icon('plus', 14)}添加测试</button>
-        <span class="toolbar-spacer"></span>
-        <span class="hint" id="t-hint">编辑自动保存到工作目录的 tests.json</span>
-      </div>
-      ${
-        tests.length
-          ? `<div class="test-list">${cards}</div>`
-          : `<div class="placeholder">
-              <div class="placeholder-title">还没有测试用例</div>
-              <div class="placeholder-sub">点下方按钮手动添加，或用 Companion / 爬题补充样例；也可以在「AI 助手」里让 AI 造测试数据。</div>
-              <button class="btn tonal small" id="t-add-empty">${icon('plus', 14)}添加第一组测试</button>
-            </div>`
-      }`;
-
-    el.querySelectorAll('textarea').forEach((textarea) => {
-      autoGrow(textarea);
-      textarea.addEventListener('input', () => autoGrow(textarea));
-    });
-    updateDirtyUi();
-  }
-
-  function updateDirtyUi() {
-    const hint = $('t-hint');
-    if (hint) {
-      hint.textContent = testsDirty ? '有未保存的修改（运行时会自动保存）' : '编辑自动保存到 tests.json';
-      hint.className = `hint ${testsDirty ? 'dirty' : ''}`;
-    }
-  }
-
-  function scheduleSave() {
-    testsDirty = true;
-    updateDirtyUi();
-    window.clearTimeout(testSaveTimer);
-    testSaveTimer = window.setTimeout(() => flushSave(false), 500);
-  }
-
-  function flushSave(announce) {
-    window.clearTimeout(testSaveTimer);
-    testSaveTimer = 0;
-    if (!testsDirty && !announce) return;
-    post({ type: 'saveTests', tests: cloneTests(tests), announce: !!announce });
-    testsDirty = false;
-    updateDirtyUi();
-  }
-
-  function addTest() {
-    tests.push({ input: '', output: '' });
-    testsDirty = true;
-    renderHeader();
-    renderTabs();
-    renderTests();
-    const areas = $('tab-tests').querySelectorAll('.test-card:last-child textarea');
-    if (areas.length) {
-      autoGrow(areas[0]);
-      areas[0].focus();
-    }
-    scheduleSave();
   }
 
   // ===== 结果 =====
@@ -551,13 +464,12 @@
           <div class="ai-group-head">
             <span class="ai-icon">${icon('pen', 15)}</span>
             <div class="ai-group-text">
-              <div class="ai-group-title">口胡生成</div>
-              <div class="ai-group-desc">口述思路 → 生成当前语言代码 + 独立审查</div>
+              <div class="ai-group-title">口胡通道（独立面板）</div>
+              <div class="ai-group-desc">口述思路 → 按口述生成代码 + 独立审查；已拆分到独立面板，支持历史记录与写入源文件</div>
             </div>
           </div>
-          <div class="ai-row kouhu-row">
-            <textarea id="kouhu-input" class="text-input" rows="3" spellcheck="false" placeholder="用一段话写下你的完整思路。助手会按口述生成当前语言（${esc(S.languageLabel)}）的代码，并独立审查有没有擅自补全思路。"></textarea>
-            <button class="btn small tonal" data-kouhu="1" title="口述思路 → 生成代码 + 独立审查">${icon('sparkles', 13)}口胡生成代码</button>
+          <div class="ai-row">
+            <button class="btn small tonal" data-cmd="att.kouhu.open" title="打开独立的口胡通道面板">${icon('sparkles', 13)}打开口胡通道</button>
           </div>
         </section>
       </div>
@@ -570,7 +482,7 @@
     if (!el) return;
     if (!ai) {
       el.innerHTML =
-        '<div class="placeholder"><div class="placeholder-title">AI 输出会显示在这里</div><div class="placeholder-sub">卡住时先点「方向」，还不够再逐级升级到步骤与伪代码；「口胡生成」会把你的口述变成代码，并单独审查是否擅自补全了思路。</div></div>';
+        '<div class="placeholder"><div class="placeholder-title">AI 输出会显示在这里</div><div class="placeholder-sub">卡住时先点「方向」，还不够再逐级升级到步骤与伪代码；口胡生成已拆分到独立的「口胡通道」面板，支持历史记录与一键写入源文件。</div></div>';
       return;
     }
     if (ai.status === 'start') {
@@ -669,12 +581,10 @@
 
   function runAll() {
     if (!tests.length) return;
-    flushSave(false);
     post({ type: 'run' });
   }
 
   function runSingle(index) {
-    flushSave(false);
     post({ type: 'run', index });
   }
 
@@ -707,7 +617,8 @@
         return;
       }
       closeMenu();
-      if (btn.id === 'btn-run') runAll();
+      if (btn.id === 'btn-tests') post({ type: 'command', name: 'att.tests.open' });
+      else if (btn.id === 'btn-run') runAll();
       else if (btn.id === 'btn-submit') post({ type: 'submit', method: 'auto' });
       else if (btn.id === 'btn-browser') post({ type: 'submit', method: 'browser' });
     });
@@ -729,34 +640,6 @@
       if (!anchor) return;
       event.preventDefault();
       post({ type: 'openExternal', url: anchor.href });
-    });
-
-    const testsEl = $('tab-tests');
-    testsEl.addEventListener('input', (event) => {
-      const target = event.target;
-      if (!target || target.tagName !== 'TEXTAREA') return;
-      const index = Number(target.dataset.index);
-      const field = target.dataset.field;
-      if (!Number.isInteger(index) || !tests[index] || (field !== 'input' && field !== 'output')) return;
-      tests[index][field] = target.value;
-      scheduleSave();
-    });
-    testsEl.addEventListener('click', (event) => {
-      const btn = event.target.closest('button');
-      if (!btn) return;
-      if (btn.id === 't-run-all') return runAll();
-      if (btn.id === 't-add' || btn.id === 't-add-empty') return addTest();
-      const action = btn.dataset.action;
-      const index = Number(btn.dataset.index);
-      if (action === 'run' && tests[index]) return runSingle(index);
-      if (action === 'delete' && tests[index]) {
-        tests.splice(index, 1);
-        testsDirty = true;
-        renderHeader();
-        renderTabs();
-        renderTests();
-        scheduleSave();
-      }
     });
 
     $('tab-result').addEventListener('click', (event) => {
@@ -785,17 +668,6 @@
       }
       if (btn.dataset.copy) {
         post({ type: 'copy', text: (ai && ai.code) || '' });
-        return;
-      }
-      if (btn.dataset.kouhu) {
-        const textarea = $('kouhu-input');
-        const narration = textarea ? textarea.value.trim() : '';
-        if (!narration) {
-          addToast('warn', '请先写下你的口述思路');
-          if (textarea) textarea.focus();
-          return;
-        }
-        post({ type: 'kouhu', narration });
         return;
       }
       const action = btn.dataset.ai;
@@ -852,13 +724,10 @@
           statementSource = null;
           aiControlsKey = null;
           tests = cloneTests(S.tests);
-          testsDirty = false;
-          window.clearTimeout(testSaveTimer);
-          testSaveTimer = 0;
           result = S.result || null;
           ai = S.ai || null;
         } else if (!S.empty) {
-          if (!testsDirty) tests = cloneTests(S.tests);
+          tests = cloneTests(S.tests);
           result = S.result || null;
           if (S.ai) ai = S.ai;
         }
@@ -874,16 +743,21 @@
         break;
       case 'tests':
         tests = cloneTests(message.tests);
-        testsDirty = false;
-        window.clearTimeout(testSaveTimer);
-        testSaveTimer = 0;
         renderHeader();
-        renderTabs();
-        if (activeTab === 'tests') renderTests();
         break;
       case 'toast':
         addToast(message.level, message.message);
         break;
+      case 'theme': {
+        let style = document.getElementById('att-theme-override');
+        if (!style) {
+          style = document.createElement('style');
+          style.id = 'att-theme-override';
+          document.head.appendChild(style);
+        }
+        style.textContent = `:root{${message.css || ''}}`;
+        break;
+      }
       case 'busy':
         busy = message.busy || '';
         renderBusy();

@@ -153,9 +153,10 @@ function extractPreText(html) {
   const rest = source.slice(openEnd);
   const closeMatch = rest.match(/<\/pre\s*>/i);
   const raw = closeMatch ? rest.slice(0, closeMatch.index) : rest;
+  // 旧版/新版页面都可能用逐行 div 展示样例（没有 <br>），块级结束标签必须还原成换行
   const text = raw
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:div|p)\s*>/gi, '\n')
+    .replace(/<\/(?:div|p|li|tr)\s*>/gi, '\n')
     .replace(/<[^>]*>/g, '');
   return normalizeSampleText(decodeHtmlEntities(text));
 }

@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.0.0] — 2026-12-30
+
+首个正式版 v1.0.0：新增独立测试侧边栏、口胡通道面板、设置面板、多账号登录与正式版本管理，并修复多 OJ 样例爬取遗漏问题。共 35 项设置、33 条命令、84 项单元测试。
+
+### 界面与文字颜色
+
+- **文字对比度与自定义**：`--att-text`（正文）不再使用偏灰的 `descriptionForeground`，`--att-muted` 由 `color-mix` 派生；新增文字风格预设 `att.ui.textStyle`（`auto` 跟随主题 / `high-contrast` 高对比 / `soft` 柔和暖色 / `custom` 自定义），并支持自定义 `att.ui.textColor`（正文）、`att.ui.mutedColor`（次要文字）、`att.ui.accentColor`（强调色），非法颜色会被拒绝并在设置面板提示。
+- **字号与排版**：新增 `att.ui.fontSize`（默认 13）、`att.ui.codeFontSize`（默认 12.5）、`att.ui.lineHeight`（默认 1.6）、`att.ui.contentMaxWidth`（默认 940），面板、测试侧边栏、口胡通道、设置面板统一响应；修改设置后所有已打开面板热更新。
+- **设置可视化**：颜色字段提供原生取色器 + 文本框 + 色块预览，字号/行高/宽度提供实时预览区。
+
+### 测试侧边栏（新）
+
+- 新增侧边栏「测试」Webview 视图（命令 `att.tests.open`，头部烧瓶按钮与「更多」菜单入口）；题目面板精简为 **题面 / 结果 / AI 助手** 三个标签。
+- 侧边栏可编辑输入 / 期望输出（防抖 450ms 自动保存到 `tests.json`，带「未保存」提示）、添加 / 删除测试、单测运行与「运行全部」（`Ctrl+Enter`）、查看 verdict 摘要与每个测试点的 PASS / WA / TLE / RE 与耗时、运行中进度条，以及「在面板中查看题面」「查看完整结果与输出」。
+- 新增 `att.tests.autoRunOnSave`（默认 `false`）：保存当前题目源文件时自动运行全部测试。
+- 题面面板首次无测试时运行测试会提示并自动打开测试侧边栏。
+
+### 爬题与样例
+
+- **修复样例爬取**：重写 / 加固 QOJ（新版 h2 分节、h3 `Input N`/`Output N`、旧版 h3 + h4、题干内样例标记）、Codeforces（逐行 `div` 换行保留、多组样例全部提取）、HDU（`div` 换行与多个样例面板）、牛客（多个 `textarea` 与旧 DOM 块）、洛谷（数组与对象两种样例结构）、AtCoder（按出现顺序配对、无编号标题）样例解析，保留缩进并解码 HTML 实体，解决「只抓到部分样例 / 一个样例都抓不到」的问题。
+- **爬题后自动打开模板与题面**：新增 `att.crawl.openAfterCrawl`（默认 `true`）。单题或本次仅新增 1 题时自动打开工作目录源文件与题面面板；一次新增多题时弹出 QuickPick 选择要打开的题目。
+- 新增 `att.crawl.translate`（默认 `true`，关闭后不自动翻译）与 `att.crawl.useAI`（默认 `true`；关闭后跳过 AI 直接用免费翻译）。
+
+### 口胡通道（独立面板）
+
+- 新增独立 Webview 面板「口胡通道」（`att.kouhu.open`；原 `att.ai.kouhu` 命令改为打开该面板）：左侧写口述与选择生成语言（支持 `att.kouhu.language` 默认语言），右侧历史记录（存于 `globalState`，最多 20 条，可切换 / 单条删除 / 清空）。
+- 结果区渲染审查结论 Markdown 与生成代码，支持「在新文件打开」「写入当前源文件」（语言不同则新建文件，相同则确认后整文件替换并保存）「复制代码」；显示生成进度与失败原因；未配置 AI / 未打开题目时给出引导按钮。面板 AI 标签页保留「口胡通道」入口卡片。
+
+### 设置面板与配置项
+
+- 新增集中设置面板（`att.settings.open`，题库视图标题栏齿轮入口）：5 个分区（界面与文字颜色 / AI 助手 / 编译与测试 / 爬取与 Companion / 提交与账号），schema 驱动渲染开关、下拉、数值、颜色、列表与动作按钮；支持实时预览、未保存标记、`Ctrl+S` 保存、恢复默认、打开 `settings.json`，并显示版本、Companion 状态、AI 模型、已保存账号与数据目录。
+- 设置项从 20 项扩充到 35 项：新增 `att.ui.*`（8 项）、`att.crawl.openAfterCrawl/translate/useAI`、`att.submit.autoLogin`、`att.account.rememberPassword`、`att.tests.autoRunOnSave`、`att.kouhu.language`、`att.statusBar.show`。
+- 新增命令 `att.tests.open`、`att.kouhu.open`、`att.settings.open`、`att.accounts`、`att.account.login`。
+
+### OJ 登录接口与多账号
+
+- 新增 `src/engine/services/oj-login.js`：按平台适配的账号密码表单登录（Codeforces 含 `csrf_token`、AtCoder、QOJ、HDU、VJudge 含 JSON 接口），返回 Cookie 并处理 Cloudflare / 风控 403（提示改用浏览器 Cookie）；洛谷 / 牛客不支持表单登录，引导使用浏览器登录后粘贴 Cookie（`LoginUnsupportedError`）。
+- 多账号本地保存（VS Code SecretStorage，按 OJ 保存多个账号）：支持账号密码登录、粘贴浏览器 Cookie、切换当前账号、清除当前账号 Cookie、删除保存的账号；`att.submit.autoLogin`（默认 `true`，无 Cookie 时用当前账号自动登录后提交）与 `att.account.rememberPassword`（默认 `true`，记住密码用于自动重新登录，关闭后仅保存 Cookie）。
+- 账号管理命令 `att.accounts` 与 `att.account.login`，原 `att.setCookies` 升级为带 OJ 选择的账号管理入口；提交、爬题、重新抓取题面均按 OJ 透传 Cookie（含 Codeforces 抓取）。
+- 自动提交缺少 Cookie 时按平台给出「账号密码登录 / 粘贴 Cookie / 浏览器提交」选项。
+
+### 版本管理与工程
+
+- 版本号升至 **1.0.0**，新增 `npm run release:bump`（`scripts/version.js`：同步升级 `package.json` / `package-lock.json` / `CHANGELOG.md`，支持 `patch|minor|major|x.y.z` 与 `--dry-run`）。
+- 新增 [`RELEASING.md`](RELEASING.md) 与 [`docs/VERSIONING.md`](docs/VERSIONING.md)，明确 SemVer 规则、分支与 tag 约定、Release 流程与热修复流程；CI 在推送 `v*` tag 时自动打包并创建 GitHub Release 上传 `.vsix`。
+- 测试：新增 `test/samples.test.js`（8）、`test/oj-login.test.js`（14）、`test/ui-theme.test.js`（5）、`test/settings-schema.test.js`（4），单元测试共 **84 项**；界面交互冒烟扩充至 43 项（面板 / 测试侧栏 / 口胡通道 / 设置面板，含深浅色与窄屏无横向溢出）。
+
 ## [0.4.0] — 2026-12-30
 
 面板视觉与交互重做：统一的设计变量、内联 SVG 图标、卡片化层次与完整的状态反馈。

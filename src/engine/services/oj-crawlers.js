@@ -31,9 +31,28 @@ function stripTags(html) {
 }
 
 function preToText(html) {
-  return decodeHtmlEntities(String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
-    .replace(/\r/g, '')
-    .replace(/^\n+|\n+$/g, '');
+  // <br> 与块级结束标签（HDU / Codeforces 旧版把每一行放在一个 div 里）都要还原成换行
+  const text = decodeHtmlEntities(
+    String(html || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:div|p|li|tr)\s*>/gi, '\n')
+      .replace(/<[^>]+>/g, ''),
+  );
+  return normalizeSampleText(text);
+}
+
+/** 样例文本归一化：统一换行、去 NBSP、只去掉首尾空行，不破坏行首缩进。 */
+function normalizeSampleText(value) {
+  return String(value == null ? '' : value)
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/\n+$/, '');
+}
+
+function cookieJarFrom(options) {
+  const text = String((options && options.cookie) || '').trim();
+  return text ? parseCookieString(text) : {};
 }
 
 function toNumber(value, fallback) {
@@ -120,20 +139,20 @@ function parseAtCoderStatement(html) {
   }
 
   const result = { description: [], input_format: '', output_format: '', constraints: '', tests: [] };
-  const samples = new Map(); // n -> {input, output}
+  // 样例按标题出现顺序配对（Input 1 / Output 1 / Input 2 / Output 2…），
+  // 不再依赖标题里的编号：无编号或编号重复（如样例 0）时也能拿到全部样例。
+  const sampleEvents = [];
   for (const sec of sections) {
     const title = sec.title.trim();
-    const isSample = /(入力例|出力例|sample\s*(input|output)|example\s*(input|output))/i.test(title);
+    const isSample = /(输入例|出力例|sample\s*(input|output)|example\s*(input|output))/i.test(title);
     if (isSample) {
-      const numMatch = /(\d+)/.exec(title);
-      const n = numMatch ? Number(numMatch[1]) : samples.size + 1;
+      const pres = [];
+      const preRe = /<pre[^>]*>([\s\S]*?)<\/pre>/gi;
+      let pm;
+      while ((pm = preRe.exec(sec.html))) pres.push(preToText(pm[1]));
       const isOutput = /(出力|output)/i.test(title);
-      const pre = firstMatch(sec.html, /<pre>([\s\S]*?)<\/pre>/i);
-      const text = preToText(pre);
-      const item = samples.get(n) || {};
-      if (isOutput) item.output = text;
-      else item.input = text;
-      samples.set(n, item);
+      if (!pres.length) pres.push('');
+      for (const text of pres) sampleEvents.push({ kind: isOutput ? 'output' : 'input', text });
       continue;
     }
     if (/^(問題文|problem statement|statement)$/i.test(title)) {
@@ -150,17 +169,28 @@ function parseAtCoderStatement(html) {
       if (md) result.description.push(`### ${title}\n\n${md}`);
     }
   }
-  result.tests = [...samples.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({ input: v.input || '', output: v.output || '' })).filter((t) => t.input !== '' || t.output !== '');
+  let pendingInput = null;
+  for (const event of sampleEvents) {
+    if (event.kind === 'input') {
+      if (pendingInput !== null) result.tests.push({ input: pendingInput, output: '' });
+      pendingInput = event.text;
+    } else {
+      result.tests.push({ input: pendingInput === null ? '' : pendingInput, output: event.text });
+      pendingInput = null;
+    }
+  }
+  if (pendingInput !== null) result.tests.push({ input: pendingInput, output: '' });
+  result.tests = result.tests.filter((t) => t.input !== '' || t.output !== '');
   result.description = result.description.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
   return result;
 }
 
-async function crawlAtCoderSingle(input) {
+async function crawlAtCoderSingle(input, options = {}) {
   const contest = typeof input === 'string' ? input : input.contest;
   const task = typeof input === 'string' ? '' : input.task;
   const url = task ? `https://atcoder.jp/contests/${contest}/tasks/${task}` : String(input.url || '');
   if (!url) throw new Error('AtCoder URL 无效：需要 /contests/<比赛>/tasks/<题目> 形式');
-  const res = await smartRequest(url, { cookies: {}, timeoutMs: 20000, accept: 'text/html' });
+  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`AtCoder 题面获取失败（HTTP ${res.status}）`);
   const html = res.data;
   const pageTitle = stripTags(firstMatch(html, /<title>([\s\S]*?)<\/title>/i));
@@ -289,16 +319,7 @@ function parseNowcoderProblem(html) {
   const inputHtml = firstMatch(source, /输入描述[:：]?\s*<\/h2>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || firstMatch(source, /输入描述[:：]?\s*<\/h2>\s*<pre[^>]*>([\s\S]*?)<\/pre>/i);
   const outputHtml = firstMatch(source, /输出描述[:：]?\s*<\/h2>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || firstMatch(source, /输出描述[:：]?\s*<\/h2>\s*<pre[^>]*>([\s\S]*?)<\/pre>/i);
 
-  // 样例：每个 question-oi 块内两个 question-oi-mod（输入/输出），优先读隐藏 textarea 的原文
-  const tests = [];
-  const blockRe = /<div class="question-oi">([\s\S]*?)(?=<div class="question-oi">|<div class="subject-item-wrap"|<\/div>\s*<\/div>\s*<\/div>\s*<div class="topic-popup|$)/g;
-  let bm;
-  while ((bm = blockRe.exec(source))) {
-    const block = bm[1];
-    const input = extractNowcoderSamplePart(block, 'input');
-    const output = extractNowcoderSamplePart(block, 'output');
-    if (input !== null || output !== null) tests.push({ input: input || '', output: output || '' });
-  }
+  const tests = extractNowcoderSamples(source);
 
   return {
     pageInfo,
@@ -312,31 +333,71 @@ function parseNowcoderProblem(html) {
   };
 }
 
-function extractNowcoderSamplePart(block, kind) {
-  const label = kind === 'input' ? '输入' : '输出';
-  const modRe = /<div class="question-oi-mod">([\s\S]*?)<\/div>\s*(?=<div class="question-oi-mod">|<\/div>\s*<\/div>|$)/g;
-  let m;
-  while ((m = modRe.exec(block))) {
-    const mod = m[1];
-    if (!new RegExp(`<h2[^>]*>\\s*${label}\\s*</h2>`).test(mod)) continue;
-    const textarea = /<textarea[^>]*>([\s\S]*?)<\/textarea>/i.exec(mod);
-    if (textarea) return decodeHtmlEntities(textarea[1]).replace(/\r/g, '').replace(/\n+$/, '');
-    const pre = /<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(mod);
-    if (pre) return preToText(pre[1]).trim();
-    return '';
+/** 提取牛客样例：优先读取隐藏 textarea（data-clipboard-text-id="inputN/outputN"），再回退到 DOM 块解析。 */
+function extractNowcoderSamples(source) {
+  const html = String(source || '');
+  const groups = new Map();
+  const taRe = /<textarea\b[^>]*data-clipboard-text-id\s*=\s*["'](input|output)(\d+)["'][^>]*>([\s\S]*?)<\/textarea>/gi;
+  let tm;
+  while ((tm = taRe.exec(html))) {
+    const kind = tm[1].toLowerCase();
+    const index = Number(tm[2]);
+    const value = normalizeSampleText(decodeHtmlEntities(tm[3]));
+    const item = groups.get(index) || {};
+    item[kind] = value;
+    groups.set(index, item);
   }
-  // 兜底：直接在块内按 data-clipboard-text-id 查找
-  const fallback = new RegExp(`<textarea[^>]*data-clipboard-text-id="${kind}\\d*"[^>]*>([\\s\\S]*?)</textarea>`, 'i').exec(block);
-  return fallback ? decodeHtmlEntities(fallback[1]).replace(/\r/g, '') : null;
+  if (groups.size) {
+    return [...groups.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, item]) => ({ input: item.input || '', output: item.output || '' }))
+      .filter((t) => t.input !== '' || t.output !== '');
+  }
+
+  // 回退：按 <div class="question-oi"> 平衡 div 提取每个样例块（支持任意多个样例与嵌套结构）
+  const tests = [];
+  const marker = /<div[^>]*class=["'][^"']*\bquestion-oi\b[^"']*["'][^>]*>/gi;
+  let m;
+  while ((m = marker.exec(html))) {
+    const block = extractBalancedDiv(html, m.index);
+    if (!block) continue;
+    const input = extractNowcoderSamplePart(block, 'input');
+    const output = extractNowcoderSamplePart(block, 'output');
+    if (input !== null || output !== null) tests.push({ input: input || '', output: output || '' });
+    marker.lastIndex = m.index + block.length + 1;
+  }
+  return tests;
 }
 
-async function crawlNowcoderSingle(input) {
+function extractNowcoderSamplePart(block, kind) {
+  const label = kind === 'input' ? '输入' : '输出';
+  // 先找带 kind 标记的隐藏 textarea
+  const ta = new RegExp(`<textarea[^>]*data-clipboard-text-id=["']${kind}\\d+["'][^>]*>([\\s\\S]*?)<\\/textarea>`, 'i').exec(block);
+  if (ta) return normalizeSampleText(decodeHtmlEntities(ta[1]));
+
+  // 再按 question-oi-mod 块：<h2>输入/输出</h2> 下的 <pre>
+  const modRe = /<div[^>]*class=["'][^"']*\bquestion-oi-mod\b[^"']*["'][^>]*>/gi;
+  let mm;
+  while ((mm = modRe.exec(block))) {
+    const mod = extractBalancedDiv(block, mm.index);
+    if (!mod) continue;
+    if (!new RegExp(`<h2[^>]*>\\s*${label}\\s*</h2>`).test(mod)) continue;
+    const pre = /<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(mod);
+    if (pre) return preToText(pre[1]);
+    return '';
+  }
+  return null;
+}
+
+async function crawlNowcoderSingle(input, options = {}) {
   const url = typeof input === 'string' ? input : input.url;
   if (!/nowcoder\.com\/acm\/(?:problem|contest)\//i.test(String(url || ''))) throw new Error('牛客 URL 无效');
-  const res = await smartRequest(url, { cookies: {}, timeoutMs: 20000, accept: 'text/html' });
+  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`牛客题目获取失败（HTTP ${res.status}）`);
   const parsed = parseNowcoderProblem(res.data);
-  if (!parsed.title && !parsed.description) throw new Error('未能解析牛客题目页面（可能需要登录或页面结构变化）');
+  if (!parsed.title && !parsed.description) {
+    throw new Error('未能解析牛客题目页面（该题可能需要登录后查看；已登录请先在「账号与登录」中保存牛客账号或 Cookie）');
+  }
   const constraints = [
     `来源: 牛客 ${parsed.pageInfo.problemId || ''}${parsed.pageInfo.contestId ? '（比赛 ' + parsed.pageInfo.contestId + '）' : ''}`.trim(),
     `时间限制: ${parsed.time_limit} ms`,
@@ -376,14 +437,89 @@ function splitH3Sections(html) {
   return sections;
 }
 
+/**
+ * 把 HTML 按标题拆成层级小节：返回每个标题的 level / title / body。
+ * QOJ 同时存在两种排版：旧版用 h3 + h4（样例一 / input / output），
+ * 新版用 h2 + h3（Statement / Example / Input 1 / Output 1），两种都要支持。
+ */
+function splitQojSections(html, levels) {
+  const source = String(html || '');
+  const wanted = new Set(levels);
+  const heads = [];
+  const re = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
+  let m;
+  while ((m = re.exec(source))) {
+    const level = Number(m[1]);
+    if (!wanted.has(level)) continue;
+    heads.push({ level, title: stripTags(m[2]).replace(/\s+/g, ' ').trim(), start: m.index, bodyStart: m.index + m[0].length });
+  }
+  if (!heads.length) return [{ title: '', html: source }];
+  const sections = [];
+  if (heads[0].start > 0) sections.push({ title: '', level: 0, html: source.slice(0, heads[0].start) });
+  for (let i = 0; i < heads.length; i++) {
+    const end = i + 1 < heads.length ? heads[i + 1].start : source.length;
+    sections.push({ title: heads[i].title, level: heads[i].level, html: source.slice(heads[i].bodyStart, end) });
+  }
+  return sections;
+}
+
+const QOJ_INPUT_TITLE = /^(?:input|输入|样例输入)(?:\s*#?\s*(?:\d+|[一二三四五六七八九十]+))?$/i;
+const QOJ_OUTPUT_TITLE = /^(?:output|输出|样例输出)(?:\s*#?\s*(?:\d+|[一二三四五六七八九十]+))?$/i;
+const QOJ_SAMPLE_TITLE = /(样例|sample|example)/i;
+
+/** 提取一个样例区内的所有样例：优先按 Input/Output 标记（h2~h6）配对，否则按 <pre> 顺序两两配对。 */
+function extractQojSamples(html) {
+  const source = String(html || '');
+  const labeled = [];
+  const re = /<h([2-6])\b[^>]*>([\s\S]*?)<\/h\1>\s*(?:<p\b[^>]*>[\s\S]*?<\/p>\s*)?(?:<div\b[^>]*>\s*)?<pre\b[^>]*>([\s\S]*?)<\/pre>/gi;
+  let m;
+  while ((m = re.exec(source))) {
+    const title = stripTags(m[2]).replace(/\s+/g, ' ').trim();
+    let kind = '';
+    if (QOJ_INPUT_TITLE.test(title)) kind = 'input';
+    else if (QOJ_OUTPUT_TITLE.test(title)) kind = 'output';
+    if (!kind) continue;
+    labeled.push({ kind, text: preToText(m[3]) });
+  }
+  const tests = [];
+  if (labeled.length) {
+    let pending = null;
+    for (const item of labeled) {
+      if (item.kind === 'input') {
+        if (pending !== null) tests.push({ input: pending, output: '' });
+        pending = item.text;
+      } else {
+        tests.push({ input: pending === null ? '' : pending, output: item.text });
+        pending = null;
+      }
+    }
+    if (pending !== null) tests.push({ input: pending, output: '' });
+    return tests.filter((t) => t.input !== '' || t.output !== '');
+  }
+  // 没有 Input/Output 标记时：按出现顺序两两配对（第 1 个输入、第 2 个输出…）
+  const pres = [];
+  const preRe = /<pre\b[^>]*>([\s\S]*?)<\/pre>/gi;
+  let pm;
+  while ((pm = preRe.exec(source))) pres.push(preToText(pm[1]));
+  for (let i = 0; i + 1 < pres.length; i += 2) tests.push({ input: pres[i], output: pres[i + 1] });
+  return tests.filter((t) => t.input !== '' || t.output !== '');
+}
+
 function parseQojStatement(html) {
   const source = String(html || '');
   const title = stripTags(firstMatch(source, /<h1[^>]*class="[^"]*page-header[^"]*"[^>]*>([\s\S]*?)<\/h1>/i)) || stripTags(firstMatch(source, /<title>([\s\S]*?)<\/title>/i)).replace(/\s*-\s*Problem\s*-\s*QOJ\.ac\s*$/i, '');
-  const timeText = firstMatch(source, /Time Limit:\s*([\d.]+)\s*(ms|s)/i, 0);
-  const timeM = /Time Limit:\s*([\d.]+)\s*(ms|s)/i.exec(timeText || '');
-  const memM = /Memory Limit:\s*(\d+)\s*(MB|GB)/i.exec(source);
-  const timeLimit = timeM ? (timeM[2].toLowerCase() === 'ms' ? Math.round(Number(timeM[1])) : Math.round(Number(timeM[1]) * 1000)) : 2000;
-  const memoryLimit = memM ? (memM[2].toUpperCase() === 'GB' ? Number(memM[1]) * 1024 : Number(memM[1])) : 512;
+  const timeText = firstMatch(source, /(?:Time Limit|时间限制)\s*[:：]?\s*\$?\s*([\d.]+)\s*(?:\\,|\\\s)?\s*(?:\\mathrm\{)?\s*(ms|s|毫秒|秒)/i, 0);
+  const timeM = /[\d.]+\s*(?:\\,|\\\s)?\s*(?:\\mathrm\{)?\s*(ms|s|毫秒|秒)/i.exec(timeText || '');
+  const timeVal = /([\d.]+)/.exec(timeText || '');
+  const memM = /(?:Memory Limit|空间限制|内存限制)\s*[:：]?\s*\$?\s*(\d+)\s*(?:\\,|\\\s)?\s*(?:\\mathrm\{)?\s*(MB|GB|MiB|KiB|KB)/i.exec(source);
+  const timeLimit = timeVal && timeM ? (/ms|毫秒/i.test(timeM[1]) ? Math.round(Number(timeVal[1])) : Math.round(Number(timeVal[1]) * 1000)) : 2000;
+  const memoryLimit = memM
+    ? memM[2].toUpperCase() === 'GB'
+      ? Number(memM[1]) * 1024
+      : memM[2].toUpperCase() === 'KB'
+        ? Math.max(1, Math.round(Number(memM[1]) / 1024))
+        : Number(memM[1])
+    : 512;
 
   const artM = /<article[^>]*class="[^"]*uoj-article[^"]*"[^>]*>([\s\S]*?)<\/article>/i.exec(source);
   const article = artM ? artM[1].trim() : '';
@@ -401,7 +537,11 @@ function parseQojStatement(html) {
       tests: [],
     };
   }
-  const sections = splitH3Sections(article);
+
+  // 新版用 h2 分节（Statement / Example / Input / Output），旧版用 h3（输入格式 / 输出格式 / 样例一）
+  const hasH2 = /<h2\b/i.test(article);
+  const baseLevel = hasH2 ? 2 : 3;
+  const sections = splitQojSections(article, [baseLevel]);
   const descriptionParts = [];
   let inputFormat = '';
   let outputFormat = '';
@@ -409,29 +549,8 @@ function parseQojStatement(html) {
   const tests = [];
   for (const sec of sections) {
     const t = sec.title;
-    if (/样例|sample|example/i.test(t)) {
-      const pres = [];
-      const preRe = /<pre[^>]*>([\s\S]*?)<\/pre>/gi;
-      let pm;
-      while ((pm = preRe.exec(sec.html))) pres.push(preToText(pm[1]).trim());
-      const inputPres = [];
-      const outputPres = [];
-      // 若带 h4 input/output 标记，按标记归类；否则按顺序成对
-      const h4Re = /<h4[^>]*>([\s\S]*?)<\/h4>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>)/gi;
-      let hm;
-      let hasH4 = false;
-      while ((hm = h4Re.exec(sec.html))) {
-        hasH4 = true;
-        const kind = stripTags(hm[1]).toLowerCase();
-        if (kind.includes('input') || kind.includes('输入')) inputPres.push(preToText(hm[2]).trim());
-        else if (kind.includes('output') || kind.includes('输出')) outputPres.push(preToText(hm[2]).trim());
-      }
-      if (hasH4) {
-        const n = Math.min(inputPres.length, outputPres.length);
-        for (let i = 0; i < n; i++) tests.push({ input: inputPres[i], output: outputPres[i] });
-      } else {
-        for (let i = 0; i + 1 < pres.length; i += 2) tests.push({ input: pres[i], output: pres[i + 1] });
-      }
+    if (QOJ_SAMPLE_TITLE.test(t)) {
+      tests.push(...extractQojSamples(sec.html));
       continue;
     }
     if (/^(输入格式|输入|input format|input)$/i.test(t)) {
@@ -449,6 +568,13 @@ function parseQojStatement(html) {
     const md = richMarkdown(sec.html, UA_HOSTS.qoj);
     if (md) descriptionParts.push(t ? `### ${t}\n\n${md}` : md);
   }
+
+  // 兜底：有些题直接以 Input 1 / Output 1 作为小节（没有 样例 标题），全文扫描一遍
+  if (!tests.length) {
+    const extracted = extractQojSamples(article);
+    if (extracted.length) tests.push(...extracted);
+  }
+
   return {
     title,
     timeLimit,
@@ -466,7 +592,7 @@ async function crawlQojSingle(problemId, options = {}) {
   const id = String(problemId || '').replace(/\D/g, '');
   if (!id) throw new Error('QOJ 题号无效');
   const url = `https://qoj.ac/problem/${id}/statement/default`;
-  const res = await smartRequest(url, { cookies: {}, timeoutMs: 25000, accept: 'text/html' });
+  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 25000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`QOJ 题面获取失败（HTTP ${res.status}）`);
   const parsed = parseQojStatement(res.data);
   const canonical = `https://qoj.ac/problem/${id}`;
@@ -580,8 +706,8 @@ function parseHduProblem(html) {
     if (/problem description|题目描述/i.test(name)) description.push(richMarkdown(absHtml, UA_HOSTS.hdu));
     else if (/^input|输入/i.test(name) && !/sample/i.test(name)) inputFormat = richMarkdown(absHtml, UA_HOSTS.hdu);
     else if (/^output|输出/i.test(name) && !/sample/i.test(name)) outputFormat = richMarkdown(absHtml, UA_HOSTS.hdu);
-    else if (/sample input|样例输入/i.test(name)) sampleInputs.push(preToText(String(sec.html || '').replace(/<\/?div[^>]*>/gi, '')).trim());
-    else if (/sample output|样例输出/i.test(name)) sampleOutputs.push(preToText(String(sec.html || '').replace(/<\/?div[^>]*>/gi, '')).trim());
+    else if (/sample input|样例输入/i.test(name)) sampleInputs.push(preToText(sec.html));
+    else if (/sample output|样例输出/i.test(name)) sampleOutputs.push(preToText(sec.html));
     else if (/note|hint|提示|说明/i.test(name)) {
       const md = richMarkdown(absHtml, UA_HOSTS.hdu);
       if (md) description.push(`### ${name}\n\n${md}`);
@@ -590,11 +716,10 @@ function parseHduProblem(html) {
       if (text) constraints = `${constraints ? constraints + '\n' : ''}${name}: ${text}`;
     }
   }
-  // 样例文本里残留的 <pre> 包裹
-  const cleanSample = (t) => preToText(String(t || '').replace(/<\/?pre[^>]*>/gi, '')).trim();
+  // HDU 的每个样例面板可能包含多行（每行一个 div 或 <br>），preToText 已统一还原为换行
   const tests = [];
   const n = Math.min(sampleInputs.length, sampleOutputs.length);
-  for (let i = 0; i < n; i++) tests.push({ input: cleanSample(sampleInputs[i]), output: cleanSample(sampleOutputs[i]) });
+  for (let i = 0; i < n; i++) tests.push({ input: sampleInputs[i], output: sampleOutputs[i] });
 
   return {
     title,
@@ -608,11 +733,11 @@ function parseHduProblem(html) {
   };
 }
 
-async function crawlHduSingle(pid) {
+async function crawlHduSingle(pid, options = {}) {
   const id = String(pid || '').replace(/\D/g, '');
   if (!id) throw new Error('HDU 题号无效');
   const url = `https://acm.hdu.edu.cn/showproblem.php?pid=${id}`;
-  const res = await smartRequest(url, { cookies: {}, timeoutMs: 20000, accept: 'text/html' });
+  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`HDU 题面获取失败（HTTP ${res.status}）`);
   const parsed = parseHduProblem(res.data);
   if (!parsed.title) throw new Error('未能解析 HDU 题面（题号可能不存在）');
@@ -699,6 +824,23 @@ async function crawlVjudgeFromSource(handle) {
   return null;
 }
 
+function normalizeVjudgeSamples(samples) {
+  if (!Array.isArray(samples)) return [];
+  const out = [];
+  for (const item of samples) {
+    if (Array.isArray(item)) {
+      const input = normalizeSampleText(item[0]);
+      const output = normalizeSampleText(item[1]);
+      if (input !== '' || output !== '') out.push({ input, output });
+    } else if (item && typeof item === 'object') {
+      const input = normalizeSampleText(item.input != null ? item.input : item.in);
+      const output = normalizeSampleText(item.output != null ? item.output : item.out);
+      if (input !== '' || output !== '') out.push({ input, output });
+    }
+  }
+  return out;
+}
+
 async function crawlVjudgeSingle(handle, options = {}) {
   const clean = String(handle || '').trim();
   if (!/^[A-Za-z0-9_.]+-[A-Za-z0-9_]+$/.test(clean)) throw new Error('VJudge 题号格式无效，示例：CodeForces-1A 或 AtCoder-abc402_a');
@@ -741,7 +883,8 @@ async function crawlVjudgeSingle(handle, options = {}) {
           if (md) parts.push(st ? `### ${st}\n\n${md}` : md);
         }
         description = parts.join('\n\n');
-        if (Array.isArray(data.samples)) tests = data.samples.map((s) => ({ input: String(s.input || ''), output: String(s.output || '') }));
+        if (Array.isArray(data.samples)) tests = normalizeVjudgeSamples(data.samples);
+        if (!tests.length && Array.isArray(data.sampleTests)) tests = normalizeVjudgeSamples(data.sampleTests);
       } else if (data && typeof data.content === 'string') {
         description = richMarkdown(data.content, UA_HOSTS.vjudge);
       }
@@ -750,16 +893,23 @@ async function crawlVjudgeSingle(handle, options = {}) {
     // 忽略，走下方回源 / 占位说明
   }
 
-  // 页面没有正文（未登录或前端延迟加载）时，按 handle 回源到原 OJ
-  if (!description) {
+  // 页面没有正文（未登录或前端延迟加载）或没有样例时，按 handle 回源到原 OJ
+  const needSource = !description || !tests.length;
+  if (needSource) {
     const mapped = await crawlVjudgeFromSource(clean);
     if (mapped && mapped.problem) {
       const p = mapped.problem;
-      description = p.description || '';
-      inputFormat = p.input_format || '';
-      outputFormat = p.output_format || '';
-      sourceConstraints = p.constraints || '';
-      if (Array.isArray(p.tests) && p.tests.length) tests = p.tests;
+      if (!description) {
+        description = p.description || '';
+        inputFormat = p.input_format || '';
+        outputFormat = p.output_format || '';
+        sourceConstraints = p.constraints || '';
+      } else {
+        if (!inputFormat) inputFormat = p.input_format || '';
+        if (!outputFormat) outputFormat = p.output_format || '';
+        if (!sourceConstraints) sourceConstraints = p.constraints || '';
+      }
+      if (!tests.length && Array.isArray(p.tests) && p.tests.length) tests = p.tests;
       if (Number(p.time_limit) > 0) timeLimit = p.time_limit;
       if (Number(p.memory_limit) > 0) memoryLimit = p.memory_limit;
       viaSource = mapped.label || '';
@@ -801,13 +951,13 @@ async function crawlUrl(url, options = {}) {
   if (!ref) throw new Error('不支持的题目链接：' + url);
   switch (ref.oj) {
     case 'atcoder':
-      return crawlAtCoderSingle(ref);
+      return crawlAtCoderSingle(ref, options);
     case 'nowcoder':
-      return crawlNowcoderSingle(ref.url);
+      return crawlNowcoderSingle(ref.url, options);
     case 'qoj':
       return crawlQojSingle(ref.problemId, options);
     case 'hdu':
-      return crawlHduSingle(ref.pid);
+      return crawlHduSingle(ref.pid, options);
     case 'vjudge':
       return crawlVjudgeSingle(ref.handle, options);
     default:
@@ -836,4 +986,8 @@ module.exports = {
   preToText,
   stripTags,
   richMarkdown,
+  normalizeSampleText,
+  extractNowcoderSamples,
+  extractQojSamples,
+  splitQojSections,
 };

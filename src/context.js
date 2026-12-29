@@ -19,6 +19,10 @@ const { Store, sourceGroupOf, cleanTests } = require('./core/store');
 const { CompanionServer } = require('./companion-server');
 const { ProblemTreeProvider } = require('./tree');
 const { AttPanel } = require('./panel');
+const { TestsSidebarProvider } = require('./tests-view');
+const { KouhuPanel } = require('./kouhu-panel');
+const { SettingsPanel } = require('./settings-panel');
+const { FIELDS_BY_KEY, SETTING_DEFAULTS, validateSettingsPayload } = require('./settings-schema');
 
 const AI_TITLES = {
   hint: 'AI 提示',
@@ -48,6 +52,10 @@ class Context {
     this.treeProvider = new ProblemTreeProvider(this);
     this.treeView = null;
     this.panel = new AttPanel(this);
+    this.testsView = new TestsSidebarProvider(this);
+    this.kouhuPanel = new KouhuPanel(this);
+    this.settingsPanel = new SettingsPanel(this);
+    this.version = (extContext.extension && extContext.extension.packageJSON && extContext.extension.packageJSON.version) || '';
     this.companion = new CompanionServer({
       getPort: () => config.companionSettings().port,
       onProblem: (data) => this.receiveCompanion(data),
@@ -104,6 +112,10 @@ class Context {
   }
 
   updateStatusBar() {
+    if (!config.statusBarVisible()) {
+      this.statusBar.hide();
+      return;
+    }
     this.statusBar.command = 'att.openPanel';
     const aiBusy = !!(this.aiState && this.aiState.status === 'start');
     if (this._runBusy || this._submitBusy || aiBusy) {
@@ -129,12 +141,18 @@ class Context {
   async refreshAiStatus() {
     const cfg = await config.getLLMConfig(this.ext);
     this.aiConfigured = !!(cfg.apiKey || cfg.provider === 'custom');
-    this.aiStatusBar.text = this.aiConfigured ? `$(sparkle) ${cfg.model || 'AI'}` : '$(sparkle) AI 未配置';
-    this.aiStatusBar.tooltip = this.aiConfigured
-      ? `ATT AI：${cfg.provider} · ${cfg.baseUrl} · ${cfg.model}\n点击修改 API Key`
-      : 'ATT AI 尚未配置，点击设置 API Key';
-    this.aiStatusBar.command = 'att.ai.setApiKey';
-    this.aiStatusBar.show();
+    if (!config.statusBarVisible()) {
+      this.aiStatusBar.hide();
+    } else {
+      this.aiStatusBar.text = this.aiConfigured ? `$(sparkle) ${cfg.model || 'AI'}` : '$(sparkle) AI 未配置';
+      this.aiStatusBar.tooltip = this.aiConfigured
+        ? `ATT AI：${cfg.provider} · ${cfg.baseUrl} · ${cfg.model}\n点击修改 API Key`
+        : 'ATT AI 尚未配置，点击设置 API Key';
+      this.aiStatusBar.command = 'att.ai.setApiKey';
+      this.aiStatusBar.show();
+    }
+    this.kouhuPanel.syncContext();
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     this.pushState();
   }
 
@@ -270,12 +288,100 @@ class Context {
   }
 
   pushState() {
+    this.testsView.update(this.buildTestsViewState());
+    if (this.kouhuPanel.exists) this.kouhuPanel.syncContext();
     if (!this.panel.exists) return;
     this.panel.post({ type: 'state', state: this.buildState() });
   }
 
   toast(level, message) {
     this.panel.post({ type: 'toast', level, message });
+    this.testsView.post({ type: 'toast', level, message });
+  }
+
+  /** 侧边栏「测试」视图状态：当前题目 + 测试 + 最近一次运行结果（按用例编号对应）。 */
+  buildTestsViewState() {
+    const t = this.currentTarget;
+    if (!t) return { empty: true, key: '__empty__' };
+    const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
+    return {
+      empty: false,
+      key: t.key,
+      title: t.problem.title,
+      languageLabel: judge.languageLabel(t.language),
+      ojLabel: this.ojLabelOf(t.problem.source_url),
+      tests: t.tests,
+      result: result
+        ? {
+            key: result.key,
+            kind: result.kind || '',
+            verdict: result.verdict,
+            passed: result.passed,
+            total: result.total,
+            timeMs: result.timeMs,
+            singleIndex: result.singleIndex,
+            cases: (Array.isArray(result.cases) ? result.cases : []).map((item) => ({
+              index: item.index,
+              pass: !!item.pass,
+              timeOut: !!item.timeOut,
+              exitCode: item.exitCode,
+              timeMs: item.timeMs,
+            })),
+          }
+        : null,
+      busy: this._runBusy ? this._busyLabel || '运行中…' : '',
+    };
+  }
+
+  ojLabelOf(url) {
+    const ref = url ? ojCore.parseProblemUrl(String(url)) : null;
+    return ref ? ojCore.ojLabel(ref.oj) : '';
+  }
+
+  async handleTestsViewMessage(message) {
+    if (!message || typeof message !== 'object') return;
+    switch (message.type) {
+      case 'ready':
+        this.testsView.refresh();
+        break;
+      case 'run':
+        await this.runTests({});
+        break;
+      case 'runIndex': {
+        const index = Number(message.index);
+        if (Number.isInteger(index) && index >= 0) await this.runTests({ singleIndex: index });
+        break;
+      }
+      case 'save':
+        this.handleSaveTests(message.tests, false);
+        this.pushState();
+        break;
+      case 'openPanel':
+        this.panel.ensure(true);
+        if (message.tab) this.panel.showTab(message.tab);
+        break;
+      case 'command':
+        if (['att.openProblem', 'att.crawl', 'att.openPanel', 'att.settings.open', 'att.tests.open'].includes(message.name)) {
+          await vscode.commands.executeCommand(message.name);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  async openTestsView() {
+    try {
+      await vscode.commands.executeCommand('workbench.view.extension.att');
+      await vscode.commands.executeCommand('att.tests.focus');
+    } catch (error) {
+      this.log('打开测试侧边栏失败：' + (error && error.message ? error.message : error));
+    }
+    this.testsView.refresh();
+  }
+
+  openSettingsPanel() {
+    this.settingsPanel.ensure(false);
   }
 
   // ===== 文件读写 =====
@@ -312,7 +418,10 @@ class Context {
     const uri = vscode.Uri.file(scaffold.sourcePath);
     const doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
-    if (config.autoOpenPanel()) this.panel.ensure(true);
+    if (config.autoOpenPanel()) {
+      this.panel.ensure(true);
+      this.panel.showTab('statement');
+    }
     this.syncActive();
     this.refreshTree();
   }
@@ -391,8 +500,8 @@ class Context {
     }
     const tests = singleIndex == null ? t.tests : [t.tests[singleIndex]].filter(Boolean);
     if (!tests.length) {
-      this.toast('warn', '没有测试用例：请在「测试」标签页添加，或用 Companion / 爬取补充样例。');
-      this.panel.showTab('tests');
+      this.toast('warn', '没有测试用例：请在侧边栏「测试」视图添加，或用 Companion / 爬取补充样例。');
+      await this.openTestsView();
       return;
     }
 
@@ -400,6 +509,7 @@ class Context {
     this._runBusy = true;
     this._busyLabel = singleIndex == null ? '正在编译并运行测试…' : `正在运行测试 #${singleIndex + 1}…`;
     this.panel.post({ type: 'busy', busy: this._busyLabel });
+    this.testsView.update(this.buildTestsViewState());
     this.updateStatusBar();
 
     let result;
@@ -450,6 +560,7 @@ class Context {
 
     this.panel.post({ type: 'busy', busy: '' });
     this.panel.post({ type: 'result', result: payload });
+    this.testsView.update(this.buildTestsViewState());
     this.refreshTree();
     this.updateStatusBar();
   }
@@ -549,6 +660,7 @@ class Context {
     const next = [...target.tests, ...appended];
     this.saveTargetTests(next);
     this.panel.post({ type: 'tests', tests: next });
+    this.pushState();
     return appended.length;
   }
 
@@ -580,9 +692,22 @@ class Context {
         break;
       case 'command':
         if (
-          ['att.randomProblem', 'att.openProblem', 'att.crawl', 'att.importProblems', 'att.companion', 'att.ai.setApiKey', 'att.setCookies', 'att.refetchStatement'].includes(
-            message.name,
-          )
+          [
+            'att.randomProblem',
+            'att.openProblem',
+            'att.crawl',
+            'att.importProblems',
+            'att.companion',
+            'att.ai.setApiKey',
+            'att.ai.settings',
+            'att.setCookies',
+            'att.accounts',
+            'att.account.login',
+            'att.refetchStatement',
+            'att.tests.open',
+            'att.kouhu.open',
+            'att.settings.open',
+          ].includes(message.name)
         ) {
           const oj = message.oj ? String(message.oj) : '';
           await vscode.commands.executeCommand(message.name, ...(oj ? [oj] : []));
@@ -635,9 +760,9 @@ class Context {
   async ensureAiReady() {
     const cfg = await config.getLLMConfig(this.ext);
     if (cfg.apiKey || cfg.provider === 'custom') return cfg;
-    const pick = await vscode.window.showWarningMessage('尚未配置 AI API Key。', '设置 API Key', '打开 AI 设置');
+    const pick = await vscode.window.showWarningMessage('尚未配置 AI API Key。', '设置 API Key', '打开设置面板');
     if (pick === '设置 API Key') await vscode.commands.executeCommand('att.ai.setApiKey');
-    else if (pick === '打开 AI 设置') await vscode.commands.executeCommand('att.ai.settings');
+    else if (pick === '打开设置面板') await vscode.commands.executeCommand('att.settings.open');
     return null;
   }
 
@@ -737,7 +862,7 @@ class Context {
     return lines.join('\n');
   }
 
-  renderKouhuMarkdown(result) {
+  renderKouhuSummary(result) {
     const lines = [];
     const passed = !!(result.audit && result.audit.passed);
     lines.push(`**审查结果**：${passed ? '✅ 通过（代码忠实实现了你的口述步骤）' : '⚠️ 未通过（代码做了口述里没有的算法决策，请检查）'}`);
@@ -761,94 +886,370 @@ class Context {
       lines.push('', '### 口述中缺失的步骤');
       for (const item of omissions) lines.push(`- **${item.topic || ''}**：${item.problemReference || ''}`);
     }
-    lines.push('', '### 生成的代码', '', statement.codeFence(result.code || ''));
-    lines.push('', '_点击下方「应用到新文件」在编辑器中打开，检查编译通过后再保存。_');
     return lines.join('\n');
   }
 
-  async runKouhu(narration) {
+  renderKouhuMarkdown(result) {
+    return [this.renderKouhuSummary(result), '', '### 生成的代码', '', statement.codeFence(result.code || '')].join('\n');
+  }
+
+  /** 口胡生成核心：结合当前题目与口述思路生成代码并独立审查（口胡通道面板 / 命令共用）。 */
+  async generateKouhu({ narration, languageChoice, onProgress } = {}) {
+    const t = this.currentTarget;
+    if (!t) throw new Error('请先打开一道题的源文件（口胡生成会结合当前题面与语言）。');
+    const text = String(narration || '').trim();
+    if (!text) throw new Error('请先写下你的口述思路。');
+    const cfg = await this.ensureAiReady();
+    if (!cfg) return null;
+    const allowed = ['cpp', 'c', 'python', 'java'];
+    let language = languageChoice && languageChoice !== 'auto' ? String(languageChoice) : config.kouhuSettings().language;
+    if (!language || language === 'auto' || !allowed.includes(language)) language = allowed.includes(t.language) ? t.language : 'cpp';
+    const kouhu = engine.kouhu.createKouhuService({
+      llmChat: engine.llm.llmChat,
+      skillPath: path.join(this.resourceRoot, 'kouhu', 'SKILL.md'),
+    });
+    const problem = { ...t.problem, id: t.problem.id > 0 ? t.problem.id : 1 };
+    const result = await kouhu.generate({
+      config: cfg,
+      problem,
+      language,
+      narration: text,
+      onProgress: (progress) => {
+        if (typeof onProgress === 'function') onProgress(progress || {});
+      },
+    });
+    return {
+      result,
+      language,
+      languageLabel: judge.languageLabel(language),
+      markdown: this.renderKouhuSummary(result),
+    };
+  }
+
+  async openKouhuInteractive() {
     const t = this.currentTarget;
     if (!t) {
+      vscode.window.showWarningMessage('请先把光标放在一道题的源文件里，再打开口胡通道。');
+      return;
+    }
+    const narration = await vscode.window.showInputBox({
+      title: '口胡通道 · 口述思路生成代码',
+      prompt: '用一段话口述你的完整思路（会在独立的口胡通道面板中生成代码并独立审查）',
+      placeHolder: '例：读入 n 和一个长度为 n 的数组，排序后从 1 到 n 枚举，维护前缀最大值……',
+      ignoreFocusOut: true,
+    });
+    if (narration === undefined) return;
+    this.kouhuPanel.ensure(true);
+    if (narration.trim()) await this.kouhuPanel.generate(narration, 'auto');
+  }
+
+  /** 兼容旧入口：在独立口胡通道面板中生成。 */
+  async runKouhu(narration) {
+    if (!this.currentTarget) {
       vscode.window.showWarningMessage('请先打开一道题的源文件。');
       return;
     }
-    this.panel.ensure(true);
-    this.panel.post({ type: 'showTab', tab: 'ai' });
-    const text = String(narration || '').trim();
-    if (!text) {
-      this.pushAi({ action: 'kouhu', status: 'error', title: AI_TITLES.kouhu, markdown: '', error: '请先在输入框写下你的口述思路。', code: null });
-      return;
-    }
-    const cfg = await this.ensureAiReady();
-    if (!cfg) return;
+    this.kouhuPanel.ensure(true);
+    await this.kouhuPanel.generate(narration, 'auto');
+  }
 
-    this.pushAi({ action: 'kouhu', status: 'start', title: '口胡：正在按口述生成代码…', markdown: '', error: '', code: null });
+  /** 把口胡生成的代码写回当前题目的源文件（会二次确认）。 */
+  async overwriteCurrentSource(code, language) {
+    const t = this.currentTarget;
+    if (!t) {
+      vscode.window.showWarningMessage('当前没有打开的题目源文件。');
+      return false;
+    }
+    const targetLang = language && language !== 'auto' && ['cpp', 'c', 'python', 'java'].includes(language) ? language : t.language;
+    if (targetLang !== t.language) {
+      const label = judge.languageLabel(targetLang);
+      await this.openUntitled(String(code || ''), targetLang);
+      vscode.window.showInformationMessage(`生成代码是 ${label}，与当前题目源文件语言（${judge.languageLabel(t.language)}）不同，已在新文件中打开，未覆盖原文件。`);
+      return true;
+    }
+    const pick = await vscode.window.showWarningMessage('用生成的代码覆盖当前源文件？', { modal: true, detail: `${t.filePath}\n原内容会被替换（可撤销），保存后可直接运行测试。` }, '覆盖');
+    if (pick !== '覆盖') return false;
     try {
-      const kouhu = engine.kouhu.createKouhuService({
-        llmChat: engine.llm.llmChat,
-        skillPath: path.join(this.resourceRoot, 'kouhu', 'SKILL.md'),
-      });
-      const problem = { ...t.problem, id: t.problem.id > 0 ? t.problem.id : 1 };
-      const result = await kouhu.generate({
-        config: cfg,
-        problem,
-        language: t.language,
-        narration: text,
-        onProgress: (progress) => {
-          this.pushAi({ action: 'kouhu', status: 'start', title: progress.message || '口胡生成中…', markdown: '', error: '', code: null });
-        },
-      });
-      this.pushAi({ action: 'kouhu', status: 'done', title: AI_TITLES.kouhu, markdown: this.renderKouhuMarkdown(result), error: '', code: result.code || null });
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(t.filePath));
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(doc.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), String(code || ''));
+      const applied = await vscode.workspace.applyEdit(edit);
+      if (!applied) throw new Error('编辑器拒绝了修改');
+      await doc.save();
+      await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+      this.lastResult = null;
+      this.pushState();
+      return true;
     } catch (error) {
-      const message = error && error.message ? error.message : String(error);
-      this.pushAi({ action: 'kouhu', status: 'error', title: AI_TITLES.kouhu, markdown: '', error: message, code: null });
-      vscode.window.showErrorMessage('口胡生成失败：' + message);
+      vscode.window.showErrorMessage('写入源文件失败：' + (error && error.message ? error.message : error));
+      return false;
     }
   }
 
   // ===== 提交到 OJ =====
 
-  /** 设置 / 清除各 OJ 的登录 Cookie（保存在 VS Code 安全存储 SecretStorage）。 */
-  async setCookiesInteractive(preselectedOj) {
-    let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
-    if (!oj) {
-      const map = await config.getSubmitCookies(this.ext);
-      const items = ojCore.OJ_ORDER.map((id) => ({
-        label: `${ojCore.ojLabel(id)}${map[id] ? '（已设置 Cookie）' : ''}`,
-        description: ojCore.supportsAutoSubmit(id) ? `${id} · Cookie 自动提交` : `${id} · 题面抓取（提交回退浏览器）`,
-        oj: id,
-      }));
-      const pick = await vscode.window.showQuickPick(items, {
-        title: '设置 OJ 登录 Cookie',
-        placeHolder: '选择要设置 / 清除 Cookie 的平台（保存在 VS Code 安全存储，不会写入设置文件）',
-      });
-      if (!pick) return;
-      oj = pick.oj;
+  // ===== 账号与登录 =====
+
+  /** 当前 OJ 有效 Cookie：本地当前账号 → 旧版单 Cookie；缺失且允许自动登录时用保存的账号密码刷新。 */
+  async cookieForOj(oj) {
+    let cookie = await config.getEffectiveCookie(this.ext, oj);
+    if (cookie) return cookie;
+    if (!config.submitSettings().autoLogin) return '';
+    if (!engine.ojLogin.supportsPasswordLogin(oj)) return '';
+    const account = await config.getActiveAccount(this.ext, oj);
+    if (!account || !account.username || !account.password) return '';
+    try {
+      this.log(`使用已保存账号自动登录 ${ojCore.ojLabel(oj)}：${account.username}`);
+      const res = await engine.ojLogin.loginWithPassword(oj, account.username, account.password, { log: (message) => this.log(message) });
+      if (res && res.cookie) {
+        await config.saveAccount(this.ext, oj, { id: account.id, username: account.username, cookie: res.cookie });
+        if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+        return res.cookie;
+      }
+    } catch (error) {
+      this.log(`自动登录 ${ojCore.ojLabel(oj)} 失败：${error && error.message ? error.message : error}`);
     }
-    const existingMap = await config.getSubmitCookies(this.ext);
+    return '';
+  }
+
+  /** 账号密码登录 OJ（成功后保存账号与 Cookie 到本机安全存储，并设为当前账号）。 */
+  async loginWithPasswordInteractive(oj, presetUsername = '') {
+    const label = ojCore.ojLabel(oj);
+    const meta = engine.ojLogin.loginMeta(oj);
+    if (!engine.ojLogin.supportsPasswordLogin(oj)) {
+      const pick = await vscode.window.showInformationMessage(`${label} 不支持账号密码接口登录：${meta.hint}`, '粘贴 Cookie');
+      if (pick === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      return false;
+    }
+    const accounts = await config.getAccountsFor(this.ext, oj);
+    const active = await config.getActiveAccount(this.ext, oj);
+    const username = presetUsername
+      ? presetUsername
+      : await vscode.window.showInputBox({
+          title: `${label} 账号登录`,
+          prompt: `输入 ${label} 账号（${meta.hint}）${accounts.length ? `；已保存 ${accounts.length} 个账号` : ''}`,
+          value: active ? active.username : '',
+          placeHolder: '用户名 / 邮箱',
+          ignoreFocusOut: true,
+          validateInput: (value) => (String(value || '').trim() ? null : '请输入账号'),
+        });
+    if (!username) return false;
+    const trimmedUser = String(username).trim();
+    const saved = accounts.find((item) => item.username.toLowerCase() === trimmedUser.toLowerCase());
+    const password = await vscode.window.showInputBox({
+      title: `${label} 账号登录`,
+      prompt: saved && saved.password ? `已保存账号「${saved.username}」的密码；直接回车沿用已保存密码，或输入新密码` : '输入密码（仅保存在本机 VS Code 安全存储，不写入 settings.json）',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (value) => (value || (saved && saved.password) ? null : '请输入密码'),
+    });
+    if (password === undefined) return false;
+    const finalPassword = password || (saved ? saved.password : '');
+    if (!finalPassword) return false;
+
+    let res;
+    try {
+      res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在登录 ${label}…`, cancellable: false }, () =>
+        engine.ojLogin.loginWithPassword(oj, trimmedUser, finalPassword, { log: (message) => this.log(message) }),
+      );
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.log(`登录 ${label} 失败：${message}`);
+      const pick = await vscode.window.showErrorMessage(`登录 ${label} 失败：${message}`, '粘贴 Cookie');
+      if (pick === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      return false;
+    }
+    const keepPassword = config.accountSettings().rememberPassword;
+    await config.saveAccount(this.ext, oj, { username: trimmedUser, password: keepPassword ? finalPassword : '', cookie: res.cookie });
+    if (oj === 'hdu' && !config.submitSettings().hduUsername) {
+      try {
+        await config.cfg().update('submit.hduUsername', trimmedUser, vscode.ConfigurationTarget.Global);
+      } catch (error) {
+        this.log('保存 HDU 用户名设置失败：' + error.message);
+      }
+    }
+    this.log(`已保存 ${label} 账号：${res.username}`);
+    vscode.window.showInformationMessage(`已登录 ${label} 并保存账号「${res.username}」（${keepPassword ? 'Cookie 与密码' : '仅 Cookie'}保存在 VS Code 安全存储），已设为当前账号。`);
+    this.pushState();
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+    return true;
+  }
+
+  /** 粘贴浏览器 Cookie 并保存为本地账号（支持多个账号，默认设为当前账号）。 */
+  async pasteCookieInteractive(oj) {
+    const label = ojCore.ojLabel(oj);
     const hints = {
       codeforces: '需包含 JSESSIONID / 39ce7 等已登录会话 Cookie',
       luogu: '需包含 _uid 与 __client_id',
       atcoder: '需包含 REVEL_SESSION',
       nowcoder: '需包含 NOWCODERUID / NOWCODERCLINETID 等登录 Cookie',
       qoj: '需包含 __Host-UOJSESSID',
-      hdu: '需包含 PHPSESSID；并在设置 att.submit.hduUsername 填 HDU 用户名',
-      vjudge: '可选：仅用于抓取需要登录的 VJudge 题面（不支持自动提交）',
+      hdu: '需包含 PHPSESSID；并在设置中填 HDU 用户名（登录后会自动填入）',
+      vjudge: '可选：用于抓取需要登录的 VJudge 题面（不支持自动提交）',
     };
+    const activeAccounts = await config.getAccountsFor(this.ext, oj);
+    const remark = await vscode.window.showInputBox({
+      title: `保存 ${label} 登录 Cookie`,
+      prompt: `给这个账号起个名字，便于在多个账号之间切换（留空记为「默认账号」）`,
+      placeHolder: '用户名 / 备注',
+      value: activeAccounts.length ? '' : '',
+      ignoreFocusOut: true,
+    });
+    if (remark === undefined) return false;
     const value = await vscode.window.showInputBox({
-      title: `设置 ${ojCore.ojLabel(oj)} 登录 Cookie`,
-      prompt: `当前：${existingMap[oj] ? '已保存（输入新值可替换；留空并回车清除）' : '尚未设置'}。请从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。`,
+      title: `粘贴 ${label} 登录 Cookie`,
+      prompt: `从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。留空并回车可清除当前账号 Cookie。`,
       placeHolder: 'name1=value1; name2=value2; …',
       password: true,
       ignoreFocusOut: true,
     });
-    if (value === undefined) return;
-    await config.setSubmitCookie(this.ext, oj, value);
-    vscode.window.showInformationMessage(
-      value.trim()
-        ? `已保存 ${ojCore.ojLabel(oj)} Cookie（仅存于 VS Code 安全存储）。现在可以运行「ATT: 提交到 OJ（自动判题）」了。`
-        : `已清除 ${ojCore.ojLabel(oj)} Cookie。`,
-    );
+    if (value === undefined) return false;
+    const cookie = String(value || '').trim();
+    if (!cookie) {
+      const active = await config.getActiveAccount(this.ext, oj);
+      if (active) {
+        await config.saveAccount(this.ext, oj, { id: active.id, username: active.username, cookie: '' });
+        vscode.window.showInformationMessage(`已清除 ${label} 账号「${active.username || active.id}」的 Cookie。`);
+      } else {
+        await config.setSubmitCookie(this.ext, oj, '');
+        vscode.window.showInformationMessage(`已清除 ${label} Cookie。`);
+      }
+      this.pushState();
+      if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+      return false;
+    }
+    const account = await config.saveAccount(this.ext, oj, { username: String(remark || '').trim() || '默认账号', cookie });
+    vscode.window.showInformationMessage(`已保存 ${label} Cookie 到本地账号「${account.username}」并设为当前账号（仅存于 VS Code 安全存储）。`);
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+    this.pushState();
+    return true;
+  }
+
+  /** 单个 OJ 的账号管理：登录 / 粘贴 Cookie / 切换已保存账号 / 删除 / 清除 Cookie。 */
+  async manageAccountForOj(oj) {
+    const label = ojCore.ojLabel(oj);
+    const accounts = await config.getAccountsFor(this.ext, oj);
+    const active = await config.getActiveAccount(this.ext, oj);
+    const legacyCookie = (await config.getSubmitCookies(this.ext))[oj] || '';
+    const items = [];
+    if (engine.ojLogin.supportsPasswordLogin(oj)) {
+      items.push({ label: '$(sign-in) 账号密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'login' });
+    } else {
+      items.push({ label: '$(info) 该平台不支持密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'hint' });
+    }
+    items.push({ label: '$(key) 粘贴浏览器 Cookie', description: active && active.cookie ? `当前账号「${active.username || active.id}」已保存 Cookie（可替换或清除）` : '从浏览器复制 Cookie 保存为本地账号', action: 'paste' });
+    if (accounts.length) {
+      items.push({ label: `$(account) 切换已保存账号（${accounts.length}）`, description: active ? `当前：${active.username || active.id}` : '选择要使用的账号', action: 'switch' });
+      if (active) items.push({ label: '$(circle-slash) 清除当前账号 Cookie', description: active.username || active.id, action: 'clear' });
+      items.push({ label: '$(trash) 删除已保存账号', description: '从本地安全存储移除账号（可多选）', action: 'delete' });
+    }
+    if (legacyCookie && !accounts.length) items.push({ label: '$(trash) 清除旧版 Cookie', description: '之前通过「设置 Cookie」保存的 Cookie', action: 'clearLegacy' });
+    const pick = await vscode.window.showQuickPick(items, { title: `${label} · 账号与登录`, placeHolder: accounts.length ? `已保存 ${accounts.length} 个账号` : '还没有保存的账号' });
+    if (!pick) return;
+    if (pick.action === 'hint') {
+      const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '粘贴 Cookie');
+      if (again === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      return;
+    }
+    if (pick.action === 'login') {
+      await this.loginWithPasswordInteractive(oj);
+      return;
+    }
+    if (pick.action === 'paste') {
+      await this.pasteCookieInteractive(oj);
+      return;
+    }
+    if (pick.action === 'clear') {
+      if (!active) return;
+      await config.saveAccount(this.ext, oj, { id: active.id, username: active.username, cookie: '' });
+      vscode.window.showInformationMessage(`已清除 ${label} 账号「${active.username || active.id}」的 Cookie。`);
+      this.pushState();
+      return;
+    }
+    if (pick.action === 'clearLegacy') {
+      await config.setSubmitCookie(this.ext, oj, '');
+      vscode.window.showInformationMessage(`已清除 ${label} 旧版 Cookie。`);
+      return;
+    }
+    if (pick.action === 'switch') {
+      const chosen = await vscode.window.showQuickPick(
+        accounts.map((item) => ({ label: `${active && active.id === item.id ? '$(check) ' : ''}${item.username || item.id}`, description: `${item.cookie ? '已保存 Cookie' : '没有 Cookie'}${item.password ? ' · 已保存密码' : ''}${active && active.id === item.id ? ' · 当前' : ''}`, id: item.id })),
+        { title: `${label} · 切换账号` },
+      );
+      if (!chosen) return;
+      await config.setActiveAccountId(this.ext, oj, chosen.id);
+      if (!chosen.description.startsWith('已保存 Cookie')) await this.cookieForOj(oj);
+      const now = await config.getActiveAccount(this.ext, oj);
+      vscode.window.showInformationMessage(`已将 ${label} 当前账号切换为「${now ? now.username || now.id : chosen.id}」。`);
+      this.pushState();
+      if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+      return;
+    }
+    if (pick.action === 'delete') {
+      const chosen = await vscode.window.showQuickPick(
+        accounts.map((item) => ({ label: `${item.username || item.id}`, description: `${item.cookie ? '有 Cookie' : '无 Cookie'}${item.password ? ' · 有密码' : ''}`, picked: false, id: item.id })),
+        { title: `${label} · 删除账号（可多选）`, canPickMany: true },
+      );
+      if (!chosen || !chosen.length) return;
+      const ok = await vscode.window.showWarningMessage(`删除 ${label} 的 ${chosen.length} 个本地账号？`, { modal: true, detail: chosen.map((item) => item.label).join('、') }, '删除');
+      if (ok !== '删除') return;
+      for (const item of chosen) await config.removeAccount(this.ext, oj, item.id);
+      vscode.window.showInformationMessage(`已删除 ${chosen.length} 个 ${label} 账号。`);
+      this.pushState();
+      if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+    }
+  }
+
+  /** 账号与登录管理入口：选择 OJ → 管理该平台的多个本地账号。 */
+  async accountsInteractive() {
+    const accounts = await config.getAccounts(this.ext);
+    const items = [];
+    for (const id of ojCore.OJ_ORDER) {
+      const list = accounts[id] || [];
+      const active = list.length ? await config.getActiveAccount(this.ext, id) : null;
+      items.push({
+        label: `${ojCore.ojLabel(id)}${active ? ` · ${active.username || active.id}` : ''}`,
+        description: list.length
+          ? `${list.length} 个账号${active && active.cookie ? ' · 当前已保存 Cookie' : ' · 当前账号无 Cookie'}`
+          : engine.ojLogin.supportsPasswordLogin(id)
+            ? '未保存账号 · 支持账号密码登录'
+            : '未保存账号 · 需粘贴浏览器 Cookie',
+        oj: id,
+      });
+    }
+    const pick = await vscode.window.showQuickPick(items, {
+      title: 'ATT · 账号与登录管理',
+      placeHolder: '选择平台：账号密码登录 / 粘贴 Cookie / 切换或删除已保存账号（均保存于本机 VS Code 安全存储）',
+    });
+    if (pick) await this.manageAccountForOj(pick.oj);
+  }
+
+  /** 兼容旧命令：设置 / 管理各 OJ 的登录 Cookie（已升级为多账号管理）。 */
+  async setCookiesInteractive(preselectedOj) {
+    const oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
+    if (!oj) {
+      await this.accountsInteractive();
+      return;
+    }
+    await this.manageAccountForOj(oj);
+  }
+
+  /** 登录 OJ 账号入口（命令面板）：先选平台，再账号密码登录或粘贴 Cookie。 */
+  async loginInteractive(preselectedOj) {
+    let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
+    if (!oj) {
+      const pick = await vscode.window.showQuickPick(
+        ojCore.OJ_ORDER.map((id) => ({
+          label: ojCore.ojLabel(id),
+          description: engine.ojLogin.supportsPasswordLogin(id) ? '支持账号密码登录（也可粘贴 Cookie）' : '请浏览器登录后粘贴 Cookie',
+          oj: id,
+        })),
+        { title: 'ATT · 登录 OJ 账号', placeHolder: '选择要登录的平台（保存后可自动用于爬题与提交）' },
+      );
+      if (!pick) return;
+      oj = pick.oj;
+    }
+    await this.manageAccountForOj(oj);
   }
 
   /** Cookie 自动提交当前题并轮询判题结果；不支持的平台回退到浏览器提交。 */
@@ -871,12 +1272,16 @@ class Context {
       if (pick) await this.submitBrowser();
       return;
     }
-    const cookie = await config.getSubmitCookie(this.ext, ref.oj);
+    const cookie = await this.cookieForOj(ref.oj);
     if (!cookie) {
-      const pick = await vscode.window.showWarningMessage(`尚未设置 ${label} 登录 Cookie，无法自动提交。`, '设置 Cookie', '浏览器提交');
-      if (pick === '设置 Cookie') {
-        await this.setCookiesInteractive(ref.oj);
-        if (await config.getSubmitCookie(this.ext, ref.oj)) return this.submitAuto();
+      const buttons = [];
+      if (engine.ojLogin.supportsPasswordLogin(ref.oj)) buttons.push('账号密码登录');
+      buttons.push('粘贴 Cookie', '浏览器提交');
+      const pick = await vscode.window.showWarningMessage(`尚未登录 ${label}（没有可用 Cookie），无法自动提交。`, ...buttons);
+      if (pick === '账号密码登录') {
+        if (await this.loginWithPasswordInteractive(ref.oj)) return this.submitAuto();
+      } else if (pick === '粘贴 Cookie') {
+        if (await this.pasteCookieInteractive(ref.oj)) return this.submitAuto();
       } else if (pick === '浏览器提交') {
         await this.submitBrowser();
       }
@@ -1036,13 +1441,16 @@ class Context {
     await this.crawl(input);
   }
 
-  /** 爬取题目时的自动翻译配置：已配置 AI 时优先走 AI 翻译，否则回退免费翻译。 */
+  /** 爬取题目时的自动翻译配置：开启翻译时优先走 AI 翻译，否则回退免费翻译。 */
   async crawlTranslateOptions() {
-    try {
-      const cfg = await config.getLLMConfig(this.ext);
-      if (cfg.apiKey || cfg.provider === 'custom') return { llmConfig: cfg, label: `AI（${cfg.model || cfg.provider}）` };
-    } catch (error) {
-      this.log('读取 AI 配置失败，改用免费翻译：' + error.message);
+    if (!config.crawlSettings().translate) return null;
+    if (config.crawlSettings().useAI) {
+      try {
+        const cfg = await config.getLLMConfig(this.ext);
+        if (cfg.apiKey || cfg.provider === 'custom') return { llmConfig: cfg, label: `AI（${cfg.model || cfg.provider}）` };
+      } catch (error) {
+        this.log('读取 AI 配置失败，改用免费翻译：' + error.message);
+      }
     }
     return { label: '免费翻译' };
   }
@@ -1056,36 +1464,40 @@ class Context {
     let localized;
     let translateError = '';
     const translateOptions = await this.crawlTranslateOptions();
+    const singleOj = { 'cf-single': 'codeforces', 'lg-single': 'luogu', 'atcoder-single': 'atcoder', 'nc-single': 'nowcoder', 'qoj-single': 'qoj', 'hdu-single': 'hdu', 'vj-single': 'vjudge' }[plan.target];
     try {
       localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
+        const cookie = singleOj ? await this.cookieForOj(singleOj) : '';
         let raw;
-        if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url);
+        if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url, { cookie });
         else if (plan.target === 'cf-contest') raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId);
-        else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid);
+        else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid, { cookie });
         else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId);
-        else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle({ contest: plan.contest, task: plan.task, url: plan.url });
+        else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle({ contest: plan.contest, task: plan.task, url: plan.url, cookie });
         else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest);
-        else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url);
-        else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie: await config.getSubmitCookie(this.ext, 'vjudge') });
-        else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId);
+        else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url, { cookie });
+        else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie });
+        else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId, { cookie });
         else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId);
-        else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid);
+        else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid, { cookie });
         else throw new Error('不支持的抓取类型：' + plan.target);
 
         let result = raw;
-        progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
-        try {
-          result = await engine.translator.translateCrawledResultToChinese(
-            raw,
-            (done, total, item) => {
-              progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
-            },
-            translateOptions,
-          );
-          this.log(`自动翻译（${translateOptions.label}）完成：${raw && raw.title ? raw.title : plan.target}`);
-        } catch (error) {
-          translateError = error.message || String(error);
-          this.log('自动翻译失败，保留原文：' + translateError);
+        if (translateOptions) {
+          progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
+          try {
+            result = await engine.translator.translateCrawledResultToChinese(
+              raw,
+              (done, total, item) => {
+                progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
+              },
+              translateOptions,
+            );
+            this.log(`自动翻译（${translateOptions.label}）完成：${raw && raw.title ? raw.title : plan.target}`);
+          } catch (error) {
+            translateError = error.message || String(error);
+            this.log('自动翻译失败，保留原文：' + translateError);
+          }
         }
         return result;
       });
@@ -1096,6 +1508,7 @@ class Context {
       return;
     }
 
+    const openAfterCrawl = config.crawlSettings().openAfterCrawl;
     try {
       if (localized && Array.isArray(localized.problems)) {
         const added = localized.problems.map((item) => this.store.upsertProblem(this.normalizeCrawled(item)).problem);
@@ -1103,6 +1516,10 @@ class Context {
         this.pushState();
         if (translateError) vscode.window.showWarningMessage(`已添加 ${added.length} 道题（自动翻译失败，保留原文）：${translateError}`);
         else vscode.window.showInformationMessage(`已添加 ${added.length} 道题到「我的题目」。`);
+        if (added.length === 1 && openAfterCrawl) {
+          await this.openProblem(added[0].id);
+          return;
+        }
         const pick = await vscode.window.showQuickPick(
           added.map((problem) => ({ label: problem.title, description: `${problem.tests.length} 组样例 · ${problem.time_limit} ms`, id: problem.id })),
           { title: '选择一道题打开', placeHolder: '选择要打开的题目（Esc 跳过）' },
@@ -1113,7 +1530,12 @@ class Context {
         this.refreshTree();
         this.pushState();
         if (translateError) vscode.window.showWarningMessage(`题目已添加，但自动翻译失败（保留原文）：${translateError}`);
-        await this.openProblem(problem.id);
+        if (openAfterCrawl) {
+          // 与旧版 ATT / CPH 一致：爬完立即创建并打开模板源文件 + 题面面板
+          await this.openProblem(problem.id);
+        } else {
+          vscode.window.showInformationMessage(`已添加「${problem.title}」（${problem.tests.length} 组样例）。可在「我的题目」中打开。`);
+        }
       }
     } catch (error) {
       vscode.window.showErrorMessage('保存题目失败：' + (error.message || error));
@@ -1264,24 +1686,25 @@ class Context {
     if (!url) throw new Error('该题没有原题链接');
     const ref = ojCore.parseProblemUrl(url);
     if (!ref) throw new Error('无法识别原题链接（支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）：' + url);
+    const cookie = await this.cookieForOj(ref.oj);
     let crawled;
     if (ref.oj === 'codeforces') {
-      crawled = await engine.codeforces.crawlCodeforcesSingle(ref.url);
+      crawled = await engine.codeforces.crawlCodeforcesSingle(ref.url, { cookie });
     } else if (ref.oj === 'luogu') {
-      crawled = await engine.luogu.crawlLuoguSingle(ref.pid);
+      crawled = await engine.luogu.crawlLuoguSingle(ref.pid, { cookie });
     } else {
-      crawled = await engine.ojCrawlers.crawlUrl(ref.url, {
-        cookie: ref.oj === 'vjudge' ? await config.getSubmitCookie(this.ext, 'vjudge') : '',
-      });
+      crawled = await engine.ojCrawlers.crawlUrl(ref.url, { cookie });
     }
 
     let localized = crawled;
     const translateOptions = await this.crawlTranslateOptions();
-    try {
-      localized = await engine.translator.translateCrawledProblemToChinese(crawled, translateOptions);
-      this.log(`题面自动翻译（${translateOptions.label}）完成：${localized.title}`);
-    } catch (error) {
-      this.log('题面自动翻译失败（保留原文）：' + error.message);
+    if (translateOptions) {
+      try {
+        localized = await engine.translator.translateCrawledProblemToChinese(crawled, translateOptions);
+        this.log(`题面自动翻译（${translateOptions.label}）完成：${localized.title}`);
+      } catch (error) {
+        this.log('题面自动翻译失败（保留原文）：' + error.message);
+      }
     }
 
     const merged = {
@@ -1314,6 +1737,90 @@ class Context {
     return true;
   }
 
+  // ===== 设置面板 =====
+
+  async buildSettingsState() {
+    const c = config.cfg();
+    const values = {};
+    for (const [key] of FIELDS_BY_KEY) {
+      const fallback = SETTING_DEFAULTS[key] !== undefined ? SETTING_DEFAULTS[key] : '';
+      values[key] = c.get(key, fallback);
+    }
+    const accounts = await config.getAccounts(this.ext);
+    const accountList = [];
+    for (const id of ojCore.OJ_ORDER) {
+      const list = accounts[id] || [];
+      if (!list.length) continue;
+      const active = await config.getActiveAccount(this.ext, id);
+      for (const item of list) {
+        accountList.push({
+          oj: id,
+          label: ojCore.ojLabel(id),
+          username: item.username || '',
+          active: !!(active && active.id === item.id),
+          hasCookie: !!item.cookie,
+          hasPassword: !!item.password,
+        });
+      }
+    }
+    let aiModel = '';
+    try {
+      aiModel = (await config.getLLMConfig(this.ext)).model || '';
+    } catch {
+      aiModel = '';
+    }
+    return {
+      values,
+      meta: {
+        version: this.version,
+        aiConfigured: !!this.aiConfigured,
+        aiModel,
+        accounts: accountList,
+        hduUsername: config.submitSettings().hduUsername,
+        dataDir: this.storageRoot,
+        companion: { running: this.companion.running, port: this.companion.port || config.companionSettings().port },
+      },
+    };
+  }
+
+  async saveSettings(values) {
+    const { updates, errors } = validateSettingsPayload(values);
+    if (errors.length) return { saved: [], errors };
+    const c = config.cfg();
+    const saved = [];
+    for (const [key, value] of Object.entries(updates)) {
+      const current = c.get(key);
+      if (JSON.stringify(current) === JSON.stringify(value)) continue;
+      await c.update(key, value, vscode.ConfigurationTarget.Global);
+      saved.push(key);
+    }
+    this.log(`保存设置：${saved.length ? saved.join(', ') : '无变化'}`);
+    return { saved, errors: [] };
+  }
+
+  async resetSettings() {
+    const c = config.cfg();
+    for (const key of FIELDS_BY_KEY.keys()) {
+      try {
+        await c.update(key, undefined, vscode.ConfigurationTarget.Global);
+      } catch (error) {
+        this.log(`重置设置项失败 ${key}：${error.message}`);
+      }
+    }
+    this.log('已恢复 ATT 默认设置');
+  }
+
+  /** 保存源文件后自动运行测试（att.tests.autoRunOnSave 开启时）。 */
+  async handleDocumentSaved(doc) {
+    if (!config.testsSettings().autoRunOnSave) return;
+    const t = this.currentTarget;
+    if (!t || !doc || doc.uri.scheme !== 'file') return;
+    if (this._runBusy) return;
+    if (path.resolve(doc.uri.fsPath).toLowerCase() !== path.resolve(t.filePath).toLowerCase()) return;
+    this.log(`保存后自动运行测试：${t.problem.title}`);
+    await this.runTests({});
+  }
+
   // ===== 工作区 / 配置变化 =====
 
   handleWorkspaceFoldersChanged() {
@@ -1331,7 +1838,14 @@ class Context {
       if (config.companionSettings().enabled) this.startCompanion();
       else this.updateCompanionUi();
     }
+    if (event.affectsConfiguration('att')) {
+      this.panel.refreshTheme();
+      this.testsView.refreshTheme();
+      this.kouhuPanel.refreshTheme();
+      if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+    }
     if (event.affectsConfiguration('att.ai')) await this.refreshAiStatus();
+    this.updateStatusBar();
     this.pushState();
   }
 

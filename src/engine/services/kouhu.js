@@ -7,7 +7,7 @@ const path = require('node:path');
 const SUPPORTED_LANGUAGES = new Set(['cpp', 'c', 'python', 'java']);
 const MAX_NARRATION_LENGTH = 12000;
 const MAX_CODE_LENGTH = 100000;
-const DEFAULT_SKILL_PATH = path.resolve(__dirname, '../../../skills/kouhu-mode/SKILL.md');
+const DEFAULT_SKILL_PATH = path.resolve(__dirname, '../../../resources/kouhu/SKILL.md');
 
 function truncateText(value, limit) {
   return String(value ?? '')

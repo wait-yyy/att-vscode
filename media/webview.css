@@ -9,7 +9,13 @@
   --att-accent-fg: var(--vscode-button-foreground, #ffffff);
   --att-fg: var(--vscode-foreground, #cccccc);
   --att-bg: var(--vscode-editor-background, #1e1e1e);
-  --att-muted: var(--vscode-descriptionForeground, #8b949e);
+  /* 正文与次要文字：默认比 VS Code descriptionForeground 更亮，避免发灰看不清；可在设置里改成高对比 / 护眼 / 自定义颜色 */
+  --att-text: var(--att-fg);
+  --att-muted: color-mix(in srgb, var(--att-fg) 74%, var(--att-bg));
+  --att-font-size: 13px;
+  --att-md-size: 14px;
+  --att-code-size: 12.5px;
+  --att-line-height: 1.6;
   --att-border: color-mix(in srgb, var(--att-fg) 14%, transparent);
   --att-border-soft: color-mix(in srgb, var(--att-fg) 9%, transparent);
   --att-border-strong: color-mix(in srgb, var(--att-fg) 24%, transparent);
@@ -40,9 +46,9 @@ body {
 
 body {
   font-family: var(--vscode-font-family), "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-  font-size: var(--vscode-font-size, 13px);
-  line-height: 1.55;
-  color: var(--att-fg);
+  font-size: var(--att-font-size, 13px);
+  line-height: var(--att-line-height, 1.55);
+  color: var(--att-text);
   background: var(--att-bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -237,7 +243,7 @@ svg.ico {
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--att-surface-2);
-  color: color-mix(in srgb, var(--att-fg) 82%, transparent);
+  color: var(--att-text);
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -761,9 +767,9 @@ kbd {
 }
 
 .markdown-body {
-  font-size: 14px;
+  font-size: var(--att-md-size, 14px);
   line-height: 1.82;
-  color: color-mix(in srgb, var(--att-fg) 94%, transparent);
+  color: var(--att-text);
   overflow-wrap: anywhere;
 }
 
@@ -869,7 +875,7 @@ kbd {
   border-radius: var(--att-radius-sm);
   overflow-x: auto;
   font-family: var(--att-mono);
-  font-size: 12.5px;
+  font-size: var(--att-code-size, 12.5px);
   line-height: 1.62;
 }
 
@@ -896,7 +902,7 @@ kbd {
   border-left: 3px solid var(--att-accent);
   border-radius: 0 var(--att-radius-xs) var(--att-radius-xs) 0;
   background: var(--att-surface);
-  color: color-mix(in srgb, var(--att-fg) 82%, transparent);
+  color: var(--att-text);
 }
 
 .markdown-body blockquote > *:first-child {
@@ -1932,4 +1938,186 @@ kbd {
     transition: none;
     animation: none;
   }
+}
+
+/* ===== 侧边栏「测试」视图 ===== */
+
+body.sidebar-body {
+  background: var(--vscode-sideBar-background, var(--att-bg));
+}
+
+.sidebar-body #app {
+  padding: 6px 10px 14px;
+}
+
+.sidebar-body #toasts {
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  align-items: stretch;
+}
+
+.sidebar-body .toast {
+  max-width: none;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.tv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tv-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 4px;
+  color: var(--att-muted);
+  font-size: 12px;
+}
+
+.tv-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.tv-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--att-text);
+}
+
+.tv-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.tv-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tv-summary-text {
+  font-size: 11px;
+  color: var(--att-muted);
+}
+
+.tv-toolbar {
+  margin-bottom: 0;
+  gap: 6px;
+}
+
+.tv-hint {
+  font-size: 10.5px;
+  color: var(--att-muted);
+  margin-top: -3px;
+}
+
+.tv-hint.dirty {
+  color: var(--att-warn);
+}
+
+.tv-list {
+  gap: 8px;
+}
+
+.tv-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-radius: var(--att-radius-sm);
+}
+
+.tv-card.pass {
+  border-left: 2px solid var(--att-ok);
+}
+
+.tv-card.fail {
+  border-left: 2px solid var(--att-bad);
+}
+
+.tv-card .test-head {
+  margin-bottom: 0;
+}
+
+.tv-card .io {
+  gap: 4px;
+}
+
+.tv-card .io textarea {
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tv-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tv-card-status:empty {
+  display: none;
+}
+
+.tv-card .test-actions {
+  margin-left: auto;
+  opacity: 0.9;
+}
+
+.tv-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.tv-empty {
+  margin: 8px 0;
+  padding: 20px 12px;
+}
+
+.tv-empty-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tv-busy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: var(--att-radius-xs);
+  background: color-mix(in srgb, var(--att-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--att-accent) 26%, transparent);
+  font-size: 11.5px;
+  color: var(--att-text);
+}
+
+.chip.muted {
+  background: color-mix(in srgb, var(--att-fg) 8%, transparent);
+  border-color: color-mix(in srgb, var(--att-fg) 18%, transparent);
+  color: var(--att-muted);
 }

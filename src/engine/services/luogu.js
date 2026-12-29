@@ -1,9 +1,38 @@
 'use strict';
 
 const { fetch, extractLuoguData } = require('../utils/http-client');
+const { parseCookieString } = require('../utils/http-request');
 const { htmlToMarkdown } = require('../utils/rich-text-source');
 
 const LG_BASE = 'https://www.luogu.com.cn';
+
+/** 洛谷样例归一化：支持 [input, output] 数组与 { input, output } 对象两种结构。 */
+function parseLuoguSamples(problemData) {
+  const raw = Array.isArray(problemData?.samples) ? problemData.samples : [];
+  const normalize = (value) =>
+    String(value == null ? '' : value)
+      .replace(/\\n/g, '\n')
+      .replace(/\r\n?/g, '\n')
+      .replace(/^(?:[ \t]*\n)+/, '')
+      .replace(/\n+$/, '');
+  const tests = [];
+  for (const sample of raw) {
+    let input;
+    let output;
+    if (Array.isArray(sample)) {
+      input = sample[0];
+      output = sample[1];
+    } else if (sample && typeof sample === 'object') {
+      input = sample.input != null ? sample.input : sample.in;
+      output = sample.output != null ? sample.output : sample.out;
+    } else {
+      continue;
+    }
+    const t = { input: normalize(input), output: normalize(output) };
+    if (t.input !== '' || t.output !== '') tests.push(t);
+  }
+  return tests;
+}
 
 function toPositiveNumber(value, fallback) {
   const number = Number(value);
@@ -46,7 +75,7 @@ function normalizeLuoguFields(problemData, fullPid) {
   };
 }
 
-async function crawlLuoguSingle(pid) {
+async function crawlLuoguSingle(pid, options = {}) {
   const normalizedPid = String(pid ?? '')
     .trim()
     .toUpperCase();
@@ -57,8 +86,8 @@ async function crawlLuoguSingle(pid) {
   const prefix = normalizedPid.match(/^[PU]/) ? normalizedPid[0] : 'P';
   const fullPid = prefix + cleanPid;
 
-  // 洛谷需要 cookie 才能通过 302 重定向
-  const cookies = {};
+  // 洛谷需要 cookie 才能通过 302 重定向；登录后的 Cookie 还能访问部分受限题面
+  const cookies = parseCookieString(String(options.cookie || ''));
   let htmlData = null;
   let problemData = null;
 
@@ -109,18 +138,8 @@ async function crawlLuoguSingle(pid) {
   // 提取描述、输入输出格式与限制（保留 Markdown 与 LaTeX）
   const fields = normalizeLuoguFields(problemData, fullPid);
 
-  // 提取样例 - 洛谷 samples 是 [["input", "output"], ...] 格式
-  const tests = [];
-  if (problemData.samples && Array.isArray(problemData.samples)) {
-    for (const sample of problemData.samples) {
-      if (Array.isArray(sample) && sample.length >= 2) {
-        tests.push({
-          input: (sample[0] || '').replace(/\\n/g, '\n').trim(),
-          output: (sample[1] || '').replace(/\\n/g, '\n').trim(),
-        });
-      }
-    }
-  }
+  // 提取样例 - 洛谷 samples 通常是 [["input", "output"], ...]，也兼容对象形式；保留行首缩进，仅去首尾空行
+  const tests = parseLuoguSamples(problemData);
 
   // 提取标签 - 洛谷 tags 可能是 ID 数组，需要映射
   let tagNames = [];
@@ -289,4 +308,5 @@ module.exports = {
   crawlLuoguSingle,
   crawlLuoguProblemSet,
   normalizeLuoguFields,
+  parseLuoguSamples,
 };

@@ -16,6 +16,7 @@ const kouhu = require('./services/kouhu');
 const testCases = require('./services/test-cases');
 const ojCrawlers = require('./services/oj-crawlers');
 const ojSubmit = require('./services/oj-submit');
+const ojLogin = require('./services/oj-login');
 const { createTranslator } = require('./services/translator');
 
 const translator = createTranslator();
@@ -29,6 +30,7 @@ module.exports = {
   testCases,
   ojCrawlers,
   ojSubmit,
+  ojLogin,
   translator,
   createTranslator,
 };

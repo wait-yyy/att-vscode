@@ -18,6 +18,14 @@ function registerCommands(ctx) {
     ctx.syncActive();
   });
 
+  reg('att.tests.open', () => ctx.openTestsView());
+
+  reg('att.kouhu.open', async () => {
+    ctx.kouhuPanel.ensure(false);
+  });
+
+  reg('att.settings.open', () => ctx.openSettingsPanel());
+
   reg('att.openProblem', () => ctx.openProblemQuickPick());
 
   reg('att.openProblemById', (arg) => {
@@ -65,6 +73,10 @@ function registerCommands(ctx) {
   });
 
   reg('att.setCookies', (arg) => ctx.setCookiesInteractive(typeof arg === 'string' ? arg : ''));
+
+  reg('att.accounts', () => ctx.accountsInteractive());
+
+  reg('att.account.login', (arg) => ctx.loginInteractive(typeof arg === 'string' ? arg : ''));
 
   reg('att.ai.hint', async (arg) => {
     if (targetUri(arg)) ctx.ensureTargetFor(arg);
@@ -124,14 +136,7 @@ function registerCommands(ctx) {
 
   reg('att.ai.kouhu', async () => {
     if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
-    const narration = await vscode.window.showInputBox({
-      title: '口胡生成代码',
-      prompt: '用一段话口述你的完整思路（按口述生成代码，并独立审查有没有擅自补全思路）',
-      placeHolder: '例：读入 n 和一个长度为 n 的数组，排序后从 1 到 n 枚举，维护前缀最大值……',
-      ignoreFocusOut: true,
-    });
-    if (!narration) return;
-    await ctx.runKouhu(narration);
+    await ctx.openKouhuInteractive();
   });
 
   reg('att.ai.setApiKey', async () => {
