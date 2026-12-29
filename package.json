@@ -1,8 +1,8 @@
 {
   "name": "att-vscode",
   "displayName": "ATT · 算法训练助手",
-  "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、样例与自定义测试（C++/C/Python/Java 本地编译运行）、Codeforces/洛谷/AtCoder/牛客/QOJ/HDU/VJudge 多 OJ 爬题、Cookie 自动提交并查判题结果、cph-submit、AI 分级提示/找错/题解/翻译/造数据与口胡生成。",
-  "version": "0.2.0",
+  "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、样例与自定义测试（C++/C/Python/Java 本地编译运行）、Codeforces/洛谷/AtCoder/牛客/QOJ/HDU/VJudge 多 OJ 爬题（AI 翻译中文）、Cookie 自动提交并查判题结果、cph-submit、AI 分级提示/找错/题解/翻译/造数据与口胡生成。",
+  "version": "0.3.0",
   "publisher": "waityyy",
   "author": "wait-yyy",
   "license": "GPL-3.0-only",
@@ -416,8 +416,8 @@
   "scripts": {
     "build": "node scripts/build.js",
     "watch": "node scripts/build.js --watch",
-    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js",
-    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js",
+    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/rich-text.test.js test/translator.test.js",
+    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/rich-text.test.js test/translator.test.js",
     "package": "node scripts/package.js"
   },
   "devDependencies": {

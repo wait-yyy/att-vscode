@@ -58,6 +58,17 @@ test('statement: problemToMarkdown 渲染完整题面并处理代码围栏', () 
   assert.doesNotMatch(md, /### 样例 #2/);
   assert.equal(statement.difficultyLabel('hard'), '困难');
   assert.equal(statement.difficultyLabel(''), '未分级');
+
+  // 面板预览模式：头部已展示难度 / 时限 / 内存 / 原题链接，题面里不重复
+  const preview = statement.problemToMarkdown(
+    sampleProblem({ id: 2072, source_url: 'https://codeforces.com/contest/2072/problem/A', description: '正文' }),
+    { preview: true },
+  );
+  assert.doesNotMatch(preview, /难度：简单/);
+  assert.doesNotMatch(preview, /原题链接/);
+  assert.match(preview, /## 题目描述/);
+  assert.match(preview, /## 样例/);
+  assert.match(preview, /`基础` `数学`/);
 });
 
 test('companion: hashId 稳定、为正整数', () => {

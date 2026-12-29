@@ -167,7 +167,7 @@ function crawledFieldNeedsChinese(value) {
 
 function createTranslator({ llmChat = llm.llmChat } = {}) {
   let bingConfig = null;
-  const engineCooldown = { bing: 0, google: 0 };
+  const engineCooldown = { bing: 0, google: 0, mymemory: 0 };
   const pageTranslationCache = new Map();
 
   async function getBingConfig() {
@@ -279,11 +279,48 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
     return { translation, model: 'google-free' };
   }
 
+  async function translateWithMyMemory(text, sourceLang, targetLang) {
+    // MyMemory 免费接口：单次请求 q 不超过 500 字节，按句切块并在块间串行请求
+    const to = targetLang === 'zh-CN' ? 'zh-CN' : FREE_TRANSLATE_LANG_CODES[targetLang] || targetLang;
+    let from = FREE_TRANSLATE_LANG_CODES[sourceLang] || 'en';
+    if (from === 'auto-detect') from = /[\u4e00-\u9fff]/.test(String(text || '')) ? 'zh-CN' : 'en';
+    const pieces = splitForTranslate(String(text ?? '').trim(), 450);
+    const outputs = [];
+    for (const piece of pieces) {
+      if (!piece.trim()) continue;
+      const params = new URLSearchParams({ q: piece, langpair: `${from}|${to}` });
+      const res = await globalThis.fetch(`https://api.mymemory.translated.net/get?${params.toString()}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error('MyMemory 翻译请求失败（HTTP ' + res.status + '）');
+      const data = await res.json();
+      const translated = data && data.responseData && data.responseData.translatedText;
+      if (data && data.responseStatus && Number(data.responseStatus) >= 400) {
+        throw new Error('MyMemory 翻译被拒绝（' + (data.responseDetails || data.responseStatus) + '）');
+      }
+      if (typeof translated !== 'string' || !translated.trim()) throw new Error('MyMemory 翻译返回为空');
+      outputs.push(
+        translated
+          .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+          .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;|&apos;/g, "'")
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&amp;/g, '&'),
+      );
+    }
+    if (!outputs.length) throw new Error('MyMemory 翻译返回为空');
+    return { translation: outputs.join(''), model: 'mymemory-free' };
+  }
+
   async function translateTextFree(text, sourceLang, targetLang) {
     const input = String(text ?? '').trim();
     if (!input) throw new Error('请输入要翻译的文本');
     const engines = [];
     if (Date.now() >= engineCooldown.bing) engines.push(['bing', translateWithBing]);
+    if (Date.now() >= engineCooldown.mymemory) engines.push(['mymemory', translateWithMyMemory]);
     if (Date.now() >= engineCooldown.google) engines.push(['google', translateWithGoogle]);
     if (!engines.length) throw new Error('翻译服务暂时不可用，请稍后重试');
     let lastError = null;
@@ -392,31 +429,50 @@ ${input}`;
   }
 
   // 爬取结果在预览和入库前统一转为简体中文；只处理非中文字段，样例输入输出不参与翻译。
-  async function translateCrawledProblemToChinese(problem) {
+  // options.llmConfig 存在时优先用 AI（LLM）翻译，失败再回退免费翻译。
+  async function translateCrawledProblemToChinese(problem, options = {}) {
     const source = {};
     for (const key of CRAWL_PROBLEM_TEXT_FIELDS) {
       if (crawledFieldNeedsChinese(problem?.[key])) source[key] = String(problem[key]);
     }
-    if (!Object.keys(source).length) return problem;
+    const keys = Object.keys(source);
+    if (!keys.length) return problem;
 
-    let result;
-    try {
-      result = await translateProblemFree(source, 'zh-CN');
-    } catch (e) {
-      throw new Error(`题目「${problem?.title || problem?.id || '未知'}」自动翻译失败：${e.message}`);
-    }
-    const localized = { ...problem };
-    for (const key of Object.keys(source)) {
-      const value = result.translation?.[key];
-      if (typeof value !== 'string' || !value.trim()) {
-        throw new Error(`题目「${problem?.title || problem?.id || '未知'}」的 ${key} 字段未返回有效中文译文`);
+    const label = problem?.title || problem?.id || '未知';
+    const llmConfig = options && options.llmConfig;
+    const useLLM = !!(llmConfig && (llmConfig.apiKey || llmConfig.provider === 'custom'));
+    const attempts = [];
+    if (useLLM) attempts.push(['AI', () => translateProblemWithLLM(llmConfig, source, 'zh-CN')]);
+    const freeRun = typeof options.translateFree === 'function' ? () => options.translateFree(source) : () => translateProblemFree(source, 'zh-CN');
+    attempts.push(['免费', freeRun]);
+
+    const errors = [];
+    let partial = null;
+    for (const [name, run] of attempts) {
+      try {
+        const result = await run();
+        const translation = (result && result.translation) || {};
+        const localized = { ...problem };
+        let translated = 0;
+        for (const key of keys) {
+          const value = translation[key];
+          if (typeof value === 'string' && value.trim()) {
+            localized[key] = value;
+            translated += 1;
+          }
+        }
+        if (translated === keys.length) return localized;
+        if (translated > 0 && !partial) partial = localized;
+        errors.push(`${name}翻译未返回全部字段（${translated}/${keys.length}）`);
+      } catch (e) {
+        errors.push(`${name}翻译失败：${e.message}`);
       }
-      localized[key] = value;
     }
-    return localized;
+    if (partial) return partial;
+    throw new Error(`题目「${label}」自动翻译失败：${errors.join('；') || '未知错误'}`);
   }
 
-  async function translateCrawledResultToChinese(result, onProgress) {
+  async function translateCrawledResultToChinese(result, onProgress, options = {}) {
     const isBatch = Array.isArray(result?.problems);
     const problems = isBatch ? result.problems : [result];
     if (!problems.length) return result;
@@ -427,7 +483,7 @@ ${input}`;
     const worker = async () => {
       while (cursor < problems.length) {
         const index = cursor++;
-        localized[index] = await translateCrawledProblemToChinese(problems[index]);
+        localized[index] = await translateCrawledProblemToChinese(problems[index], options);
         completed++;
         if (onProgress) onProgress(completed, problems.length, localized[index]);
       }

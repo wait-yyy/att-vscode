@@ -56,6 +56,11 @@
     return /codeforces\.(?:com|ru)\/(?:contest|gym)\/\d+\/problem\//i.test(String(url || ''));
   }
 
+  function canAutoSubmit() {
+    if (S && typeof S.autoSubmit === 'boolean') return S.autoSubmit;
+    return /codeforces\.(?:com|ru)|luogu\.|atcoder\.jp|nowcoder\.com|qoj\.ac|hdu\.edu\.cn/i.test(String((S && S.sourceUrl) || ''));
+  }
+
   function renderHeader() {
     const header = $('header');
     if (!S || S.empty) {
@@ -64,32 +69,95 @@
       return;
     }
     header.hidden = false;
+
     const diffs = { easy: '简单', medium: '中等', hard: '困难' };
+    const sourceUrl = String(S.sourceUrl || '');
+    const hasUrl = !!sourceUrl;
+    const auto = canAutoSubmit();
+    const isCph = isCphUrl(sourceUrl);
+    const ojName = S.ojLabel || 'OJ';
+    const canRun = tests.length > 0;
+
+    const metaPrefix = S.group && S.group !== ojName ? `<span class="pill ghost">${esc(S.group)}</span>` : '';
+    const ojPill = S.ojLabel ? `<span class="pill ghost">${esc(S.ojLabel)}</span>` : '';
+
+    // 主操作：运行测试 + 提交（自动判题或浏览器提交），其余收进「更多」菜单
+    let submitBtn = '';
+    if (hasUrl) {
+      submitBtn = auto
+        ? `<button class="btn accent" id="btn-submit" title="用已保存的 Cookie 自动提交到 ${esc(ojName)} 并轮询判题结果（Ctrl+Alt+Enter）"><span class="ico">▲</span>提交判题</button>`
+        : `<button class="btn" id="btn-browser" title="复制代码并打开 ${esc(ojName)} 提交页，手动粘贴提交"><span class="ico">↗</span>浏览器提交</button>`;
+    }
+
+    const menuItems = [];
+    menuItems.push(['compile', '仅编译检查', '只检查语法与编译错误，不运行测试']);
+    if (hasUrl) menuItems.push(['refetch', '重新抓取题面', '用爬虫刷新题面、样例并自动翻译']);
+    if (hasUrl && auto) menuItems.push(['browser', '浏览器提交（复制代码）', '打开提交页手动粘贴代码']);
+    if (hasUrl && isCph) menuItems.push(['cph', 'CPH 提交', '通过 cph-submit 浏览器扩展提交到 Codeforces']);
+    if (hasUrl) menuItems.push(['cookie', `设置 ${ojName} 登录 Cookie`, '用于 Cookie 自动提交，保存在 VS Code 安全存储']);
+    if (hasUrl) menuItems.push(['openExternal', '打开原题页面', sourceUrl]);
+
     header.innerHTML = `
-      <div class="header-main">
-        <div>
+      <div class="header-top">
+        <div class="header-titles">
           <div class="title-row">
             <h1 class="problem-title">${esc(S.title)}</h1>
             ${S.solved ? '<span class="pill ok">已通过</span>' : ''}
           </div>
           <div class="meta-row">
             <span class="pill diff-${esc(S.difficulty)}">${esc(S.difficultyLabel || diffs[S.difficulty] || '未分级')}</span>
-            ${S.group ? `<span class="pill ghost">${esc(S.group)}</span>` : ''}
+            ${metaPrefix}
+            ${ojPill}
             <span class="meta">时间 ${esc(S.timeLimitMs)} ms</span>
             <span class="meta">内存 ${esc(S.memoryLimitMB)} MB</span>
             <span class="meta">${esc(S.languageLabel)} · ${esc(S.fileName)}</span>
-            ${S.sourceUrl ? `<a class="meta link" href="${esc(S.sourceUrl)}" data-external="1">原题链接 ↗</a>` : ''}
+            ${hasUrl ? `<a class="meta link" href="${esc(sourceUrl)}" data-external="1">原题 ↗</a>` : ''}
+          </div>
+        </div>
+        <div class="header-tools">
+          <div class="menu-wrap">
+            <button class="icon-btn" id="btn-more" title="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>
+            <div class="menu" id="more-menu" role="menu" hidden>
+              ${menuItems
+                .map(
+                  ([id, label, title]) =>
+                    `<button class="menu-item" role="menuitem" data-menu="${id}" title="${esc(title)}">${esc(label)}</button>`,
+                )
+                .join('')}
+            </div>
           </div>
         </div>
       </div>
-      <div class="header-actions">
-        <button class="btn primary" id="btn-run" ${tests.length ? '' : 'disabled'} title="编译并运行全部测试（编辑器内 Ctrl+Alt+R）">▶ 运行全部测试</button>
-        <button class="btn" id="btn-compile" title="只做编译检查，错误显示在编辑器与问题面板">仅编译</button>
-        ${canAutoSubmit(S.sourceUrl) ? '<button class="btn primary" id="btn-submit" title="用已保存的 Cookie 自动提交到 OJ 并轮询判题结果（Ctrl+Alt+Enter）">▲ 提交判题</button>' : ''}
-        ${isCphUrl(S.sourceUrl) ? '<button class="btn" id="btn-cph" title="通过 cph-submit 浏览器扩展提交到 Codeforces">CPH 提交</button>' : ''}
-        <button class="btn" id="btn-browser" title="复制代码并打开 OJ 提交页，手动粘贴提交">浏览器提交</button>
-        ${S.sourceUrl ? '<button class="btn ghost" id="btn-refetch" title="用爬虫重新抓取题面（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge，自动翻译）">重新抓取题面</button>' : ''}
+      <div class="action-bar">
+        <button class="btn primary" id="btn-run" ${canRun ? '' : 'disabled'} title="编译并运行全部测试（Ctrl+Alt+R）"><span class="ico">▶</span>运行测试${tests.length ? `<span class="btn-count">${tests.length}</span>` : ''}</button>
+        ${submitBtn}
       </div>`;
+  }
+
+  function closeMenu() {
+    const menu = $('more-menu');
+    const btn = $('btn-more');
+    if (menu && !menu.hidden) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleMenu(event) {
+    if (event) event.stopPropagation();
+    const menu = $('more-menu');
+    const btn = $('btn-more');
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    if (btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+  }
+
+  function handleMenuAction(action) {
+    closeMenu();
+    if (action === 'compile') post({ type: 'compile' });
+    else if (action === 'refetch') post({ type: 'refetch' });
+    else if (action === 'browser') post({ type: 'submit', method: 'browser' });
+    else if (action === 'cph') post({ type: 'submit', method: 'cph' });
+    else if (action === 'cookie') post({ type: 'command', name: 'att.setCookies', oj: (S && S.oj) || '' });
+    else if (action === 'openExternal' && S && S.sourceUrl) post({ type: 'openExternal', url: S.sourceUrl });
   }
 
   // ===== 标签页 =====
@@ -104,11 +172,11 @@
     const verdictDot = result ? (VERDICTS[result.verdict] || {}).cls : '';
     const tabs = [
       { id: 'statement', label: '题面' },
-      { id: 'tests', label: `测试 (${tests.length})` },
+      { id: 'tests', label: '测试', badge: tests.length ? String(tests.length) : '' },
       { id: 'result', label: '结果', dot: verdictDot && verdictDot !== 'muted' ? verdictDot : '' },
       {
         id: 'ai',
-        label: ai && ai.status === 'start' ? 'AI 生成中…' : 'AI 助手',
+        label: 'AI 助手',
         dot: ai && ai.status === 'done' ? 'ok' : ai && ai.status === 'error' ? 'bad' : '',
       },
     ];
@@ -117,8 +185,8 @@
       .map(
         (tab) =>
           `<button class="tab ${activeTab === tab.id ? 'active' : ''}" data-tab="${tab.id}">${esc(tab.label)}${
-            tab.dot ? `<span class="dot ${tab.dot}"></span>` : ''
-          }</button>`,
+            tab.badge ? `<span class="tab-badge">${esc(tab.badge)}</span>` : ''
+          }${tab.dot ? `<span class="dot ${tab.dot}"></span>` : ''}</button>`,
       )
       .join('');
   }
@@ -160,7 +228,7 @@
   function autoGrow(el) {
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = Math.min(Math.max(el.scrollHeight + 2, 44), 320) + 'px';
+    el.style.height = Math.min(Math.max(el.scrollHeight + 2, 40), 300) + 'px';
   }
 
   function renderTests() {
@@ -170,15 +238,15 @@
         (test, index) => `
         <div class="test-card" data-index="${index}">
           <div class="test-head">
-            <span class="test-title">测试 #${index + 1}</span>
+            <span class="test-title">#${index + 1}</span>
             <span class="test-actions">
-              <button class="btn tiny" data-action="run" data-index="${index}" title="只运行这一组">运行此例</button>
-              <button class="btn tiny danger" data-action="delete" data-index="${index}" title="删除这组测试">删除</button>
+              <button class="btn tiny" data-action="run" data-index="${index}" title="只运行这一组">▶ 运行此例</button>
+              <button class="btn tiny ghost danger" data-action="delete" data-index="${index}" title="删除这组测试">删除</button>
             </span>
           </div>
           <div class="io-grid">
-            <label class="io"><span>输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="3">${esc(test.input)}</textarea></label>
-            <label class="io"><span>期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="3">${esc(test.output)}</textarea></label>
+            <label class="io"><span class="io-name">输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="2">${esc(test.input)}</textarea></label>
+            <label class="io"><span class="io-name">期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="2">${esc(test.output)}</textarea></label>
           </div>
         </div>`,
       )
@@ -188,13 +256,17 @@
       <div class="toolbar">
         <button class="btn primary small" id="t-run-all" ${tests.length ? '' : 'disabled'}>▶ 运行全部</button>
         <button class="btn small" id="t-add">+ 添加测试</button>
-        <button class="btn small" id="t-save" ${testsDirty ? '' : 'disabled'}>保存测试</button>
-        <span class="hint ${testsDirty ? 'dirty' : ''}" id="t-hint">${testsDirty ? '有未保存的修改（运行时会自动保存）' : '编辑会自动保存到工作目录的 tests.json'}</span>
+        <span class="toolbar-spacer"></span>
+        <span class="hint" id="t-hint">编辑自动保存到工作目录的 tests.json</span>
       </div>
       ${
         tests.length
           ? `<div class="test-list">${cards}</div>`
-          : '<div class="placeholder">还没有测试用例。<br>点「+ 添加测试」手动写一组，或在「AI 助手」里用「AI 造测试数据」追加 5 组；也可以让 Competitive Companion 重新发送题目来刷新样例。</div>'
+          : `<div class="placeholder">
+              <div class="placeholder-title">还没有测试用例</div>
+              <div class="placeholder-sub">点下方按钮手动添加，或用 Companion / 爬题补充样例；也可以在「AI 助手」里让 AI 造测试数据。</div>
+              <button class="btn small" id="t-add-empty">+ 添加第一组测试</button>
+            </div>`
       }`;
 
     el.querySelectorAll('textarea').forEach((textarea) => {
@@ -206,18 +278,15 @@
 
   function updateDirtyUi() {
     const hint = $('t-hint');
-    const save = $('t-save');
     if (hint) {
-      hint.textContent = testsDirty ? '有未保存的修改（运行时自动保存）' : '编辑会自动保存到工作目录的 tests.json';
+      hint.textContent = testsDirty ? '有未保存的修改（运行时会自动保存）' : '编辑自动保存到 tests.json';
       hint.className = `hint ${testsDirty ? 'dirty' : ''}`;
     }
-    if (save) save.disabled = !testsDirty;
   }
 
   function scheduleSave() {
     testsDirty = true;
     updateDirtyUi();
-    renderTabs();
     window.clearTimeout(testSaveTimer);
     testSaveTimer = window.setTimeout(() => flushSave(false), 500);
   }
@@ -229,7 +298,20 @@
     post({ type: 'saveTests', tests: cloneTests(tests), announce: !!announce });
     testsDirty = false;
     updateDirtyUi();
+  }
+
+  function addTest() {
+    tests.push({ input: '', output: '' });
+    testsDirty = true;
+    renderHeader();
     renderTabs();
+    renderTests();
+    const areas = $('tab-tests').querySelectorAll('.test-card:last-child textarea');
+    if (areas.length) {
+      autoGrow(areas[0]);
+      areas[0].focus();
+    }
+    scheduleSave();
   }
 
   // ===== 结果 =====
@@ -295,19 +377,32 @@
   function renderResult() {
     const el = $('tab-result');
     if (!result) {
-      el.innerHTML = `<div class="placeholder">还没有运行结果。<br>在编辑器里按 <kbd>Ctrl+Alt+R</kbd>，或点上方「运行全部测试」/「仅编译」。</div>`;
+      el.innerHTML = `<div class="placeholder">
+        <div class="placeholder-title">还没有运行结果</div>
+        <div class="placeholder-sub">在编辑器按 <kbd>Ctrl+Alt+R</kbd>，或点上方「运行测试」，也可以只做「仅编译检查」。</div>
+      </div>`;
       return;
     }
     const info = VERDICTS[result.verdict] || { label: result.verdict || '—', text: '', cls: 'muted' };
     const kindLabel = result.kind === 'compile' ? '编译检查' : result.singleIndex != null ? `单测 #${result.singleIndex + 1}` : '运行全部测试';
+    const isCompile = result.kind === 'compile';
     const parts = [];
     parts.push(`<div class="result-summary">
-      <span class="verdict ${info.cls}">${esc(info.label)}</span>
-      <span class="verdict-text">${esc(info.text)}</span>
-      ${result.kind === 'compile' ? '' : `<span class="meta">通过 ${esc(result.passed)}/${esc(result.total)}</span><span class="meta">总耗时 ${esc(result.timeMs)} ms</span>`}
-      <span class="meta">${esc(LANG_NAMES[result.language] || result.language || '')}</span>
-      <span class="meta">限时 ${esc(result.timeLimitMs)} ms · 内存 ${esc(result.memoryLimitMB)} MB</span>
-      <span class="result-kind">${esc(kindLabel)}</span>
+      <div class="result-main">
+        <span class="verdict ${info.cls}">${esc(info.label)}</span>
+        <div class="result-text">
+          <div class="verdict-text">${esc(info.text)}</div>
+          <div class="result-kind">${esc(kindLabel)}</div>
+        </div>
+      </div>
+      <div class="result-metrics">
+        ${isCompile ? '' : `<span>通过 ${esc(result.passed)}/${esc(result.total)}</span><span>总耗时 ${esc(result.timeMs)} ms</span>`}
+        <span>${esc(LANG_NAMES[result.language] || result.language || '')}</span>
+        <span>限时 ${esc(result.timeLimitMs)} ms · 内存 ${esc(result.memoryLimitMB)} MB</span>
+      </div>
+      <div class="result-actions">
+        <button class="btn small" id="r-run" title="重新运行全部测试">▶ 再运行</button>
+      </div>
     </div>`);
     if (result.compileError) {
       parts.push(`<div class="card error-card"><div class="card-title">编译错误</div><pre class="code-block error-text">${esc(result.compileError)}</pre></div>`);
@@ -315,7 +410,7 @@
     if (Array.isArray(result.cases) && result.cases.length) {
       parts.push(result.cases.map((item) => caseCard(item, result.timeLimitMs)).join(''));
     } else if (!result.compileError) {
-      parts.push('<div class="placeholder">没有测试用例。</div>');
+      parts.push('<div class="placeholder"><div class="placeholder-title">没有测试用例</div></div>');
     }
     el.innerHTML = parts.join('');
   }
@@ -335,29 +430,46 @@
     }
     aiControlsKey = key;
     el.innerHTML = `
-      <div class="ai-controls">
+      <div class="ai-panel">
         ${
           S.aiConfigured
             ? ''
-            : '<div class="callout">尚未配置 AI：点击左下角状态栏的「AI 未配置」，或运行命令「ATT: 设置 AI API Key」。配置后可使用提示、找错、题解、造测试与口胡生成。</div>'
+            : `<div class="callout ai-callout">
+                <div>尚未配置 AI API Key。配置后可使用提示、题解、找错、造数据、口胡生成，爬题时也会优先用 AI 翻译成中文。</div>
+                <button class="btn small primary" data-cmd="att.ai.setApiKey">设置 API Key</button>
+              </div>`
         }
-        <div class="ai-row">
-          <button class="btn small" data-ai="hint" data-level="1" title="只给关键观察与算法方向">提示 · 方向</button>
-          <button class="btn small" data-ai="hint" data-level="2" title="给出状态定义 / 转移 / 贪心策略等步骤">提示 · 步骤</button>
-          <button class="btn small" data-ai="hint" data-level="3" title="给出伪代码，仍不给完整可提交代码">提示 · 伪代码</button>
-          <button class="btn small" data-ai="editorial" title="题意 / 关键观察 / 算法 / 正确性 / 复杂度 / 易错点 / 参考代码">AI 题解</button>
-          <button class="btn small" data-ai="generateTests" title="让 AI 追加 5 组可核对的测试到「测试」标签页">AI 造测试数据</button>
-          <button class="btn small" data-ai="translate" title="把题面翻译为简体中文并写回题目">AI 翻译题面</button>
-        </div>
-        <div class="ai-row">
-          <input id="ai-input" class="text-input" placeholder="错误症状（给「AI 找错」）或想问 AI 的问题… 回车直接提问" spellcheck="false" />
-          <button class="btn small" data-ai="debug" title="结合错误症状定位 bug、给反例与最小修改">AI 找错</button>
-          <button class="btn small primary" data-ai="ask" title="结合题面与当前代码提问">问 AI</button>
-        </div>
-        <div class="ai-row kouhu-row">
-          <textarea id="kouhu-input" class="text-input" rows="3" spellcheck="false" placeholder="口胡生成：用一段话写下你的完整思路。助手会按口述生成当前语言（${esc(S.languageLabel)}）的代码，并独立审查有没有擅自补全思路。"></textarea>
-          <button class="btn small" data-kouhu="1" title="口述思路 → 生成代码 + 独立审查">口胡生成代码</button>
-        </div>
+        <section class="ai-group">
+          <div class="ai-group-title">分级提示 <span>（由浅入深，尽量不直接剧透完整做法）</span></div>
+          <div class="segmented" role="group" aria-label="提示级别">
+            <button class="seg-btn" data-ai="hint" data-level="1" title="只给关键观察与算法方向">方向</button>
+            <button class="seg-btn" data-ai="hint" data-level="2" title="给出状态定义 / 转移 / 贪心策略等步骤">步骤</button>
+            <button class="seg-btn" data-ai="hint" data-level="3" title="给出伪代码，仍不给完整可提交代码">伪代码</button>
+          </div>
+        </section>
+        <section class="ai-group">
+          <div class="ai-group-title">一键生成</div>
+          <div class="ai-row">
+            <button class="btn small" data-ai="editorial" title="题意 / 关键观察 / 算法 / 正确性 / 复杂度 / 易错点 / 参考代码">AI 题解</button>
+            <button class="btn small" data-ai="generateTests" title="让 AI 追加 5 组可核对的测试到「测试」标签页">AI 造测试数据</button>
+            <button class="btn small" data-ai="translate" title="把题面翻译为简体中文并写回题目">AI 翻译题面</button>
+          </div>
+        </section>
+        <section class="ai-group">
+          <div class="ai-group-title">提问 / 找错</div>
+          <div class="ai-row ask-row">
+            <input id="ai-input" class="text-input" placeholder="想问 AI 的问题，或错误症状…（回车直接提问）" spellcheck="false" />
+            <button class="btn small primary" data-ai="ask" title="结合题面与当前代码提问">问 AI</button>
+            <button class="btn small" data-ai="debug" title="结合错误症状定位 bug、给反例与最小修改">AI 找错</button>
+          </div>
+        </section>
+        <section class="ai-group">
+          <div class="ai-group-title">口胡生成 <span>（口述思路 → 生成代码 + 独立审查）</span></div>
+          <div class="ai-row kouhu-row">
+            <textarea id="kouhu-input" class="text-input" rows="3" spellcheck="false" placeholder="用一段话写下你的完整思路。助手会按口述生成当前语言（${esc(S.languageLabel)}）的代码，并独立审查有没有擅自补全思路。"></textarea>
+            <button class="btn small" data-kouhu="1" title="口述思路 → 生成代码 + 独立审查">口胡生成代码</button>
+          </div>
+        </section>
       </div>
       <div id="ai-output" class="ai-output"></div>`;
     updateAiOutput();
@@ -368,7 +480,7 @@
     if (!el) return;
     if (!ai) {
       el.innerHTML =
-        '<div class="placeholder">AI 输出会显示在这里。<br>卡住时先点「提示 · 方向」，还不够再逐级升级到伪代码；「口胡生成」会把你的口述变成代码，并单独审查是否擅自补全了思路。</div>';
+        '<div class="placeholder"><div class="placeholder-title">AI 输出会显示在这里</div><div class="placeholder-sub">卡住时先点「方向」，还不够再逐级升级到步骤与伪代码；「口胡生成」会把你的口述变成代码，并单独审查是否擅自补全了思路。</div></div>';
       return;
     }
     if (ai.status === 'start') {
@@ -401,14 +513,18 @@
 
     $('empty').innerHTML = `
       <div class="hero">
-        <div class="hero-logo">ATT</div>
-        <h1>算法训练助手</h1>
-        <p class="hero-sub">Competitive Companion 一键拉题 · 样例与自定义测试 · CPH 提交 · 爬题 · AI 教练</p>
+        <div class="hero-head">
+          <div class="hero-logo">ATT</div>
+          <div class="hero-titles">
+            <h1>算法训练助手</h1>
+            <p class="hero-sub">Companion 拉题 · 样例与自定义测试 · Cookie 自动提交 · 多 OJ 爬题 · AI 教练</p>
+          </div>
+        </div>
         <div class="hero-actions">
-          <button class="btn primary" data-cmd="att.crawl">爬取题目</button>
+          <button class="btn primary" data-cmd="att.crawl">＋ 爬取题目</button>
           <button class="btn" data-cmd="att.openProblem">打开题目…</button>
           <button class="btn" data-cmd="att.randomProblem">随机一题</button>
-          <button class="btn" data-cmd="att.importProblems">导入题目 JSON</button>
+          <button class="btn ghost" data-cmd="att.importProblems">导入 JSON</button>
         </div>
         <div class="hero-stats">
           <div class="stat"><b>${esc(s.total)}</b><span>我的题目</span></div>
@@ -416,11 +532,11 @@
           <div class="stat"><b>${esc(s.todayRuns)}</b><span>今日运行</span></div>
           <div class="stat"><b>${esc(s.streakDays)}</b><span>连续天数</span></div>
         </div>
-        <div class="hero-companion ${compClass}">Companion 接收器：${esc(compText)}</div>
+        <div class="hero-companion ${compClass}"><span class="dot ${compClass}"></span>Companion 接收器：${esc(compText)}</div>
         <div class="hero-tips">
-          <p>1. 浏览器安装 Competitive Companion，打开题目页点「+」：题目会自动保存到「我的题目」，并打开 <code>main.cpp</code> 与题面面板。</p>
-          <p>2. 在编辑器里按 <kbd>Ctrl+Alt+R</kbd> 运行全部测试，<kbd>Ctrl+Alt+Enter</kbd> 走 CPH 提交，<kbd>Ctrl+Alt+H</kbd> 要一级提示。</p>
-          <p>3. 没有 Companion 也可以直接爬取 Codeforces / 洛谷题目，或导入 JSON 题库；已有 CPH / cph-add-tool 的 <code>.cph</code> 工作区可直接打开使用。</p>
+          <div class="tip"><b>1</b><span>浏览器安装 Competitive Companion，打开题目页点「＋」即可接入题目与样例。</span></div>
+          <div class="tip"><b>2</b><span>按 <kbd>Ctrl+Alt+R</kbd> 运行测试，<kbd>Ctrl+Alt+Enter</kbd> 提交判题，<kbd>Ctrl+Alt+H</kbd> 获取一级提示。</span></div>
+          <div class="tip"><b>3</b><span>没有 Companion 也能直接爬题：Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge。</span></div>
         </div>
       </div>`;
   }
@@ -478,10 +594,6 @@
 
   // ===== 事件绑定（委托到静态容器上） =====
 
-  function canAutoSubmit(url) {
-    return /codeforces\.(?:com|ru)|luogu\.|atcoder\.jp|nowcoder\.com|qoj\.ac|hdu\.edu\.cn/i.test(String(url || ''));
-  }
-
   function bindEvents() {
     $('header').addEventListener('click', (event) => {
       const anchor = event.target.closest('a[data-external]');
@@ -490,14 +602,28 @@
         post({ type: 'openExternal', url: anchor.href });
         return;
       }
+      const menuItem = event.target.closest('[data-menu]');
+      if (menuItem) {
+        handleMenuAction(menuItem.dataset.menu);
+        return;
+      }
       const btn = event.target.closest('button');
-      if (!btn) return;
+      if (!btn) {
+        closeMenu();
+        return;
+      }
+      if (btn.id === 'btn-more') {
+        toggleMenu(event);
+        return;
+      }
+      closeMenu();
       if (btn.id === 'btn-run') runAll();
-      else if (btn.id === 'btn-compile') post({ type: 'compile' });
       else if (btn.id === 'btn-submit') post({ type: 'submit', method: 'auto' });
-      else if (btn.id === 'btn-cph') post({ type: 'submit', method: 'cph' });
       else if (btn.id === 'btn-browser') post({ type: 'submit', method: 'browser' });
-      else if (btn.id === 'btn-refetch') post({ type: 'refetch' });
+    });
+
+    document.addEventListener('click', (event) => {
+      if (!event.target || !event.target.closest || !event.target.closest('.menu-wrap')) closeMenu();
     });
 
     $('tabs').addEventListener('click', (event) => {
@@ -529,27 +655,23 @@
       const btn = event.target.closest('button');
       if (!btn) return;
       if (btn.id === 't-run-all') return runAll();
-      if (btn.id === 't-add') {
-        tests.push({ input: '', output: '' });
-        testsDirty = true;
-        renderTests();
-        const areas = testsEl.querySelectorAll('.test-card:last-child textarea');
-        if (areas.length) areas[0].focus();
-        scheduleSave();
-        return;
-      }
-      if (btn.id === 't-save') return flushSave(true);
+      if (btn.id === 't-add' || btn.id === 't-add-empty') return addTest();
       const action = btn.dataset.action;
       const index = Number(btn.dataset.index);
       if (action === 'run' && tests[index]) return runSingle(index);
       if (action === 'delete' && tests[index]) {
         tests.splice(index, 1);
         testsDirty = true;
-        renderTests();
-        renderTabs();
         renderHeader();
+        renderTabs();
+        renderTests();
         scheduleSave();
       }
+    });
+
+    $('tab-result').addEventListener('click', (event) => {
+      const btn = event.target.closest('button');
+      if (btn && btn.id === 'r-run') runAll();
     });
 
     const aiEl = $('tab-ai');
@@ -558,6 +680,11 @@
       if (anchor) {
         event.preventDefault();
         post({ type: 'openExternal', url: anchor.href });
+        return;
+      }
+      const cmdBtn = event.target.closest('[data-cmd]');
+      if (cmdBtn) {
+        post({ type: 'command', name: cmdBtn.dataset.cmd });
         return;
       }
       const btn = event.target.closest('button');
@@ -626,6 +753,7 @@
     switch (message.type) {
       case 'state': {
         const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
+        const prevOj = S ? S.oj : '';
         S = message.state;
         const newKey = S.empty ? '__empty__' : S.key;
         if (newKey !== prevKey) {
@@ -643,8 +771,8 @@
           if (!testsDirty) tests = cloneTests(S.tests);
           result = S.result || null;
           if (S.ai) ai = S.ai;
-          if (tests.length !== (S.tests || []).length) renderTabs();
         }
+        if (prevOj && prevOj !== S.oj) aiControlsKey = null;
         busy = S.busy || '';
         renderAll();
         break;

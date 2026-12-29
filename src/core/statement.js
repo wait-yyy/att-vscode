@@ -59,17 +59,20 @@ function problemToMarkdown(problem, options = {}) {
   lines.push(`# ${p.title || '未命名题目'}`);
   lines.push('');
 
-  const meta = [`难度：${difficultyLabel(p.difficulty)}`];
-  if (Number(p.time_limit) > 0) meta.push(`时间限制：${p.time_limit} ms`);
-  if (Number(p.memory_limit) > 0) meta.push(`内存限制：${p.memory_limit} MB`);
-  lines.push(meta.join(' · '));
+  // 面板顶部已经展示难度 / 时限 / 内存 / 原题链接，preview 模式不再在题面开头重复
+  if (!options.preview) {
+    const meta = [`难度：${difficultyLabel(p.difficulty)}`];
+    if (Number(p.time_limit) > 0) meta.push(`时间限制：${p.time_limit} ms`);
+    if (Number(p.memory_limit) > 0) meta.push(`内存限制：${p.memory_limit} MB`);
+    lines.push(meta.join(' · '));
+  }
 
   const tags = tagsOf(p);
   if (tags.length) {
-    lines.push('');
+    if (!options.preview) lines.push('');
     lines.push(tags.map((tag) => '`' + tag + '`').join(' '));
   }
-  if (p.source_url) {
+  if (p.source_url && !options.preview) {
     lines.push('');
     lines.push(`原题链接：<${p.source_url}>`);
   }

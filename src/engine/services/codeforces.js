@@ -1,6 +1,7 @@
 'use strict';
 
 const { fetch, fetchJSON } = require('../utils/http-client');
+const { smartRequest } = require('../utils/http-request');
 const { parseCodeforcesProblemHtml } = require('../utils/codeforces-html');
 
 // ===== Codeforces 爬取模块 =====
@@ -72,9 +73,18 @@ async function loadAllProblems(fetchJsonImpl) {
   return problemsetRequest;
 }
 
+// 默认抓取通道：Node 直连失败或被 Cloudflare 拦截时自动改用系统 curl（见 http-request.js）
+async function defaultFetchText(url, options = {}) {
+  const res = await smartRequest(url, {
+    timeoutMs: options.timeoutMs,
+    accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+  });
+  return { status: res.status, data: res.data };
+}
+
 // 依次尝试各来源，成功返回解析后的题面，全部失败时抛出带原因的异常
 async function fetchCodeforcesPage(contestId, problemIndex, options = {}) {
-  const fetchImpl = options.fetchImpl || fetch;
+  const fetchImpl = options.fetchImpl || defaultFetchText;
   const sources = Array.isArray(options.sources) ? options.sources : PAGE_SOURCES;
   let lastError = null;
   for (const source of sources) {
@@ -177,14 +187,22 @@ async function crawlCodeforcesSingle(url, options = {}) {
 
   const problems = Array.isArray(options.problems)
     ? options.problems
-    : await loadAllProblems(options.fetchJsonImpl || fetchJSON);
+    : await loadAllProblems(options.fetchJsonImpl || fetchJSON).catch((error) => {
+        // 官方 API 偶发不可用（限流 / 网络）：不阻塞爬题，题目难度与标签缺省，题面仍从题目页抓取
+        if (Array.isArray(options.problems)) throw error;
+        return [];
+      });
   const meta = problems.find(
     (problem) => problem.contestId === parseInt(info.contestId, 10) && problem.index === info.problemIndex,
   );
-  if (!meta) throw new Error(`未找到题目 ${info.contestId}${info.problemIndex}`);
 
   const page = await fetchCodeforcesPage(info.contestId, info.problemIndex, options);
-  return localizeProblemImages(buildCodeforcesProblem(info, meta, page), options);
+  const fallbackMeta = {
+    name: String((page && page.title) || `${info.contestId}${info.problemIndex}`).replace(/^[A-Z][0-9]?\.\s+/, ''),
+    tags: [],
+    rating: null,
+  };
+  return localizeProblemImages(buildCodeforcesProblem(info, meta || fallbackMeta, page), options);
 }
 
 async function crawlCodeforcesContest(contestId, options = {}) {

@@ -79,6 +79,8 @@ test('OJ 爬取输入：parseCrawlInput 支持各平台链接与简写', () => {
     ['nc:5657/A', 'nc-single'],
     ['https://vjudge.net/problem/CodeForces-1A', 'vj-single'],
     ['vj:CodeForces-1A', 'vj-single'],
+    ['https://vjudge.net/problem/AtCoder-abc402_a', 'vj-single'],
+    ['vj:AtCoder-abc402_a', 'vj-single'],
     ['https://qoj.ac/problem/9', 'qoj-single'],
     ['qoj:9', 'qoj-single'],
     ['https://qoj.ac/contest/123', 'qoj-contest'],
@@ -98,6 +100,8 @@ test('OJ 爬取输入：parseCrawlInput 支持各平台链接与简写', () => {
   assert.equal(oj.parseCrawlInput('at:abc402_a').task, 'abc402_a');
   assert.equal(oj.parseCrawlInput('nc:5657/A').url, 'https://ac.nowcoder.com/acm/contest/5657/A');
   assert.equal(oj.parseCrawlInput('https://acm.hdu.edu.cn/showproblem.php?pid=1000').pid, '1000');
+  assert.equal(oj.parseProblemUrl('https://vjudge.net/problem/AtCoder-abc402_a').handle, 'AtCoder-abc402_a');
+  assert.equal(typeof crawlers.crawlVjudgeFromSource, 'function');
 });
 
 test('OJ 爬取输入：submitPageUrl / problemToken / 自动提交能力', () => {

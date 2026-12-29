@@ -5,6 +5,7 @@
 
 const { htmlToMarkdown, decodeHtmlEntities } = require('../utils/rich-text-source');
 const { smartRequest, requestJson, parseCookieString } = require('../utils/http-request');
+const codeforces = require('./codeforces');
 
 const UA_HOSTS = {
   atcoder: 'https://atcoder.jp',
@@ -653,20 +654,71 @@ function parseVjudgeDescriptionHtml(html) {
   return json;
 }
 
+/**
+ * VJudge 上的题面由前端异步加载，无登录 Cookie 时拿不到正文；
+ * 但 VJudge 题号（handle）本身带原站信息，可直接回源到原 OJ 抓取题面与样例。
+ */
+async function crawlVjudgeFromSource(handle) {
+  const m = /^([A-Za-z]+)-(.+)$/.exec(String(handle || '').trim());
+  if (!m) return null;
+  const prefix = m[1].toLowerCase();
+  const rest = m[2];
+  try {
+    if (prefix === 'codeforces') {
+      const mm = /^(\d+)-?([A-Za-z][0-9]?)$/.exec(rest);
+      if (!mm) return null;
+      const index = mm[2].toUpperCase();
+      const problem = await codeforces.crawlCodeforcesSingle(`https://codeforces.com/contest/${mm[1]}/problem/${index}`);
+      return { problem, label: `Codeforces ${mm[1]}${index}` };
+    }
+    if (prefix === 'atcoder') {
+      let task = rest.toLowerCase();
+      if (!task.includes('_')) {
+        const mm = /^([a-z]+\d+)-([a-z0-9]+)$/.exec(task);
+        if (!mm) return null;
+        task = `${mm[1]}_${mm[2]}`;
+      }
+      const contest = task.split('_')[0];
+      if (!/^[a-z0-9]+$/.test(contest) || !/^[a-z0-9]+_[a-z0-9]+$/.test(task)) return null;
+      const problem = await crawlAtCoderSingle({ contest, task });
+      return { problem, label: `AtCoder ${task}` };
+    }
+    if (prefix === 'hdu') {
+      if (!/^\d+$/.test(rest)) return null;
+      const problem = await crawlHduSingle(rest);
+      return { problem, label: `HDU ${rest}` };
+    }
+    if (prefix === 'qoj' || prefix === 'uoj' || prefix === 'universaloj') {
+      if (!/^\d+$/.test(rest)) return null;
+      const problem = await crawlQojSingle(rest);
+      return { problem, label: `QOJ ${rest}` };
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
 async function crawlVjudgeSingle(handle, options = {}) {
   const clean = String(handle || '').trim();
-  if (!/^[A-Za-z0-9_.]+-[A-Za-z0-9]+$/.test(clean)) throw new Error('VJudge 题号格式无效，示例：CodeForces-1A');
+  if (!/^[A-Za-z0-9_.]+-[A-Za-z0-9_]+$/.test(clean)) throw new Error('VJudge 题号格式无效，示例：CodeForces-1A 或 AtCoder-abc402_a');
   const cookieText = String(options.cookie || '').trim();
   const cookies = {};
   if (cookieText) Object.assign(cookies, parseCookieString(cookieText));
   const infoRes = await requestJson(`https://vjudge.net/problem/info/${encodeURIComponent(clean)}`, { cookies, timeoutMs: 20000 });
   const info = infoRes.json || {};
   if (!info.pid && !info.title) throw new Error(`VJudge 未找到题目 ${clean}`);
-  const title = `${clean} - ${info.title || '未知题目'}`;
+  let title = `${clean} - ${info.title || '未知题目'}`;
   const canonical = `https://vjudge.net/problem/${clean}`;
   let description = '';
   let tests = [];
   let note = '';
+  let inputFormat = '';
+  let outputFormat = '';
+  let sourceConstraints = '';
+  let timeLimit = 2000;
+  let memoryLimit = 256;
+  let viaSource = '';
 
   try {
     const page = await smartRequest(canonical, { cookies, timeoutMs: 20000, accept: 'text/html' });
@@ -695,23 +747,46 @@ async function crawlVjudgeSingle(handle, options = {}) {
       }
     }
   } catch (_) {
-    // 忽略，走下方占位说明
+    // 忽略，走下方回源 / 占位说明
+  }
+
+  // 页面没有正文（未登录或前端延迟加载）时，按 handle 回源到原 OJ
+  if (!description) {
+    const mapped = await crawlVjudgeFromSource(clean);
+    if (mapped && mapped.problem) {
+      const p = mapped.problem;
+      description = p.description || '';
+      inputFormat = p.input_format || '';
+      outputFormat = p.output_format || '';
+      sourceConstraints = p.constraints || '';
+      if (Array.isArray(p.tests) && p.tests.length) tests = p.tests;
+      if (Number(p.time_limit) > 0) timeLimit = p.time_limit;
+      if (Number(p.memory_limit) > 0) memoryLimit = p.memory_limit;
+      viaSource = mapped.label || '';
+      if (!info.title && p.title) title = `${clean} - ${p.title}`;
+    }
   }
 
   if (!description) {
     note = [
-      '> VJudge 现在的题面页面需要登录 Cookie 并由前端脚本加载，未能直接抓取到题面正文。',
+      '> VJudge 题面由前端登录后加载，暂未直接抓到正文；且该题号未能自动映射到可回源的原站。',
       `> 已识别题目：**${info.title || clean}**（${clean}）。`,
       `> 可尝试在命令「ATT: 设置 OJ 登录 Cookie」中填入 VJudge 的 Cookie 后重新抓取，或直接打开[原题页面](${canonical})查看/复制题面。`,
     ].join('\n');
   }
-  const constraints = [`来源: VJudge ${clean}`, `时间限制: 2000 ms`, `内存限制: 256 MB`].join('\n');
+  const constraints = [`来源: VJudge ${clean}`, viaSource ? `原题: ${viaSource}` : '', `时间限制: ${timeLimit} ms`, `内存限制: ${memoryLimit} MB`, sourceConstraints]
+    .filter(Boolean)
+    .join('\n');
   return makeProblem({
     title,
-    tags: ['VJudge'],
+    tags: viaSource ? ['VJudge', viaSource.split(' ')[0]] : ['VJudge'],
     description: description || note,
     descriptionIsNote: !description,
+    input_format: inputFormat,
+    output_format: outputFormat,
     constraints,
+    time_limit: timeLimit,
+    memory_limit: memoryLimit,
     source_url: canonical,
     source: 'vjudge',
     tests,
@@ -748,6 +823,7 @@ module.exports = {
   crawlQojContest,
   crawlHduSingle,
   crawlVjudgeSingle,
+  crawlVjudgeFromSource,
   crawlUrl,
   // 纯解析函数（可单测）
   parseAtCoderStatement,

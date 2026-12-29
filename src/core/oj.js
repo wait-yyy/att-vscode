@@ -239,7 +239,7 @@ function parseCrawlInput(raw) {
     return { target: 'nc-single', url: `https://ac.nowcoder.com/acm/problem/${m[1]}` };
   }
   // VJudge：vj:CodeForces-1A
-  if ((m = /^(?:vj|vjudge):([A-Za-z0-9_.]+-[A-Za-z0-9]+)$/i.exec(text))) {
+  if ((m = /^(?:vj|vjudge):([A-Za-z0-9_.]+-[A-Za-z0-9_]+)$/i.exec(text))) {
     return { target: 'vj-single', handle: m[1], url: `https://vjudge.net/problem/${m[1]}` };
   }
   // QOJ：qoj:9 或 q:9；qojc:123 比赛

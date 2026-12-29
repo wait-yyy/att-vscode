@@ -235,8 +235,11 @@ class Context {
     const t = this.currentTarget;
     if (!t) return { ...base, empty: true };
 
-    const markdown = t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem);
+    const markdown = t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem, { preview: true });
     const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
+    const sourceUrl = t.problem.source_url || '';
+    const ref = sourceUrl ? ojCore.parseProblemUrl(sourceUrl) : null;
+    const oj = ref ? ref.oj : '';
     return {
       ...base,
       empty: false,
@@ -249,7 +252,10 @@ class Context {
       tags: statement.tagsOf(t.problem),
       timeLimitMs: t.problem.time_limit,
       memoryLimitMB: t.problem.memory_limit,
-      sourceUrl: t.problem.source_url || '',
+      sourceUrl,
+      oj,
+      ojLabel: oj ? ojCore.ojLabel(oj) : '',
+      autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
       group: sourceGroupOf(t.problem),
       statementMarkdown: markdown,
       tests: t.tests,
@@ -573,8 +579,13 @@ class Context {
         await this.openExternalUrl(message.url);
         break;
       case 'command':
-        if (['att.randomProblem', 'att.openProblem', 'att.crawl', 'att.importProblems', 'att.companion', 'att.ai.setApiKey'].includes(message.name)) {
-          await vscode.commands.executeCommand(message.name);
+        if (
+          ['att.randomProblem', 'att.openProblem', 'att.crawl', 'att.importProblems', 'att.companion', 'att.ai.setApiKey', 'att.setCookies', 'att.refetchStatement'].includes(
+            message.name,
+          )
+        ) {
+          const oj = message.oj ? String(message.oj) : '';
+          await vscode.commands.executeCommand(message.name, ...(oj ? [oj] : []));
         }
         break;
       case 'ai':
@@ -1025,6 +1036,17 @@ class Context {
     await this.crawl(input);
   }
 
+  /** 爬取题目时的自动翻译配置：已配置 AI 时优先走 AI 翻译，否则回退免费翻译。 */
+  async crawlTranslateOptions() {
+    try {
+      const cfg = await config.getLLMConfig(this.ext);
+      if (cfg.apiKey || cfg.provider === 'custom') return { llmConfig: cfg, label: `AI（${cfg.model || cfg.provider}）` };
+    } catch (error) {
+      this.log('读取 AI 配置失败，改用免费翻译：' + error.message);
+    }
+    return { label: '免费翻译' };
+  }
+
   async crawl(rawText) {
     const plan = ojCore.parseCrawlInput(rawText);
     if (!plan) {
@@ -1033,6 +1055,7 @@ class Context {
     }
     let localized;
     let translateError = '';
+    const translateOptions = await this.crawlTranslateOptions();
     try {
       localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
         let raw;
@@ -1050,11 +1073,16 @@ class Context {
         else throw new Error('不支持的抓取类型：' + plan.target);
 
         let result = raw;
-        progress.report({ message: '正在转换为简体中文…' });
+        progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
         try {
-          result = await engine.translator.translateCrawledResultToChinese(raw, (done, total, item) => {
-            progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
-          });
+          result = await engine.translator.translateCrawledResultToChinese(
+            raw,
+            (done, total, item) => {
+              progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
+            },
+            translateOptions,
+          );
+          this.log(`自动翻译（${translateOptions.label}）完成：${raw && raw.title ? raw.title : plan.target}`);
         } catch (error) {
           translateError = error.message || String(error);
           this.log('自动翻译失败，保留原文：' + translateError);
@@ -1248,8 +1276,10 @@ class Context {
     }
 
     let localized = crawled;
+    const translateOptions = await this.crawlTranslateOptions();
     try {
-      localized = await engine.translator.translateCrawledProblemToChinese(crawled);
+      localized = await engine.translator.translateCrawledProblemToChinese(crawled, translateOptions);
+      this.log(`题面自动翻译（${translateOptions.label}）完成：${localized.title}`);
     } catch (error) {
       this.log('题面自动翻译失败（保留原文）：' + error.message);
     }
