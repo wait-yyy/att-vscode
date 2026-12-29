@@ -88,6 +88,8 @@ function registerCommands(ctx) {
 
   reg('att.account.login', (arg) => ctx.loginInteractive(typeof arg === 'string' ? arg : ''));
 
+  reg('att.login.browser', (arg) => ctx.browserLoginCommand(typeof arg === 'string' ? arg : ''));
+
   reg('att.ai.hint', async (arg) => {
     if (targetUri(arg)) ctx.ensureTargetFor(arg);
     if (!ctx.currentTarget) {

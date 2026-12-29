@@ -14,6 +14,8 @@
     flask: '<path d="M9 3h6"/><path d="M10 3v6.2L4.6 18.7A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.3L14 9.2V3"/><path d="M7.5 15h9"/>',
     book: '<path d="M2 4.5h6a4 4 0 0 1 4 4V21a3 3 0 0 0-3-3H2z"/><path d="M22 4.5h-6a4 4 0 0 0-4 4V21a3 3 0 0 1 3-3h7z"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
+    upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1 1"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1-1"/>',
   };
 
   function icon(name, size) {
@@ -124,6 +126,14 @@
       })
       .join('');
 
+    const submitLabel = S.submitBusy ? '提交中…' : S.autoSubmit ? '提交代码' : '浏览器提交';
+    const submitIcon = S.submitBusy ? '<span class="spinner"></span>' : icon(S.autoSubmit ? 'upload' : 'link', 12);
+    const submitTitle = S.autoSubmit
+      ? `自动提交到 ${S.ojLabel || 'OJ'} 并等待判题结果（无 Cookie 会引导登录）`
+      : `复制当前代码并打开 ${S.ojLabel || 'OJ'} 的提交页手动提交`;
+    const submitBtn = S.canSubmit
+      ? `<button class="btn tonal small tv-submit${S.autoSubmit ? ' auto' : ''}" id="tv-submit" ${S.busy ? 'disabled' : ''} title="${esc(submitTitle)}">${submitIcon}${submitLabel}</button>`
+      : '';
     app.innerHTML = `<div class="tv">
       <div class="tv-head">
         <div class="tv-title" title="${esc(S.title)}">${icon('flask', 14)}<span>${esc(S.title)}</span></div>
@@ -134,7 +144,8 @@
         </div>
       </div>
       <div class="toolbar tv-toolbar">
-        <button class="btn primary small" id="tv-run" ${tests.length ? '' : 'disabled'} title="编译并运行全部测试（Ctrl+Alt+R）">${icon('play', 12)}运行全部</button>
+        <button class="btn primary small" id="tv-run" ${tests.length && !S.busy ? '' : 'disabled'} title="编译并运行全部测试（Ctrl+Alt+R）">${icon('play', 12)}运行全部</button>
+        ${submitBtn}
         <button class="btn tonal small" id="tv-add">${icon('plus', 13)}添加</button>
         <span class="toolbar-spacer"></span>
         <button class="btn ghost small icon-only" id="tv-open" title="在面板中查看题面">${icon('book', 14)}</button>
@@ -206,6 +217,12 @@
     const btn = event.target.closest('button');
     if (!btn) return;
     if (btn.id === 'tv-run') return runAll();
+    if (btn.id === 'tv-submit') {
+      if (S && S.busy) return;
+      flushSave();
+      post({ type: 'submit', method: S && S.autoSubmit ? 'auto' : 'browser' });
+      return;
+    }
     if (btn.id === 'tv-add' || btn.id === 'tv-add-empty') return addTest();
     if (btn.id === 'tv-open') return post({ type: 'openPanel' });
     if (btn.id === 'tv-run-all-panel') return post({ type: 'openPanel', tab: 'result' });

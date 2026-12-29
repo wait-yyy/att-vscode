@@ -121,8 +121,12 @@ test('OJ 爬取输入：submitPageUrl / problemToken / 自动提交能力', () =
 test('OJ 语言映射：languageSpecFor / parseSelectOptions / pickOptionByKeywords', () => {
   assert.equal(oj.languageSpecFor('luogu', 'cpp').id, 28);
   assert.equal(oj.languageSpecFor('hdu', 'cpp').id, 1);
-  assert.equal(oj.languageSpecFor('nowcoder', 'cpp').name, 'ACM Clang18 C++23');
-  assert.equal(oj.languageSpecFor('nowcoder', 'python'), null);
+  assert.equal(oj.languageSpecFor('nowcoder', 'cpp').name, 'C++');
+  assert.equal(oj.languageSpecFor('nowcoder', 'cpp').id, '2');
+  assert.equal(oj.languageSpecFor('nowcoder', 'c').id, '1');
+  assert.equal(oj.languageSpecFor('nowcoder', 'python').id, '11');
+  assert.equal(oj.languageSpecFor('nowcoder', 'java').id, '4');
+  assert.equal(oj.languageSpecFor('nowcoder', 'csharp'), null);
   assert.ok(oj.languageSpecFor('atcoder', 'cpp').keywords.length > 0);
   assert.equal(oj.languageSpecFor('vjudge', 'cpp'), null);
 

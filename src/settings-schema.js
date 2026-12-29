@@ -216,16 +216,18 @@ const SETTINGS_SCHEMA = [
   {
     id: 'submit',
     title: '提交与账号',
-    desc: 'Cookie 自动提交、轮询判题、多 OJ 账号管理（账号、Cookie 与密码保存在 VS Code 安全存储）。',
+    desc: 'Cookie 自动提交、轮询判题、登录与多 OJ 账号管理（账号、Cookie 与密码保存在 VS Code 安全存储）。',
     fields: [
       { key: 'submit.pollTimeoutSec', label: '等待判题超时 (秒)', type: 'number', min: 15, max: 600, step: 5 },
       { key: 'submit.pollIntervalSec', label: '轮询判题间隔 (秒)', type: 'number', min: 1, max: 30, step: 1 },
       { key: 'submit.hduUsername', label: 'HDU 用户名', type: 'text', placeholder: 'HDU 按用户名查询判题状态', hint: 'Cookie 自动提交 HDU 时用于定位你的提交' },
       { key: 'submit.autoLogin', label: 'Cookie 缺失 / 过期时用已保存账号自动登录', type: 'boolean', hint: '账号密码登录成功后会自动保存 Cookie 并用于爬题与提交' },
       { key: 'account.rememberPassword', label: '在安全存储中保存密码', type: 'boolean', hint: '关闭后只保存 Cookie，重新登录时需要再次输入密码' },
+      { key: 'login.timeoutSec', label: '浏览器登录等待超时 (秒)', type: 'number', min: 30, max: 1800, step: 30, hint: '点「浏览器登录」后等待你在独立浏览器窗口完成登录的最长时间' },
+      { key: 'login.browserPath', label: '浏览器路径（可选）', type: 'text', placeholder: '留空自动查找 Edge / Chrome / Chromium', hint: '浏览器自动登录使用的可执行文件路径；留空自动查找系统已安装的 Edge / Chrome / Chromium' },
       { key: 'cphSubmit.languageId', label: 'CPH 提交语言 ID', type: 'number', min: 1, max: 200, step: 1, hint: '54 = GNU G++17 64-bit，89 = GNU G++20 64-bit' },
-      { key: '__action:accounts', label: 'OJ 账号', type: 'action', action: 'att.accounts', button: '账号与登录管理', hint: '多账号本地保存并可选；支持账号密码登录或浏览器登录后粘贴 Cookie' },
-      { key: '__action:cookies', label: '登录状态', type: 'action', action: 'att.setCookies', button: '快速设置 / 查看 Cookie', hint: '也可从面板右上角菜单直接设置当前 OJ 的登录状态' },
+      { key: '__action:accounts', label: 'OJ 账号', type: 'action', action: 'att.accounts', button: '账号与登录管理', hint: '多账号本地保存并可选；支持「浏览器登录」自动获取 Cookie、账号密码登录与粘贴 Cookie' },
+      { key: '__action:cookies', label: '登录状态', type: 'action', action: 'att.setCookies', button: '快速设置 / 查看 Cookie', hint: '也可从面板右上角菜单或侧边栏提交按钮直接触发登录' },
     ],
   },
   {
@@ -290,6 +292,8 @@ const SETTING_DEFAULTS = {
   'submit.hduUsername': '',
   'submit.autoLogin': true,
   'account.rememberPassword': true,
+  'login.timeoutSec': 300,
+  'login.browserPath': '',
   'cphSubmit.languageId': 54,
   'statusBar.show': true,
 };

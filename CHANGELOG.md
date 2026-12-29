@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.2.0] — 2026-12-30
+
+### 新增
+
+- **浏览器登录 OJ（全平台登录通解）**：新增命令「浏览器登录 OJ（自动获取 Cookie）」（`att.login.browser`），账号管理首项也改为「浏览器登录（自动获取 Cookie，推荐）」。使用本机 Edge / Chrome 以独立配置目录（扩展全局存储 `browser-login-profile`）打开登录窗口，用户按平时方式完成密码 / 验证码 / 扫码 / 第三方登录；扩展通过 Chrome DevTools Protocol 读取该窗口的**完整 Cookie（含 HttpOnly 的 `csrf_token` 等）**，再用各 OJ 的校验接口确认登录后保存到 VS Code SecretStorage。不破解验证码、不读取日常浏览器数据。
+- **登录态校验 `verifyLogin`**：新增对牛客 / Codeforces / 洛谷 / AtCoder / QOJ / HDU / VJudge 的 Cookie 有效性校验（牛客解析 `window.isLogin` 与 `ownerId`，HDU 解析用户名）；被 Cloudflare 等风控拦截时返回「无法判定」，由浏览器登录流程结合页面是否离开登录页做推断兜底。粘贴 Cookie 后也会立即校验并给出可行动按钮（重新粘贴 / 浏览器登录 / 仍然保存）。
+- **统一登录流程 `ensureLoggedIn`**：提交缺少 Cookie 或登录失效时弹出登录方式选择——浏览器登录（推荐）/ 账号密码（支持的平台）/ 粘贴 Cookie / 浏览器提交（跳过登录）；登录未完成可「换一种登录方式」循环重选，取消也能安全退出，不再卡死。
+- **测试侧边栏「提交代码」按钮**：侧边栏「测试」视图工具栏新增「提交代码」（支持自动提交的平台：提交并轮询判题结果；VJudge 显示「浏览器提交」），显示提交中状态与旋转指示，运行 / 提交期间禁用相关按钮；无 Cookie 时会引导登录。工具栏在窄侧栏下自动换行，360px 无横向溢出。
+- **新增设置项**：`att.login.timeoutSec`（浏览器登录等待超时，默认 300 秒，最小 30）与 `att.login.browserPath`（浏览器可执行文件路径，留空自动查找 Edge / Chrome / Chromium），设置面板「提交与账号」分区同步提供；设置项共 45 项。
+
+### 改进
+
+- **提交失败不再卡住**：`submitAuto` 重构为可重试流程——提交 / 轮询中检测到登录失效（错误带 `auth` 标记，或消息匹配「登录已失效 / 未登录 / 请先登录 / csrf_token」等）时提示「重新登录并重试 / 浏览器提交 / 取消」，重新登录成功后自动用新 Cookie 重试一次；其它失败给出「重试 / 重新登录 / 浏览器提交」，所有路径都能回到可用状态。
+- **牛客自动提交升级**：改用牛客新版判题接口——题目页解析 `questionId / contestId / teamId`，首页 `ownerId` 作为用户 ID，`gw-c.nowcoder.com` 用 `csrf_token` 换取判题 access token，`victorinox.nowcoder.com/api/service/judge/submit` 提交、`submit-status` 轮询；旧 `/nccommon/status` 保留为回退。牛客语言扩展为 C / C++ / Python 3 / Java，提交前会校验题目是否支持当前语言（校验失败不阻塞提交）。
+- **牛客判题结果解析增强**：解析 `judgeReplyDesc / enJudgeReplyDesc / desc` 等文本字段与耗时 / 内存（`timeConsumption` / `memoryConsumption`），编译信息写入编译诊断。
+- **判题文案归一化支持中文**：`normalizeVerdict` 新增「答案正确 / 答案错误 / 运行超时 / 内存超限 / 运行错误 / 编译错误 / 格式错误 / 部分通过 / 运行中 / 评测中」等中文文案，避免中文判题结果无法识别。
+- **设置面板数字字段序列化按 schema 类型处理**：修复 `login.timeoutSec` 等新增数字字段保存成字符串的问题，改为依据字段 schema 的 `type === 'number'` 转换为数值。
+- 账号管理 / 登录入口文案与命令标题同步为「浏览器登录 / 账号密码 / Cookie」，登录失败提示统一提供「重试 / 浏览器登录 / 粘贴 Cookie」。
+
+### 测试
+
+- 新增 `test/browser-login.test.js`（浏览器定位、`DevToolsActivePort` 解析、Cookie 过滤与请求头生成、`waitForLogin` 成功 / 超时 / 窗口关闭 / 取消 / 风控推断、启动失败错误码）与 `test/nowcoder-submit.test.js`（牛客登录标记、令牌 / 提交响应解析、轮询参数、中文判题状态、语言 ID）。
+- `test/oj-login.test.js` 新增 `verifyLogin` 各平台用例与 `parseNowcoderLoginState`；`test/oj.test.js` 同步牛客语言映射断言。单元测试共 120 项，界面冒烟断言 45 项。
+
 ## [1.1.1] — 2026-12-30
 
 ### 修复

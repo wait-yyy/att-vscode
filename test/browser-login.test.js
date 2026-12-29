@@ -1,0 +1,269 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+
+const browserLogin = require('../src/engine/services/browser-login');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('findBrowserExecutable：优先设置路径，其次按平台候选查找', () => {
+  const custom = path.join('D:/tools', 'chrome.exe');
+  const fallback = path.join('C:/PF', 'Google', 'Chrome', 'Application', 'chrome.exe');
+  const exists = new Set([custom, fallback]);
+  const fsImpl = { existsSync: (file) => exists.has(file) };
+  const env = { 'PROGRAMFILES(X86)': 'C:/PF86', PROGRAMFILES: 'C:/PF' };
+  assert.equal(browserLogin.findBrowserExecutable({ browserPath: custom, fsImpl, platform: 'win32', env }), custom);
+  assert.equal(browserLogin.findBrowserExecutable({ browserPath: 'D:/missing.exe', fsImpl, platform: 'win32', env }), fallback);
+  assert.equal(browserLogin.findBrowserExecutable({ fsImpl: { existsSync: () => false }, platform: 'linux', env: {} }), '');
+  const winList = browserLogin.browserCandidates('win32', env);
+  assert.ok(winList.some((file) => file.endsWith('msedge.exe')));
+  assert.ok(winList.some((file) => file.endsWith('chrome.exe')));
+  assert.ok(browserLogin.browserCandidates('linux', {}).includes('/usr/bin/google-chrome'));
+  assert.ok(browserLogin.browserCandidates('darwin', {}).some((file) => file.includes('Chrome.app')));
+});
+
+test('parseDevToolsActivePort：解析端口与 WebSocket 路径，非法输入返回 null', () => {
+  assert.deepEqual(browserLogin.parseDevToolsActivePort('9222\n/devtools/browser/abc-123\n'), {
+    port: 9222,
+    wsPath: '/devtools/browser/abc-123',
+  });
+  assert.deepEqual(browserLogin.parseDevToolsActivePort(' 12345 \r\n\r\n'), { port: 12345, wsPath: '' });
+  assert.equal(browserLogin.parseDevToolsActivePort(''), null);
+  assert.equal(browserLogin.parseDevToolsActivePort('not-a-port\n/x'), null);
+  assert.equal(browserLogin.parseDevToolsActivePort('0\n/x'), null);
+  assert.equal(browserLogin.parseDevToolsActivePort('70000\n/x'), null);
+});
+
+test('domainMatches：主域与子域双向匹配', () => {
+  assert.equal(browserLogin.domainMatches('.nowcoder.com', 'nowcoder.com'), true);
+  assert.equal(browserLogin.domainMatches('.nowcoder.com', 'ac.nowcoder.com'), true);
+  assert.equal(browserLogin.domainMatches('.ac.nowcoder.com', 'nowcoder.com'), true);
+  assert.equal(browserLogin.domainMatches('nowcoder.com', 'www.nowcoder.com'), true);
+  assert.equal(browserLogin.domainMatches('.codeforces.com', 'nowcoder.com'), false);
+  assert.equal(browserLogin.domainMatches('', 'nowcoder.com'), false);
+  assert.equal(browserLogin.domainMatches('.nowcoder.com', ''), false);
+});
+
+test('cookiesForDomain / formatCookieHeader：过滤过期、空值与跨域，同名取更具体域', () => {
+  const now = 1_700_000_000_000;
+  const cookies = [
+    { name: 'csrf_token', value: 'abc', domain: '.nowcoder.com', path: '/', expires: 0 },
+    { name: 'NOWCODERUID', value: 'u1', domain: 'nowcoder.com', path: '/' },
+    { name: 'NOWCODERUID', value: 'u2', domain: '.ac.nowcoder.com', path: '/' },
+    { name: 'expired', value: 'x', domain: '.nowcoder.com', path: '/', expires: now / 1000 - 10 },
+    { name: 'empty', value: '', domain: '.nowcoder.com' },
+    { name: 'other', value: 'z', domain: '.codeforces.com' },
+  ];
+  const picked = browserLogin.cookiesForDomain(cookies, 'nowcoder.com', now);
+  assert.deepEqual(
+    picked.map((item) => `${item.name}=${item.value}`),
+    ['csrf_token=abc', 'NOWCODERUID=u2'],
+  );
+  assert.equal(browserLogin.formatCookieHeader(cookies, 'nowcoder.com', now), 'csrf_token=abc; NOWCODERUID=u2');
+  assert.equal(browserLogin.formatCookieHeader(cookies, 'codeforces.com', now), 'other=z');
+  assert.equal(browserLogin.formatCookieHeader(null, 'nowcoder.com', now), '');
+  // 未过期的持久 Cookie 保留、过期时间恰好等于当前时间视为过期
+  const future = [{ name: 'keep', value: '1', domain: '.atcoder.jp', expires: now / 1000 + 60 }];
+  assert.equal(browserLogin.formatCookieHeader(future, 'atcoder.jp', now), 'keep=1');
+  assert.equal(browserLogin.formatCookieHeader(future, 'atcoder.jp', now + 61_000), '');
+});
+
+test('waitForLogin：校验成功立即返回完整 Cookie', async () => {
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => [{ name: 'REVEL_SESSION', value: 's1', domain: '.atcoder.jp' }],
+  };
+  let calls = 0;
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'atcoder.jp',
+    intervalMs: 5,
+    verifyEveryMs: 1000,
+    timeoutMs: 600,
+    sleepFn: () => sleep(5),
+    verify: async (cookie) => {
+      calls++;
+      return { ok: /REVEL_SESSION=s1/.test(cookie), username: 'alice' };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.cookie, 'REVEL_SESSION=s1');
+  assert.equal(res.verify.username, 'alice');
+  assert.ok(calls >= 1);
+});
+
+test('waitForLogin：校验未通过时超时返回 timeout', async () => {
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => [{ name: 'REVEL_SESSION', value: 'guest', domain: '.atcoder.jp' }],
+  };
+  let calls = 0;
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'atcoder.jp',
+    intervalMs: 5,
+    verifyEveryMs: 1000,
+    timeoutMs: 70,
+    sleepFn: () => sleep(5),
+    verify: async () => {
+      calls++;
+      return { ok: false, message: '未登录' };
+    },
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.timeout, true);
+  assert.ok(calls >= 1);
+});
+
+test('waitForLogin：窗口被关闭、被取消时立即结束', async () => {
+  const closed = await browserLogin.waitForLogin(
+    { exited: () => true, fetchCookies: async () => [] },
+    { domain: 'nowcoder.com', timeoutMs: 500, sleepFn: () => sleep(5), verify: async () => ({ ok: false }) },
+  );
+  assert.equal(closed.ok, false);
+  assert.equal(closed.closed, true);
+
+  const cancelled = await browserLogin.waitForLogin(
+    { exited: () => false, fetchCookies: async () => [] },
+    { domain: 'nowcoder.com', timeoutMs: 500, isCancelled: () => true, sleepFn: () => sleep(5), verify: async () => ({ ok: false }) },
+  );
+  assert.equal(cancelled.ok, false);
+  assert.equal(cancelled.cancelled, true);
+
+  let fetches = 0;
+  const crashed = await browserLogin.waitForLogin(
+    {
+      exited: () => fetches > 0,
+      fetchCookies: async () => {
+        fetches++;
+        if (fetches > 1) throw new Error('浏览器已关闭');
+        return [{ name: 'A', value: '1', domain: '.nowcoder.com' }];
+      },
+    },
+    { domain: 'nowcoder.com', intervalMs: 5, timeoutMs: 800, sleepFn: () => sleep(5), verify: async () => ({ ok: false }) },
+  );
+  assert.equal(crashed.ok, false);
+  assert.equal(crashed.closed, true);
+});
+
+test('waitForLogin：风控导致无法校验时，Cookie 变化且页面离开登录页可推断成功', async () => {
+  let changed = false;
+  let fetches = 0;
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => {
+      fetches++;
+      if (!changed) return [{ name: 'A', value: '1', domain: '.nowcoder.com' }];
+      return [
+        { name: 'A', value: '1', domain: '.nowcoder.com' },
+        { name: 'csrf_token', value: 'tok', domain: '.nowcoder.com' },
+      ];
+    },
+  };
+  setTimeout(() => {
+    changed = true;
+  }, 80);
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'nowcoder.com',
+    intervalMs: 25,
+    verifyEveryMs: 99_999,
+    timeoutMs: 4000,
+    sleepFn: (ms) => sleep(ms),
+    verify: async () => ({ ok: null, message: '风控拦截' }),
+    urlCheck: async () => true,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.verify.inferred, true);
+  assert.match(res.cookie, /csrf_token=tok/);
+  assert.ok(fetches > 1);
+});
+
+test('waitForLogin：风控且页面仍在登录页时不误判成功', async () => {
+  let changed = false;
+  const session = {
+    exited: () => false,
+    fetchCookies: async () => {
+      if (!changed) return [{ name: 'A', value: '1', domain: '.nowcoder.com' }];
+      return [
+        { name: 'A', value: '1', domain: '.nowcoder.com' },
+        { name: 'csrf_token', value: 'tok', domain: '.nowcoder.com' },
+      ];
+    },
+  };
+  setTimeout(() => {
+    changed = true;
+  }, 60);
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'nowcoder.com',
+    intervalMs: 20,
+    verifyEveryMs: 99_999,
+    timeoutMs: 650,
+    sleepFn: (ms) => sleep(ms),
+    verify: async () => ({ ok: null, message: '风控拦截' }),
+    urlCheck: async () => false,
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.timeout, true);
+});
+
+test('launchLoginBrowser：缺少浏览器或等待调试端口超时给出明确错误码', async () => {
+  await assert.rejects(
+    () =>
+      browserLogin.launchLoginBrowser({
+        executablePath: '',
+        fsImpl: { existsSync: () => false },
+        platform: 'linux',
+        env: {},
+        profileDir: 'p',
+      }),
+    (error) => error.code === 'BROWSER_NOT_FOUND',
+  );
+
+  const spawns = [];
+  const spawnImpl = (file, args) => {
+    spawns.push({ file, args });
+    const child = new EventEmitter();
+    child.pid = 4321;
+    child.kill = () => {};
+    return child;
+  };
+  const fakeFs = { mkdirSync() {}, rmSync() {}, existsSync: () => false, readFileSync: () => '' };
+  await assert.rejects(
+    () =>
+      browserLogin.launchLoginBrowser({
+        executablePath: 'C:/chrome.exe',
+        profileDir: 'profile',
+        waitMs: 80,
+        spawnImpl,
+        fsImpl: fakeFs,
+        url: 'https://ac.nowcoder.com/login',
+      }),
+    (error) => error.code === 'BROWSER_LAUNCH_FAILED',
+  );
+  assert.equal(spawns.length, 1);
+  const args = spawns[0].args;
+  assert.ok(args.includes('--remote-debugging-port=0'));
+  assert.ok(args.some((arg) => arg.startsWith('--user-data-dir=')));
+  assert.ok(args.includes('https://ac.nowcoder.com/login'));
+
+  // 浏览器立即退出时提示配置目录被占用
+  const dyingSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 99;
+    child.kill = () => {};
+    setImmediate(() => child.emit('exit', 21));
+    return child;
+  };
+  await assert.rejects(
+    () =>
+      browserLogin.launchLoginBrowser({
+        executablePath: 'C:/chrome.exe',
+        profileDir: 'profile',
+        waitMs: 100,
+        spawnImpl: dyingSpawn,
+        fsImpl: fakeFs,
+      }),
+    (error) => error.code === 'BROWSER_LAUNCH_FAILED' && /同一登录配置/.test(error.message),
+  );
+});

@@ -2022,6 +2022,32 @@ body.sidebar-body {
 .tv-toolbar {
   margin-bottom: 0;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tv-submit {
+  color: var(--att-accent);
+  border-color: color-mix(in srgb, var(--att-accent) 38%, transparent);
+}
+
+.tv-submit:hover:not(:disabled) {
+  color: var(--att-accent);
+  border-color: color-mix(in srgb, var(--att-accent) 62%, transparent);
+  background: color-mix(in srgb, var(--att-accent) 12%, transparent);
+}
+
+.tv-submit .ico {
+  color: var(--att-accent);
+}
+
+.tv-submit:not(.auto) .ico {
+  color: var(--att-link);
+}
+
+.tv-submit .spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
 }
 
 .tv-hint {

@@ -67,6 +67,20 @@ function resolveUrl(base, href) {
   }
 }
 
+/** 登录失效 / 未登录类错误：调用方据此自动触发重新登录并重试提交。 */
+function authError(message) {
+  return Object.assign(new Error(message), { auth: true });
+}
+
+function parseJsonSafe(text) {
+  if (text && typeof text === 'object') return text;
+  try {
+    return JSON.parse(String(text == null ? '' : text));
+  } catch (_) {
+    return null;
+  }
+}
+
 /** 解析页面中所有 `<input type="hidden">` 的 name → value。 */
 function getHiddenInputs(html) {
   const out = {};
@@ -170,19 +184,21 @@ const SHORT_CODES = {
 
 const PENDING_RE = /\b(testing|in queue|queued|queueing|queuing|judging|judged|running|compiling|waiting|pending|being judged|wj)\b/i;
 const PENDING_WORDS_RE = /\b(testing|in queue|queued|queueing|queuing|judging|judged|running|compiling|waiting|pending|being judged)\b/i;
+// 中文评测中的提示（牛客等站点返回中文判题文案）
+const PENDING_ZH_RE = /(评测中|判题中|等待评测|等待判题|排队中|等待中|正在评测|正在判题|运行中|编译中)/;
 const VERDICT_PATTERNS = [
-  [/compil(?:e|ation)\s*error/i, 'CE'],
-  [/wrong\s*answer/i, 'WA'],
-  [/time\s*limit/i, 'TLE'],
-  [/memory\s*limit/i, 'MLE'],
-  [/output\s*limit/i, 'OLE'],
-  [/runtime\s*error/i, 'RE'],
-  [/presentation\s*error/i, 'PE'],
-  [/partially\s*accepted/i, 'OTHERS'],
-  [/system\s*error|internal\s*error|unknown\s*error/i, 'OTHERS'],
+  [/compil(?:e|ation)\s*error|编译(?:错误|失败|出错)/i, 'CE'],
+  [/wrong\s*answer|答案(?:错误|不正确)|解答错误|回答错误/i, 'WA'],
+  [/time\s*limit|运行超时|时间超限|超出时间限制|超过时间限制/i, 'TLE'],
+  [/memory\s*limit|内存超限|内存溢出|超出内存限制|超过内存限制/i, 'MLE'],
+  [/output\s*limit|输出超限|超出输出限制/i, 'OLE'],
+  [/runtime\s*error|运行(?:时)?错误|段错误/i, 'RE'],
+  [/presentation\s*error|格式错误/i, 'PE'],
+  [/partially\s*accepted|部分(?:通过|正确)/i, 'OTHERS'],
+  [/system\s*error|internal\s*error|unknown\s*error|系统错误|内部错误|未知错误/i, 'OTHERS'],
   [/extra\s*test\s*failed/i, 'WA'],
   [/unaccepted/i, 'WA'],
-  [/accepted|happy new year/i, 'AC'],
+  [/accepted|happy new year|答案正确|通过全部测试|全部通过/i, 'AC'],
 ];
 
 /**
@@ -194,8 +210,10 @@ function normalizeVerdict(text) {
   if (!raw) return { done: false, verdict: '', text: '' };
   const short = raw.trim().replace(/[.:!]+$/, '');
   if (SHORT_CODES[short.toUpperCase()]) return { done: true, verdict: SHORT_CODES[short.toUpperCase()], text: raw };
-  if (PENDING_RE.test(raw) && !/accepted|wrong answer|limit exceeded|error/i.test(raw)) return { done: false, verdict: '', text: raw };
-  if (PENDING_WORDS_RE.test(raw) && !/accepted|wrong answer|limit exceeded|error/i.test(raw)) return { done: false, verdict: '', text: raw };
+  const waLike = /accepted|wrong answer|limit exceeded|error/i;
+  if (PENDING_RE.test(raw) && !waLike.test(raw)) return { done: false, verdict: '', text: raw };
+  if (PENDING_WORDS_RE.test(raw) && !waLike.test(raw)) return { done: false, verdict: '', text: raw };
+  if (PENDING_ZH_RE.test(raw) && !waLike.test(raw) && !/超时|超限|错误|溢出/.test(raw)) return { done: false, verdict: '', text: raw };
   for (const [re, verdict] of VERDICT_PATTERNS) {
     if (re.test(raw)) return { done: true, verdict, text: raw };
   }
@@ -251,12 +269,12 @@ async function submitCodeforces({ ref, language, code, cookie }) {
   const base = cfBase(ref);
   const submitUrl = `${base}/submit`;
   const page = await smartFetch(submitUrl, { cookies, accept: 'text/html', timeoutMs: 25000, referer: base });
-  if (page.status === 403) throw new Error('Codeforces 提交页返回 403（可能被 Cloudflare 拦截；请在浏览器中确认已登录并稍后重试）');
+  if (page.status === 403) throw authError('Codeforces 提交页返回 403（可能被 Cloudflare 拦截或登录已失效；可改用「浏览器登录」后重试）');
   if (page.status !== 200) throw new Error(`Codeforces 提交页获取失败（HTTP ${page.status}）`);
-  if (/name=["']handleOrEmail["']/i.test(page.data)) throw new Error('Codeforces 登录已失效，请重新复制已登录的 Cookie');
+  if (/name=["']handleOrEmail["']/i.test(page.data)) throw authError('Codeforces 登录已失效，请重新登录后重试');
   const hidden = getHiddenInputs(page.data);
   const csrf = hidden.csrf_token || firstMatch(page.data, /name=["']csrf_token["'][^>]*value=["']([^"']+)["']/i);
-  if (!csrf) throw new Error('未在 Codeforces 提交页找到 csrf_token（可能未登录或页面结构变化）');
+  if (!csrf) throw authError('未在 Codeforces 提交页找到 csrf_token（可能未登录或登录已失效）');
   const options = oj.parseSelectOptions(page.data, 'programTypeId');
   if (!options.length) throw new Error('未在 Codeforces 提交页找到语言列表（可能未登录、比赛未开放提交或被 Cloudflare 拦截）');
   const chosen = oj.pickOptionByKeywords(options, spec.keywords);
@@ -284,7 +302,7 @@ async function submitCodeforces({ ref, language, code, cookie }) {
   const finalUrl = String(res.url || '');
   const errorText = firstMatch(res.data, /<span[^>]*class=["'][^"']*error[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
   if (errorText) throw new Error('Codeforces 拒绝了提交：' + stripTags(errorText).slice(0, 200));
-  if (/\/enter(?:[/?#]|$)/i.test(finalUrl)) throw new Error('Codeforces 登录已失效，请重新复制已登录的 Cookie');
+  if (/\/enter(?:[/?#]|$)/i.test(finalUrl)) throw authError('Codeforces 登录已失效，请重新登录后重试');
   if (!/\/(?:my|submit)(?:[/?#]|$)/i.test(finalUrl) && !/submitted|success/i.test(textOf(res.data).slice(0, 300))) {
     // 不直接失败：仍尝试从 /my 页面找最新提交
   }
@@ -316,7 +334,7 @@ async function submitLuogu({ ref, language, code, cookie }) {
   const spec = oj.languageSpecFor('luogu', language);
   if (!spec) throw new Error('洛谷不支持语言：' + language);
   const cookies = parseCookieInput(cookie);
-  if (!cookies._uid || !cookies.__client_id) throw new Error('洛谷 Cookie 缺少 _uid 或 __client_id，请登录洛谷后从浏览器复制完整 Cookie');
+  if (!cookies._uid || !cookies.__client_id) throw authError('洛谷 Cookie 缺少 _uid 或 __client_id，请重新登录后重试');
   const res = await smartFetch(`https://www.luogu.com.cn/fe/api/problem/submit/${ref.pid}`, {
     method: 'POST',
     cookies,
@@ -338,7 +356,7 @@ async function submitLuogu({ ref, language, code, cookie }) {
     json = null;
   }
   if (!json) {
-    if (res.status === 403 || res.status === 401) throw new Error('洛谷拒绝了提交（可能 Cookie 已失效），请重新复制 Cookie');
+    if (res.status === 403 || res.status === 401) throw authError('洛谷拒绝了提交（Cookie 已失效），请重新登录后重试');
     throw new Error(`洛谷提交失败（HTTP ${res.status}）：响应不是 JSON`);
   }
   if (json.code !== undefined && json.code !== 200 && json.code !== 0) {
@@ -521,10 +539,10 @@ async function submitAtCoder({ ref, language, code, cookie }) {
   const page = await smartFetch(submitUrl, { cookies, accept: 'text/html', referer: `https://atcoder.jp/contests/${contest}/tasks/${task}`, timeoutMs: 25000 });
   if (page.status !== 200) throw new Error(`AtCoder 提交页获取失败（HTTP ${page.status}）`);
   if (/^https:\/\/atcoder\.jp\/login/i.test(String(page.url || '')) || (/name=["']username["']/i.test(page.data) && /name=["']password["']/i.test(page.data) && !/sourceCode/i.test(page.data))) {
-    throw new Error('AtCoder 登录已失效，请重新复制已登录的 Cookie');
+    throw authError('AtCoder 登录已失效，请重新登录后重试');
   }
   const form = parseFormAround(page.data, 'sourceCode');
-  if (!form) throw new Error('未在 AtCoder 提交页找到提交表单（可能未登录、比赛已结束或不在赛时）');
+  if (!form) throw authError('未在 AtCoder 提交页找到提交表单（可能未登录、登录已失效，或比赛已结束）');
   const langSelect = form.selects.find((sel) => /language/i.test(sel.name || sel.id || '')) || form.selects.find((sel) => sel.options.some((opt) => /C\+\+|Python|Java/i.test(opt.text)));
   if (!langSelect) throw new Error('未找到 AtCoder 语言选择框');
   const chosen = oj.pickOptionByKeywords(langSelect.options, spec.keywords);
@@ -540,7 +558,7 @@ async function submitAtCoder({ ref, language, code, cookie }) {
     accept: 'text/html',
     timeoutMs: 35000,
   });
-  if (/^https:\/\/atcoder\.jp\/login/i.test(String(res.url || ''))) throw new Error('AtCoder 登录已失效，请重新复制已登录的 Cookie');
+  if (/^https:\/\/atcoder\.jp\/login/i.test(String(res.url || ''))) throw authError('AtCoder 登录已失效，请重新登录后重试');
   const alert = /<div[^>]*class=["'][^"']*(?:alert-danger|alert-error)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i.exec(res.data);
   if (alert) throw new Error('AtCoder 拒绝了提交：' + stripTags(alert[1]).slice(0, 200));
   if (res.status >= 400) throw new Error(`AtCoder 提交失败（HTTP ${res.status}）`);
@@ -566,7 +584,7 @@ async function pollAtCoder({ ref, cookie }) {
     }
   }
   const page = await smartFetch(`https://atcoder.jp/contests/${contest}/submissions/me`, { cookies, accept: 'text/html', timeoutMs: 15000 });
-  if (/^https:\/\/atcoder\.jp\/login/i.test(String(page.url || ''))) throw Object.assign(new Error('AtCoder 登录已失效，请重新复制 Cookie'), { auth: true });
+  if (/^https:\/\/atcoder\.jp\/login/i.test(String(page.url || ''))) throw authError('AtCoder 登录已失效，请重新登录');
   if (page.status === 200) {
     const list = parseAtcoderSubmissionsHtml(page.data);
     if (list.length) {
@@ -578,6 +596,17 @@ async function pollAtCoder({ ref, cookie }) {
 }
 
 // ===== 牛客 =====
+
+// 牛客现行判题接口（2025+）：
+//   1. 题目页 window.pageInfo 提供 questionId / contestId / teamId；
+//   2. 首页 window.isLogin / window.globalInfo.ownerId 确认登录态与用户 ID；
+//   3. gw-c.nowcoder.com 用 csrf_token 换判题 access token；
+//   4. victorinox.nowcoder.com/api/service/judge/submit 提交、submit-status 轮询。
+// 旧的 /nccommon/status 仍保留为轮询旧提交记录的回退。
+const NOWCODER_JUDGE_BASE = 'https://victorinox.nowcoder.com/api/service/judge';
+const NOWCODER_TOKEN_URL = 'https://gw-c.nowcoder.com/api/sparta/base-oauth/access-token';
+const NOWCODER_QUESTION_URL = 'https://questionbank.nowcoder.com/api/qmp/question/detail';
+const NOWCODER_LANG_NAMES = { 1: 'C', 2: 'C++', 4: 'Java', 5: 'Python 2', 11: 'Python 3', 25: 'PyPy 3' };
 
 const NOWCODER_STATUS = {
   0: { done: false, verdict: '' },
@@ -596,6 +625,84 @@ const NOWCODER_STATUS = {
   13: { done: true, verdict: 'OTHERS' },
   14: { done: true, verdict: 'OTHERS' },
 };
+
+function parseNowcoderLoginFlag(html) {
+  const source = String(html || '');
+  if (/window\.isLogin\s*=\s*true\b/.test(source)) return true;
+  if (/window\.isLogin\s*=\s*false\b/.test(source)) return false;
+  return null;
+}
+
+function parseNowcoderOwnerId(html) {
+  const source = String(html || '');
+  const m =
+    /window\.globalInfo\.ownerId["']?\s*[:=]\s*["']([1-9]\d{0,11})["']/.exec(source) ||
+    /\bownerId["']?\s*:\s*["']([1-9]\d{0,11})["']/.exec(source);
+  return m ? m[1] : '';
+}
+
+/** 换判题令牌时只带 csrf_token 与 NOWCODER* Cookie（与牛客前端一致）。 */
+function nowcoderTokenCookies(cookies) {
+  const picked = {};
+  for (const [name, value] of Object.entries(cookies || {})) {
+    if (name === 'csrf_token' || name.startsWith('NOWCODER')) picked[name] = value;
+  }
+  return picked;
+}
+
+/** 解析 gw-c 判题令牌响应：{ success: true, data: { accessToken } }。 */
+function parseNowcoderTokenResponse(input) {
+  const json = parseJsonSafe(input);
+  if (!json || typeof json !== 'object') return { token: '', error: '响应不是 JSON', auth: false };
+  const code = json.code !== undefined ? Number(json.code) : NaN;
+  if (code === 998 || code === 999) return { token: '', error: String(json.msg || json.message || '登录已失效'), auth: true };
+  const raw = json.data && typeof json.data === 'object' ? json.data.accessToken || json.data.token : '';
+  const token = typeof raw === 'string' ? raw.replace(/^Bearer\s+/i, '').trim() : '';
+  if (json.success !== true || !token) {
+    const msg = String(json.msg || json.message || json.errorMessage || (Number.isFinite(code) ? `错误码 ${code}` : '未返回 accessToken'));
+    return { token: '', error: msg, auth: true };
+  }
+  return { token, error: '', auth: false };
+}
+
+/** 解析牛客新判题提交响应：{ code: 0, data: { id, submissionId, ... } }。 */
+function parseNowcoderJudgeSubmit(input) {
+  const json = parseJsonSafe(input);
+  if (!json || typeof json !== 'object') return { jobId: '', submissionId: '', data: {}, error: '响应不是 JSON', auth: false };
+  const code = json.code !== undefined ? Number(json.code) : json.success === true ? 0 : NaN;
+  if (code === 998 || code === 999) return { jobId: '', submissionId: '', data: {}, error: String(json.msg || json.message || '登录已失效'), auth: true };
+  if (code !== 0 || !json.data || typeof json.data !== 'object') {
+    const msg = json.msg || json.message || json.errorMessage || json.desc || '';
+    return { jobId: '', submissionId: '', data: {}, error: String(msg || `响应码 ${json.code != null ? json.code : json.status}`), auth: false };
+  }
+  const data = json.data;
+  const jobId = data.id != null ? String(data.id) : '';
+  const submissionId = data.submissionId != null ? String(data.submissionId) : jobId;
+  if (!jobId && !submissionId) return { jobId: '', submissionId: '', data, error: '响应中没有任务 ID：' + JSON.stringify(json).slice(0, 160), auth: false };
+  return { jobId: jobId || submissionId, submissionId, data, error: '', auth: false };
+}
+
+/** 构造牛客 submit-status 轮询参数（与提交载荷一致，并附带响应里的原始字段）。 */
+function buildNowcoderPollParams(payload, data) {
+  const params = {
+    id: data && data.id != null ? String(data.id) : '',
+    userId: payload.userId,
+    appId: 6,
+    tagId: 4,
+    submitType: 1,
+    remark: payload.remark,
+    token: payload.token,
+    showId: 6,
+  };
+  if (!params.id && payload.id) params.id = String(payload.id);
+  const skip = new Set(['id', 'userId', 'appId', 'tagId', 'submitType', 'remark', 'token', 'showId', 'content', 'selfInputData', 'selfOutputData']);
+  for (const [key, value] of Object.entries(data || {})) {
+    if (skip.has(key) || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)) continue;
+    if (typeof value === 'string' && value.length <= 4096) params[key] = value;
+    else if (typeof value === 'number' || typeof value === 'boolean') params[key] = value;
+  }
+  return params;
+}
 
 function parseNowcoderSubmitResponse(input) {
   let json = input;
@@ -627,14 +734,7 @@ function parseNowcoderSubmitResponse(input) {
 }
 
 function parseNowcoderStatus(input) {
-  let json = input;
-  if (typeof input === 'string') {
-    try {
-      json = JSON.parse(input);
-    } catch (_) {
-      return null;
-    }
-  }
+  let json = parseJsonSafe(input);
   if (!json || typeof json !== 'object') return null;
   const objects = [];
   (function walk(node, depth) {
@@ -648,26 +748,41 @@ function parseNowcoderStatus(input) {
       if (value && typeof value === 'object') walk(value, depth + 1);
     }
   })(json, 0);
-  const textKeys = ['statusText', 'statusDesc', 'statusName', 'statusString', 'judgeResult', 'verdict', 'result', 'statusMsg'];
+  const textKeys = ['statusText', 'statusDesc', 'statusName', 'statusString', 'judgeResult', 'verdict', 'result', 'statusMsg', 'judgeReplyDesc', 'enJudgeReplyDesc', 'desc'];
   const numKeys = ['status', 'statusCode', 'status_code', 'judgeStatus', 'judge_status', 'resultStatus', 'statusType', 'resultCode'];
   for (const obj of objects) {
     for (const key of textKeys) {
       const value = obj[key];
       if (typeof value !== 'string' || !value.trim()) continue;
       const nv = normalizeVerdict(value);
-      if (nv.done) return { done: true, verdict: nv.verdict, verdictText: value, memo: String(obj.memo || obj.reason || ''), raw: obj };
+      if (nv.done) {
+        const memo = String(obj.memo || obj.reason || obj.compileError || obj.compileErrorMsg || obj.judgeReplyDesc || obj.enJudgeReplyDesc || obj.desc || '');
+        return {
+          done: true,
+          verdict: nv.verdict,
+          verdictText: value,
+          memo,
+          compileError: nv.verdict === 'CE' ? memo : '',
+          raw: obj,
+        };
+      }
     }
     for (const key of numKeys) {
       const value = obj[key];
       if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) {
         const mapped = NOWCODER_STATUS[Number(value)];
         if (!mapped) continue;
-        const memo = String(obj.memo || obj.reason || obj.compileError || '');
+        const memo = String(obj.memo || obj.reason || obj.compileError || obj.judgeReplyDesc || obj.enJudgeReplyDesc || obj.desc || '');
+        const timeConsumption = obj.timeConsumption != null ? Number(obj.timeConsumption) : NaN;
+        const memoryConsumption = obj.memoryConsumption != null ? Number(obj.memoryConsumption) : NaN;
         return {
           done: mapped.done,
           verdict: mapped.verdict,
           verdictText: mapped.verdict || (mapped.done ? '已结束' : '评测中/等待中'),
           memo: mapped.verdict === 'CE' ? memo : memo && /error/i.test(memo) ? memo : '',
+          compileError: mapped.verdict === 'CE' ? memo : '',
+          timeMs: Number.isFinite(timeConsumption) ? timeConsumption : undefined,
+          memoryKb: Number.isFinite(memoryConsumption) ? Math.round(memoryConsumption / 1024) : undefined,
           raw: obj,
         };
       }
@@ -678,40 +793,118 @@ function parseNowcoderStatus(input) {
 
 async function submitNowcoder({ ref, language, code, cookie }) {
   const spec = oj.languageSpecFor('nowcoder', language);
-  if (!spec) throw new Error('牛客 Cookie 自动提交目前支持 C++（ACM Clang18 C++23）');
+  if (!spec) throw new Error('牛客暂不支持当前语言（支持 C++ / C / Python / Java）');
   const cookies = parseCookieInput(cookie);
+  if (!cookies.csrf_token) {
+    throw authError('牛客 Cookie 缺少 csrf_token（旧版或不完整的 Cookie 无法提交）。请使用「浏览器登录」自动获取完整 Cookie');
+  }
   const page = await smartFetch(ref.url, { cookies, accept: 'text/html', timeoutMs: 20000 });
   if (page.status !== 200) throw new Error(`牛客题目页获取失败（HTTP ${page.status}）`);
   const info = crawlers.parseNowcoderPageInfo(page.data);
   if (!info.questionId) throw new Error('未能在牛客题目页解析到 questionId（可能需要登录或页面结构变化）');
-  const fields = {
-    questionId: info.questionId,
-    tagId: info.tagId != null ? info.tagId : '4',
-    subTagId: info.subTagId != null ? info.subTagId : '0',
-    doneQuestionId: info.doneQuestionId != null ? info.doneQuestionId : info.problemId || info.contestId || '',
+
+  const home = await smartFetch('https://ac.nowcoder.com/', { cookies, accept: 'text/html', timeoutMs: 15000 });
+  const isLogin = parseNowcoderLoginFlag(home.data);
+  const ownerId = parseNowcoderOwnerId(home.data);
+  if (isLogin === false) throw authError('牛客登录已失效，请重新登录后重试');
+  if (isLogin !== true && !ownerId) throw authError('无法确认牛客登录状态（Cookie 可能不完整或已失效），请重新登录');
+  const teamId = info.isTeamSignUp && info.teamId ? String(info.teamId) : '';
+  const userId = teamId || ownerId;
+  if (!userId) throw authError('无法获取牛客用户 ID，请重新登录');
+
+  // 校验该题是否支持当前语言（题目详情接口失败时不阻塞提交）
+  try {
+    const q = await smartFetch(`${NOWCODER_QUESTION_URL}?id=${encodeURIComponent(String(info.questionId))}&version=3&sceneType=3001`, {
+      accept: 'application/json',
+      timeoutMs: 12000,
+    });
+    const qj = parseJsonSafe(q.data);
+    const list = qj && qj.data && qj.data.codingInfo && qj.data.codingInfo.supportLanguages;
+    if (Array.isArray(list)) {
+      const ids = list.map((entry) => (entry && entry.langId != null ? String(entry.langId) : '')).filter(Boolean);
+      if (ids.length && !ids.includes(String(spec.id))) {
+        throw new Error(`牛客该题不支持 ${spec.label}（可选语言：${ids.map((id) => NOWCODER_LANG_NAMES[id] || id).join(' / ')}）`);
+      }
+    }
+  } catch (error) {
+    if (error && /牛客该题不支持/.test(error.message || '')) throw error;
+  }
+
+  const csrf = String(cookies.csrf_token || '').trim();
+  const tokenUrl = `${NOWCODER_TOKEN_URL}?sceneType=2&token=${encodeURIComponent(csrf)}&lang=zh-CN${teamId ? '&teamId=' + encodeURIComponent(teamId) : ''}`;
+  const tokenRes = await smartFetch(tokenUrl, {
+    cookies: nowcoderTokenCookies(cookies),
+    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://d.nowcoder.com', Referer: 'https://d.nowcoder.com/' },
+    accept: 'application/json',
+    timeoutMs: 20000,
+  });
+  const tokenParsed = parseNowcoderTokenResponse(tokenRes.data);
+  if (!tokenParsed.token) {
+    if (tokenParsed.auth || tokenRes.status === 401 || tokenRes.status === 403) {
+      throw authError(`牛客获取判题令牌失败：${tokenParsed.error || `HTTP ${tokenRes.status}`}，请重新登录`);
+    }
+    throw new Error('牛客获取判题令牌失败：' + tokenParsed.error);
+  }
+
+  // 与牛客前端提交参数保持一致：比赛题为 {contestId: 123}，题库题为 {contestId: undefined}
+  const contestId = info.contestId != null && info.contestId !== '' ? String(info.contestId) : '';
+  const remark = `{contestId: ${contestId || 'undefined'}}`;
+  const payload = {
     content: code,
-    language: spec.id,
-    languageName: spec.name,
+    questionId: String(info.questionId),
+    language: String(spec.id),
+    tagId: 4,
+    appId: 6,
+    userId: String(userId),
+    submitType: 1,
+    remark,
+    token: tokenParsed.token,
   };
-  const res = await smartFetch('https://ac.nowcoder.com/nccommon/submit_cd', {
+  const res = await smartFetch(`${NOWCODER_JUDGE_BASE}/submit`, {
     method: 'POST',
-    form: fields,
-    cookies,
-    referer: ref.url,
-    headers: { Origin: 'https://ac.nowcoder.com', 'x-requested-with': 'XMLHttpRequest' },
-    accept: 'application/json, text/javascript, */*; q=0.01',
+    json: payload,
+    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://ac.nowcoder.com', Referer: 'https://ac.nowcoder.com/' },
+    accept: 'application/json',
     timeoutMs: 30000,
   });
-  if (res.status === 401 || /登录/.test(String(res.data || '').slice(0, 300)) && !/^\s*[{[]/.test(String(res.data || '').trim())) {
-    throw new Error('牛客登录已失效，请重新复制已登录的 Cookie');
-  }
-  const parsed = parseNowcoderSubmitResponse(res.data);
-  if (parsed.error) throw new Error('牛客提交失败：' + parsed.error);
-  return { id: parsed.id, url: ref.url, info: { tagId: fields.tagId, subTagId: fields.subTagId } };
+  if (res.status === 401 || res.status === 403) throw authError(`牛客提交被拒绝（HTTP ${res.status}），登录可能已失效`);
+  const submitted = parseNowcoderJudgeSubmit(res.data);
+  if (submitted.auth) throw authError('牛客登录已失效：' + submitted.error);
+  if (submitted.error) throw new Error('牛客提交失败：' + submitted.error);
+  const pollParams = buildNowcoderPollParams(payload, submitted.data);
+  return {
+    id: submitted.jobId,
+    url: `https://ac.nowcoder.com/acm/contest/view-submission?submissionId=${encodeURIComponent(submitted.submissionId)}`,
+    info: { nowcoder: { pollParams, submissionId: submitted.submissionId } },
+  };
 }
 
 async function pollNowcoder({ id, extra }) {
   const info = extra || {};
+  const nc = info.nowcoder;
+  if (nc && nc.pollParams) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(nc.pollParams)) {
+      if (value === undefined || value === null) continue;
+      params.set(key, String(value));
+    }
+    if (!params.get('id') && id) params.set('id', String(id));
+    const res = await smartFetch(`${NOWCODER_JUDGE_BASE}/submit-status?${params.toString()}`, {
+      headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://ac.nowcoder.com', Referer: 'https://ac.nowcoder.com/' },
+      accept: 'application/json',
+      timeoutMs: 15000,
+    });
+    if (res.status === 401 || res.status === 403) throw authError('牛客登录已失效，请重新登录');
+    if (res.status !== 200) return { done: false, verdict: '', text: `HTTP ${res.status}` };
+    const json = parseJsonSafe(res.data);
+    if (!json) return { done: false, verdict: '', text: '' };
+    const code = json.code !== undefined ? Number(json.code) : 0;
+    if (code === 998 || code === 999) throw authError('牛客登录已失效，请重新登录');
+    if (Number.isFinite(code) && code !== 0) return { done: false, verdict: '', text: String(json.msg || json.message || `错误码 ${code}`) };
+    const parsed = parseNowcoderStatus(json.data != null ? json.data : json);
+    return parsed || { done: false, verdict: '', text: '' };
+  }
+  // 兼容旧版提交记录轮询：/nccommon/status
   const tagId = info.tagId != null ? info.tagId : '4';
   const subTagId = info.subTagId != null ? info.subTagId : '0';
   const res = await smartFetch(`https://ac.nowcoder.com/nccommon/status?submissionId=${encodeURIComponent(id)}&tagId=${encodeURIComponent(tagId)}&subTagId=${encodeURIComponent(subTagId)}`, {
@@ -755,7 +948,7 @@ async function submitQoj({ ref, language, code, cookie }) {
   const problemPage = `https://qoj.ac/problem/${ref.problemId}/statement/default`;
   const page = await smartFetch(problemPage, { cookies, accept: 'text/html', timeoutMs: 25000 });
   if (page.status !== 200) throw new Error(`QOJ 题面页获取失败（HTTP ${page.status}）`);
-  if (!/answer_answer_editor|answer_answer_language/.test(page.data)) throw new Error('QOJ 登录已失效（题面页没有提交表单），请重新复制已登录的 Cookie');
+  if (!/answer_answer_editor|answer_answer_language/.test(page.data)) throw authError('QOJ 登录已失效（题面页没有提交表单），请重新登录后重试');
   const hidden = getHiddenInputs(page.data);
   const token = hidden._token || firstMatch(page.data, /name=["']_token["'][^>]*value=["']([^"']+)["']/i);
   if (!token) throw new Error('未在 QOJ 题面页找到 _token');
@@ -778,7 +971,7 @@ async function submitQoj({ ref, language, code, cookie }) {
     timeoutMs: 35000,
   });
   const finalUrl = String(res.url || '');
-  if (/\/login(?:[/?#]|$)/i.test(finalUrl)) throw new Error('QOJ 登录已失效，请重新复制已登录的 Cookie');
+  if (/\/login(?:[/?#]|$)/i.test(finalUrl)) throw authError('QOJ 登录已失效，请重新登录后重试');
   let m = /\/submission\/(\d+)/.exec(finalUrl);
   if (!m) m = /\/submission\/(\d+)/.exec(String(res.data || '').slice(0, 20000));
   if (!m) {
@@ -791,7 +984,7 @@ async function submitQoj({ ref, language, code, cookie }) {
 async function pollQoj({ id, cookie }) {
   const cookies = parseCookieInput(cookie);
   const res = await smartFetch(`https://qoj.ac/submission/${id}`, { cookies, accept: 'text/html', timeoutMs: 15000 });
-  if (/\/login(?:[/?#]|$)/i.test(String(res.url || ''))) throw Object.assign(new Error('QOJ 登录已失效，请重新复制 Cookie'), { auth: true });
+  if (/\/login(?:[/?#]|$)/i.test(String(res.url || ''))) throw authError('QOJ 登录已失效，请重新登录');
   if (res.status !== 200) return { done: false, verdict: '', text: `HTTP ${res.status}` };
   return parseQojSubmissionHtml(res.data);
 }
@@ -864,7 +1057,7 @@ async function submitHdu({ ref, language, code, cookie, options }) {
   const spec = oj.languageSpecFor('hdu', language);
   if (!spec) throw new Error('HDU 自动提交支持 C++ / C / Java');
   const cookies = parseCookieInput(cookie);
-  if (!Object.keys(cookies).length) throw new Error('HDU Cookie 为空，请先运行「ATT: 设置 OJ 登录 Cookie」');
+  if (!Object.keys(cookies).length) throw authError('HDU Cookie 为空，请先登录 HDU');
   let username = String((options && options.hduUsername) || '').trim();
   if (!username) {
     const home = await smartFetch('https://acm.hdu.edu.cn/', { cookies, accept: 'text/html', timeoutMs: 15000 });
@@ -890,11 +1083,11 @@ async function submitHdu({ ref, language, code, cookie, options }) {
     timeoutMs: 30000,
   });
   const finalUrl = String(res.url || '');
-  if (/userloginex/i.test(finalUrl)) throw new Error('HDU 登录已失效，请重新复制已登录的 Cookie');
+  if (/userloginex/i.test(finalUrl)) throw authError('HDU 登录已失效，请重新登录后重试');
   const pageText = textOf(res.data).slice(0, 1500);
   if (res.status >= 400) throw new Error(`HDU 提交失败（HTTP ${res.status}）`);
   if (/sign in|please login|please log in/i.test(pageText) && !/status|run id|queuing|accepted/i.test(pageText)) {
-    throw new Error('HDU 登录已失效，请重新复制已登录的 Cookie');
+    throw authError('HDU 登录已失效，请重新登录后重试');
   }
   return { id: '', url: `https://acm.hdu.edu.cn/status.php?user=${encodeURIComponent(username)}&pid=${ref.pid}`, info: { username, baseline } };
 }
@@ -905,7 +1098,7 @@ async function pollHdu({ ref, cookie, extra }) {
   const username = String(info.username || '').trim();
   const url = `https://acm.hdu.edu.cn/status.php?pid=${ref.pid}${username ? '&user=' + encodeURIComponent(username) : ''}`;
   const res = await smartFetch(url, { cookies, accept: 'text/html', timeoutMs: 15000 });
-  if (/userloginex\.php\?action=login/i.test(String(res.url || ''))) throw Object.assign(new Error('HDU 登录已失效，请重新复制 Cookie'), { auth: true });
+  if (/userloginex\.php\?action=login/i.test(String(res.url || ''))) throw authError('HDU 登录已失效，请重新登录');
   if (res.status !== 200) return { done: false, verdict: '', text: `HTTP ${res.status}` };
   const rows = parseHduStatusRows(res.data);
   const latest = pickLatestHduRow(rows, { user: username, pid: ref.pid, afterRunId: info.baseline });
@@ -1028,10 +1221,19 @@ module.exports = {
   parseAtcoderSubmissionsHtml,
   parseNowcoderSubmitResponse,
   parseNowcoderStatus,
+  parseNowcoderLoginFlag,
+  parseNowcoderOwnerId,
+  parseNowcoderTokenResponse,
+  parseNowcoderJudgeSubmit,
+  buildNowcoderPollParams,
+  nowcoderTokenCookies,
   parseQojSubmissionHtml,
   parseHduUsername,
   parseHduStatusRows,
   pickLatestHduRow,
   LUOGU_STATUS,
   NOWCODER_STATUS,
+  NOWCODER_LANG_NAMES,
+  NOWCODER_JUDGE_BASE,
+  NOWCODER_TOKEN_URL,
 };

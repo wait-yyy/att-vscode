@@ -37,6 +37,14 @@ const AI_TITLES = {
 
 const HINT_LEVEL_LABELS = ['方向', '步骤', '伪代码'];
 
+/** 判断一次提交失败是否属于「登录失效 / 未登录」，需要走重新登录并重试的恢复流程。 */
+function isAuthFailure(error, message) {
+  if (error && error.auth) return true;
+  return /登录已失效|未登录|请先登录|请登录|需要登录|登录状态|csrf_token|not\s+logged\s*in|login\s+required|session\s+(?:expired|invalid)/i.test(
+    String(message || ''),
+  );
+}
+
 class Context {
   /** @param {vscode.ExtensionContext} extContext */
   constructor(extContext) {
@@ -71,6 +79,7 @@ class Context {
     this._runBusy = false;
     this._submitBusy = false;
     this._busyLabel = '';
+    this._loginBrowser = null;
   }
 
   log(message) {
@@ -350,17 +359,24 @@ class Context {
     this.testsView.post({ type: 'toast', level, message });
   }
 
-  /** 侧边栏「测试」视图状态：当前题目 + 测试 + 最近一次运行结果（按用例编号对应）。 */
+  /** 侧边栏「测试」视图状态：当前题目 + 测试 + 最近一次运行结果（按用例编号对应）+ 提交入口信息。 */
   buildTestsViewState() {
     const t = this.currentTarget;
     if (!t) return { empty: true, key: '__empty__' };
     const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
+    const ref = t.problem.source_url ? ojCore.parseProblemUrl(String(t.problem.source_url)) : null;
+    const oj = ref ? ref.oj : '';
+    const busy = this._runBusy ? this._busyLabel || '运行中…' : this._submitBusy ? this._busyLabel || '提交中…' : '';
     return {
       empty: false,
       key: t.key,
       title: t.problem.title,
       languageLabel: judge.languageLabel(t.language),
-      ojLabel: this.ojLabelOf(t.problem.source_url),
+      oj,
+      ojLabel: oj ? ojCore.ojLabel(oj) : '',
+      canSubmit: !!oj,
+      autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
+      submitBusy: this._submitBusy,
       tests: t.tests,
       result: result
         ? {
@@ -380,7 +396,7 @@ class Context {
             })),
           }
         : null,
-      busy: this._runBusy ? this._busyLabel || '运行中…' : '',
+      busy,
     };
   }
 
@@ -403,6 +419,10 @@ class Context {
         if (Number.isInteger(index) && index >= 0) await this.runTests({ singleIndex: index });
         break;
       }
+      case 'submit':
+        if (message.method === 'browser') await this.submitBrowser();
+        else await this.submitAuto();
+        break;
       case 'save':
         this.handleSaveTests(message.tests, false);
         this.pushState();
@@ -1193,13 +1213,196 @@ class Context {
     return '';
   }
 
-  /** 账号密码登录 OJ（成功后保存账号与 Cookie 到本机安全存储，并设为当前账号）。 */
-  async loginWithPasswordInteractive(oj, presetUsername = '') {
+  /** 浏览器登录（通解）：打开本机 Edge/Chrome 独立窗口，用户手动登录后自动抓取并保存完整 Cookie。 */
+  async browserLoginInteractive(oj, options = {}) {
     const label = ojCore.ojLabel(oj);
     const meta = engine.ojLogin.loginMeta(oj);
+    const browserLogin = engine.browserLogin;
+    const settings = config.loginSettings();
+    const silent = !!options.silent;
+    const executablePath = browserLogin.findBrowserExecutable({ browserPath: settings.browserPath });
+    if (!executablePath) {
+      const message = '未找到可用的浏览器（Edge / Chrome / Chromium）。可在设置中填写 att.login.browserPath，或改用手动粘贴 Cookie。';
+      this.log(message);
+      if (!silent) {
+        const pick = await vscode.window.showErrorMessage(message, '粘贴 Cookie');
+        if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
+      }
+      return false;
+    }
+    if (this._loginBrowser) {
+      try {
+        await this._loginBrowser.close();
+      } catch (_) {}
+      this._loginBrowser = null;
+    }
+    const profileDir = path.join(this.ext.globalStorageUri.fsPath, 'browser-login-profile');
+    const loginUrl = options.url || meta.browserUrl || meta.loginUrl;
+    const timeoutMs = Math.max(30, Number(settings.timeoutSec) || 300) * 1000;
+    this.log(`打开浏览器登录 ${label}：${loginUrl}`);
+    let session = null;
+    try {
+      session = await browserLogin.launchLoginBrowser({ executablePath, profileDir, url: loginUrl, waitMs: 20000 });
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      this.log(`启动登录浏览器失败：${message}`);
+      if (silent) return false;
+      const pick = await vscode.window.showErrorMessage(`无法启动浏览器登录：${message}`, '重试', '粘贴 Cookie');
+      if (pick === '重试') return this.browserLoginInteractive(oj, options);
+      if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
+      return false;
+    }
+    this._loginBrowser = session;
+    let result = null;
+    try {
+      result = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `请在打开的浏览器窗口登录 ${label}`, cancellable: true },
+        async (progress, token) => {
+          progress.report({ message: '登录成功后会自动保存 Cookie；关闭浏览器窗口或点取消可中止' });
+          const heartbeat = setInterval(() => {
+            if (!token.isCancellationRequested) progress.report({ message: '等待登录完成…' });
+          }, 12000);
+          try {
+            return await browserLogin.waitForLogin(session, {
+              domain: meta.cookieDomain || meta.domain || '',
+              timeoutMs,
+              intervalMs: 1200,
+              verifyEveryMs: 2400,
+              isCancelled: () => token.isCancellationRequested,
+              urlCheck: (active) => this.browserLoginUrlLooksDone(active, meta),
+              verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie),
+            });
+          } finally {
+            clearInterval(heartbeat);
+          }
+        },
+      );
+    } finally {
+      this._loginBrowser = null;
+      if (session) {
+        try {
+          await session.close();
+        } catch (_) {}
+      }
+    }
+    if (!result || !result.ok) {
+      const reason =
+        result && result.cancelled
+          ? '已取消浏览器登录'
+          : result && result.closed
+            ? '浏览器窗口已关闭，未检测到登录完成'
+            : result && result.timeout
+              ? '等待登录超时'
+              : '未获取到有效登录状态';
+      this.log(`${label} 浏览器登录未完成：${reason}`);
+      if (silent) return false;
+      const pick = await vscode.window.showWarningMessage(`${label} 浏览器登录未完成：${reason}。`, '再试一次', '粘贴 Cookie', '浏览器提交');
+      if (pick === '再试一次') return this.browserLoginInteractive(oj, options);
+      if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
+      if (pick === '浏览器提交') {
+        await this.submitBrowser();
+        return false;
+      }
+      return false;
+    }
+    const verify = result.verify || {};
+    const active = await config.getActiveAccount(this.ext, oj);
+    const username = String((active && active.username) || verify.username || '浏览器登录').trim();
+    const account = await config.saveAccount(this.ext, oj, { id: active ? active.id : undefined, username, cookie: result.cookie });
+    if (oj === 'hdu' && verify.username && !config.submitSettings().hduUsername) {
+      try {
+        await config.cfg().update('submit.hduUsername', verify.username, vscode.ConfigurationTarget.Global);
+      } catch (error) {
+        this.log('保存 HDU 用户名设置失败：' + (error && error.message ? error.message : error));
+      }
+    }
+    this.log(`浏览器登录 ${label} 成功，已保存账号「${account.username}」的 Cookie（${verify.inferred ? '根据页面跳转推断' : '已校验'}）`);
+    vscode.window.showInformationMessage(
+      `已通过浏览器登录 ${label}${verify.username ? '（' + verify.username + '）' : ''}，完整 Cookie 已保存到账号「${account.username}」。`,
+    );
+    this.pushState();
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+    return true;
+  }
+
+  /** 根据浏览器页面 URL 判断是否已离开登录页（风控拦截导致无法校验 Cookie 时的兜底判断）。 */
+  async browserLoginUrlLooksDone(session, meta) {
+    try {
+      const pages = await session.listPageUrls();
+      const domain = String((meta && (meta.cookieDomain || meta.domain)) || '').replace(/^\./, '').toLowerCase();
+      return pages.some((page) => {
+        const url = String((page && page.url) || '').toLowerCase();
+        if (!url.startsWith('http')) return false;
+        if (domain && !url.includes(domain)) return false;
+        if (/\/login|\/signin|\/sign-in|\/enter|\/auth\/|userloginex|\/register/.test(url)) return false;
+        return true;
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** 统一登录流程：浏览器登录（通解）/ 账号密码 / 粘贴 Cookie / 浏览器提交兜底；失败后循环重选，不会卡死。 */
+  async ensureLoggedIn(oj, options = {}) {
+    const label = ojCore.ojLabel(oj);
+    const meta = engine.ojLogin.loginMeta(oj);
+    let reason = options.reason || `需要登录 ${label} 才能继续自动提交`;
+    for (let round = 0; round < 10; round++) {
+      const items = [
+        { label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: '打开独立浏览器窗口，扫码 / 验证码 / 密码登录均可；成功后自动保存完整 Cookie（通用于所有 OJ）', value: 'browser' },
+      ];
+      if (engine.ojLogin.supportsPasswordLogin(oj)) {
+        items.push({ label: '$(sign-in) 账号密码登录', description: meta.hint, value: 'password' });
+      }
+      items.push({ label: '$(key) 粘贴浏览器 Cookie', description: '手动从浏览器复制整段 Cookie（会自动校验是否有效）', value: 'paste' });
+      items.push({ label: '$(link-external) 浏览器提交（跳过登录）', description: '复制代码并打开 OJ 提交页，手动粘贴提交', value: 'browserSubmit' });
+      const pick = await vscode.window.showQuickPick(items, { title: `${label} · 登录`, placeHolder: reason, ignoreFocusOut: true });
+      if (!pick) return { cancelled: true };
+      if (pick.value === 'browserSubmit') return { browserSubmit: true };
+      let ok = false;
+      if (pick.value === 'browser') ok = await this.browserLoginInteractive(oj, { silent: true });
+      else if (pick.value === 'password') ok = await this.loginWithPasswordInteractive(oj, '', { silent: true });
+      else if (pick.value === 'paste') ok = await this.pasteCookieInteractive(oj, { silent: true });
+      if (ok) {
+        const cookie = await config.getEffectiveCookie(this.ext, oj);
+        if (cookie) return { cookie };
+      }
+      reason = `${label} 还没有可用的登录状态，请换一种方式重试（按 Esc 取消后可改用浏览器提交）`;
+      const next = await vscode.window.showWarningMessage(`${label} 登录未完成，没有可用 Cookie。`, '换一种登录方式', '浏览器提交（跳过登录）');
+      if (next === '浏览器提交（跳过登录）') return { browserSubmit: true };
+      if (next !== '换一种登录方式') return { cancelled: true };
+    }
+    return { cancelled: true };
+  }
+
+  /** 命令入口：浏览器登录 OJ（可先选平台）。 */
+  async browserLoginCommand(preselectedOj) {
+    let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
+    if (!oj) {
+      const pick = await vscode.window.showQuickPick(
+        ojCore.OJ_ORDER.map((id) => ({
+          label: ojCore.ojLabel(id),
+          description: engine.ojLogin.supportsPasswordLogin(id) ? '浏览器登录 / 账号密码登录' : '浏览器登录（自动获取 Cookie）',
+          oj: id,
+        })),
+        { title: 'ATT · 浏览器登录 OJ', placeHolder: '选择要登录的平台：打开独立浏览器窗口完成登录后自动保存 Cookie' },
+      );
+      if (!pick) return;
+      oj = pick.oj;
+    }
+    await this.browserLoginInteractive(oj);
+  }
+
+  /** 账号密码登录 OJ（成功后保存账号与 Cookie 到本机安全存储，并设为当前账号）。 */
+  async loginWithPasswordInteractive(oj, presetUsername = '', options = {}) {
+    const label = ojCore.ojLabel(oj);
+    const meta = engine.ojLogin.loginMeta(oj);
+    const silent = !!options.silent;
     if (!engine.ojLogin.supportsPasswordLogin(oj)) {
-      const pick = await vscode.window.showInformationMessage(`${label} 不支持账号密码接口登录：${meta.hint}`, '粘贴 Cookie');
-      if (pick === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      if (silent) return false;
+      const pick = await vscode.window.showInformationMessage(`${label} 不支持账号密码接口登录：${meta.hint}`, '浏览器登录', '粘贴 Cookie');
+      if (pick === '浏览器登录') return this.browserLoginInteractive(oj);
+      if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
       return false;
     }
     const accounts = await config.getAccountsFor(this.ext, oj);
@@ -1236,8 +1439,11 @@ class Context {
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       this.log(`登录 ${label} 失败：${message}`);
-      const pick = await vscode.window.showErrorMessage(`登录 ${label} 失败：${message}`, '粘贴 Cookie');
-      if (pick === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      if (silent) return false;
+      const pick = await vscode.window.showErrorMessage(`登录 ${label} 失败：${message}`, '重试', '浏览器登录', '粘贴 Cookie');
+      if (pick === '重试') return this.loginWithPasswordInteractive(oj, presetUsername);
+      if (pick === '浏览器登录') return this.browserLoginInteractive(oj);
+      if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
       return false;
     }
     const keepPassword = config.accountSettings().rememberPassword;
@@ -1256,30 +1462,24 @@ class Context {
     return true;
   }
 
-  /** 粘贴浏览器 Cookie 并保存为本地账号（支持多个账号，默认设为当前账号）。 */
-  async pasteCookieInteractive(oj) {
+  /** 粘贴浏览器 Cookie 并保存为本地账号（支持多个账号，默认设为当前账号；会先校验是否有效）。 */
+  async pasteCookieInteractive(oj, options = {}) {
     const label = ojCore.ojLabel(oj);
+    const silent = !!options.silent;
     const hints = {
-      codeforces: '需包含 JSESSIONID / 39ce7 等已登录会话 Cookie',
-      luogu: '需包含 _uid 与 __client_id',
+      codeforces: '需包含 JSESSIONID 等已登录会话 Cookie（更推荐直接用「浏览器登录」自动获取）',
+      luogu: '需包含 _uid 与 __client_id（更推荐直接用「浏览器登录」自动获取）',
       atcoder: '需包含 REVEL_SESSION',
-      nowcoder: '需包含 NOWCODERUID / NOWCODERCLINETID 等登录 Cookie',
+      nowcoder: '需包含 csrf_token 与 NOWCODER* 等完整 Cookie（更推荐直接用「浏览器登录」自动获取）',
       qoj: '需包含 __Host-UOJSESSID',
       hdu: '需包含 PHPSESSID；并在设置中填 HDU 用户名（登录后会自动填入）',
       vjudge: '可选：用于抓取需要登录的 VJudge 题面（不支持自动提交）',
     };
-    const activeAccounts = await config.getAccountsFor(this.ext, oj);
-    const remark = await vscode.window.showInputBox({
-      title: `保存 ${label} 登录 Cookie`,
-      prompt: `给这个账号起个名字，便于在多个账号之间切换（留空记为「默认账号」）`,
-      placeHolder: '用户名 / 备注',
-      value: activeAccounts.length ? '' : '',
-      ignoreFocusOut: true,
-    });
-    if (remark === undefined) return false;
+    const accounts = await config.getAccountsFor(this.ext, oj);
+    const active = await config.getActiveAccount(this.ext, oj);
     const value = await vscode.window.showInputBox({
       title: `粘贴 ${label} 登录 Cookie`,
-      prompt: `从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。留空并回车可清除当前账号 Cookie。`,
+      prompt: `从浏览器开发者工具（Network → 任意请求 → Request Headers → Cookie）复制整段 Cookie；${hints[oj] || ''}。推荐直接用「浏览器登录」自动获取；留空并回车可清除当前账号 Cookie。`,
       placeHolder: 'name1=value1; name2=value2; …',
       password: true,
       ignoreFocusOut: true,
@@ -1287,7 +1487,6 @@ class Context {
     if (value === undefined) return false;
     const cookie = String(value || '').trim();
     if (!cookie) {
-      const active = await config.getActiveAccount(this.ext, oj);
       if (active) {
         await config.saveAccount(this.ext, oj, { id: active.id, username: active.username, cookie: '' });
         vscode.window.showInformationMessage(`已清除 ${label} 账号「${active.username || active.id}」的 Cookie。`);
@@ -1299,8 +1498,56 @@ class Context {
       if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
       return false;
     }
-    const account = await config.saveAccount(this.ext, oj, { username: String(remark || '').trim() || '默认账号', cookie });
-    vscode.window.showInformationMessage(`已保存 ${label} Cookie 到本地账号「${account.username}」并设为当前账号（仅存于 VS Code 安全存储）。`);
+
+    let verified = null;
+    try {
+      verified = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在校验 ${label} Cookie…`, cancellable: false }, () =>
+        engine.ojLogin.verifyLogin(oj, cookie),
+      );
+    } catch (_) {
+      verified = null;
+    }
+    const verifyNote = !verified
+      ? '未校验'
+      : verified.ok === true
+        ? '有效'
+        : verified.ok === false
+          ? '无效：' + (verified.message || '不是登录态')
+          : '无法判定：' + (verified.message || '站点风控拦截');
+    this.log(`校验 ${label} Cookie：${verifyNote}`);
+
+    if (verified && verified.ok === false) {
+      if (silent) return false;
+      const pick = await vscode.window.showWarningMessage(`粘贴的 ${label} Cookie 校验未通过：${verified.message || '不是有效登录态'}`, '重新粘贴', '浏览器登录', '仍然保存');
+      if (pick === '重新粘贴') return this.pasteCookieInteractive(oj, options);
+      if (pick === '浏览器登录') return this.browserLoginInteractive(oj);
+      if (pick !== '仍然保存') return false;
+    }
+
+    let remark = options.remark;
+    if (remark === undefined && !silent) {
+      remark = await vscode.window.showInputBox({
+        title: `保存 ${label} 登录 Cookie`,
+        prompt: accounts.length
+          ? `给这个账号起个名字（留空沿用当前账号「${(active && (active.username || active.id)) || '默认账号'}」）`
+          : '给这个账号起个名字，便于在多个账号之间切换（留空记为「默认账号」）',
+        placeHolder: '用户名 / 备注',
+        value: '',
+        ignoreFocusOut: true,
+      });
+      if (remark === undefined) return false;
+    }
+    const remarkText = String(remark || '').trim();
+    const username = remarkText || (verified && verified.username) || (active && active.username) || '默认账号';
+    const account = await config.saveAccount(this.ext, oj, { id: active && !remarkText ? active.id : undefined, username, cookie });
+    if (oj === 'hdu' && verified && verified.username && !config.submitSettings().hduUsername) {
+      try {
+        await config.cfg().update('submit.hduUsername', verified.username, vscode.ConfigurationTarget.Global);
+      } catch (_) {}
+    }
+    const note = verified && verified.ok === true ? '（已校验有效）' : verified && verified.ok === null ? '（站点风控拦截，暂时无法校验）' : '';
+    this.log(`已保存 ${label} Cookie 到账号「${account.username}」${note}`);
+    vscode.window.showInformationMessage(`已保存 ${label} Cookie 到账号「${account.username}」并设为当前账号${note}（仅存于 VS Code 安全存储）。`);
     if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     this.pushState();
     return true;
@@ -1313,10 +1560,11 @@ class Context {
     const active = await config.getActiveAccount(this.ext, oj);
     const legacyCookie = (await config.getSubmitCookies(this.ext))[oj] || '';
     const items = [];
+    items.push({ label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: `打开本机浏览器登录 ${label}，自动抓取全部 Cookie（含 HttpOnly），无需手动复制`, action: 'browserLogin' });
     if (engine.ojLogin.supportsPasswordLogin(oj)) {
       items.push({ label: '$(sign-in) 账号密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'login' });
     } else {
-      items.push({ label: '$(info) 该平台不支持密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'hint' });
+      items.push({ label: '$(info) 该平台不支持账号密码直连', description: engine.ojLogin.loginMeta(oj).hint, action: 'hint' });
     }
     items.push({ label: '$(key) 粘贴浏览器 Cookie', description: active && active.cookie ? `当前账号「${active.username || active.id}」已保存 Cookie（可替换或清除）` : '从浏览器复制 Cookie 保存为本地账号', action: 'paste' });
     if (accounts.length) {
@@ -1327,9 +1575,14 @@ class Context {
     if (legacyCookie && !accounts.length) items.push({ label: '$(trash) 清除旧版 Cookie', description: '之前通过「设置 Cookie」保存的 Cookie', action: 'clearLegacy' });
     const pick = await vscode.window.showQuickPick(items, { title: `${label} · 账号与登录`, placeHolder: accounts.length ? `已保存 ${accounts.length} 个账号` : '还没有保存的账号' });
     if (!pick) return;
+    if (pick.action === 'browserLogin') {
+      await this.browserLoginInteractive(oj);
+      return;
+    }
     if (pick.action === 'hint') {
-      const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '粘贴 Cookie');
-      if (again === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
+      const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '浏览器登录', '粘贴 Cookie');
+      if (again === '浏览器登录') await this.browserLoginInteractive(oj);
+      else if (again === '粘贴 Cookie') await this.pasteCookieInteractive(oj);
       return;
     }
     if (pick.action === 'login') {
@@ -1393,14 +1646,14 @@ class Context {
         description: list.length
           ? `${list.length} 个账号${active && active.cookie ? ' · 当前已保存 Cookie' : ' · 当前账号无 Cookie'}`
           : engine.ojLogin.supportsPasswordLogin(id)
-            ? '未保存账号 · 支持账号密码登录'
-            : '未保存账号 · 需粘贴浏览器 Cookie',
+            ? '未保存账号 · 可用浏览器登录 / 账号密码 / 粘贴 Cookie'
+            : '未保存账号 · 用浏览器登录自动获取 Cookie，或粘贴 Cookie',
         oj: id,
       });
     }
     const pick = await vscode.window.showQuickPick(items, {
       title: 'ATT · 账号与登录管理',
-      placeHolder: '选择平台：账号密码登录 / 粘贴 Cookie / 切换或删除已保存账号（均保存于本机 VS Code 安全存储）',
+      placeHolder: '选择平台：浏览器登录自动获取 Cookie / 粘贴 Cookie / 切换或删除已保存账号（均保存于本机 VS Code 安全存储）',
     });
     if (pick) await this.manageAccountForOj(pick.oj);
   }
@@ -1422,7 +1675,7 @@ class Context {
       const pick = await vscode.window.showQuickPick(
         ojCore.OJ_ORDER.map((id) => ({
           label: ojCore.ojLabel(id),
-          description: engine.ojLogin.supportsPasswordLogin(id) ? '支持账号密码登录（也可粘贴 Cookie）' : '请浏览器登录后粘贴 Cookie',
+          description: engine.ojLogin.supportsPasswordLogin(id) ? '浏览器登录（推荐）/ 账号密码 / 粘贴 Cookie' : '浏览器登录自动获取 Cookie（推荐）/ 粘贴 Cookie',
           oj: id,
         })),
         { title: 'ATT · 登录 OJ 账号', placeHolder: '选择要登录的平台（保存后可自动用于爬题与提交）' },
@@ -1453,19 +1706,8 @@ class Context {
       if (pick) await this.submitBrowser();
       return;
     }
-    const cookie = await this.cookieForOj(ref.oj);
-    if (!cookie) {
-      const buttons = [];
-      if (engine.ojLogin.supportsPasswordLogin(ref.oj)) buttons.push('账号密码登录');
-      buttons.push('粘贴 Cookie', '浏览器提交');
-      const pick = await vscode.window.showWarningMessage(`尚未登录 ${label}（没有可用 Cookie），无法自动提交。`, ...buttons);
-      if (pick === '账号密码登录') {
-        if (await this.loginWithPasswordInteractive(ref.oj)) return this.submitAuto();
-      } else if (pick === '粘贴 Cookie') {
-        if (await this.pasteCookieInteractive(ref.oj)) return this.submitAuto();
-      } else if (pick === '浏览器提交') {
-        await this.submitBrowser();
-      }
+    if (this._submitBusy) {
+      vscode.window.showInformationMessage('上一次提交还没结束，请稍候…');
       return;
     }
     const spec = ojCore.languageSpecFor(ref.oj, t.language);
@@ -1474,56 +1716,121 @@ class Context {
       if (pick) await this.submitBrowser();
       return;
     }
-    if (this._submitBusy) {
-      vscode.window.showInformationMessage('上一次提交还没结束，请稍候…');
-      return;
+    let cookie = await this.cookieForOj(ref.oj);
+    if (!cookie) {
+      const login = await this.ensureLoggedIn(ref.oj, { reason: `尚未登录 ${label}（没有可用 Cookie），无法自动提交` });
+      if (login.browserSubmit) {
+        await this.submitBrowser();
+        return;
+      }
+      if (!login.cookie) return;
+      cookie = login.cookie;
     }
     const code = await this.readSource(t.filePath);
     const settings = config.submitSettings();
-    this._submitBusy = true;
-    this._busyLabel = `正在提交到 ${label}…`;
-    this.updateStatusBar();
-    this.panel.post({ type: 'busy', busy: this._busyLabel });
-    this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
-    this.panel.ensure(true);
-    this.panel.post({ type: 'showTab', tab: 'result' });
 
-    let outcome;
-    try {
-      outcome = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
-        progress.report({ message: '正在提交代码…' });
-        return engine.ojSubmit.submitAndPoll({
-          ref,
-          language: t.language,
-          code,
-          cookie,
-          options: { hduUsername: settings.hduUsername },
-          pollTimeoutMs: settings.pollTimeoutMs,
-          pollIntervalMs: settings.pollIntervalMs,
-          onUpdate: (event) => {
-            if (event.phase === 'submitted') {
-              this.log(`已提交到 ${label}${event.id ? '：#' + event.id : ''}${event.url ? '（' + event.url + '）' : ''}`);
-              progress.report({ message: `已提交${event.id ? ' #' + event.id : ''}，等待评测…` });
-              this._busyLabel = `${label} 评测中${event.id ? ' #' + event.id : ''}…`;
-              this.updateStatusBar();
-            } else if (event.phase === 'polling' && event.status) {
-              progress.report({ message: `评测中… ${event.status.verdictText || ''}` });
-            }
-          },
-        });
-      });
-    } catch (error) {
-      const message = error && error.message ? error.message : String(error);
-      this.log(`提交失败（${label}）：${message}`);
-      outcome = null;
-      vscode.window.showErrorMessage(`提交到 ${label} 失败：${message}`);
-      const action = await vscode.window.showWarningMessage('可以改用浏览器提交（复制代码并打开提交页）。', '浏览器提交');
-      if (action === '浏览器提交') await this.submitBrowser();
-    } finally {
-      this._submitBusy = false;
-      this._busyLabel = '';
+    const runSubmit = async (activeCookie) => {
+      this._submitBusy = true;
+      this._busyLabel = `正在提交到 ${label}…`;
       this.updateStatusBar();
-      this.panel.post({ type: 'busy', busy: '' });
+      this.testsView.update(this.buildTestsViewState());
+      this.panel.post({ type: 'busy', busy: this._busyLabel });
+      this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
+      this.panel.ensure(true);
+      this.panel.post({ type: 'showTab', tab: 'result' });
+      try {
+        return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
+          progress.report({ message: '正在提交代码…' });
+          return engine.ojSubmit.submitAndPoll({
+            ref,
+            language: t.language,
+            code,
+            cookie: activeCookie,
+            options: { hduUsername: settings.hduUsername },
+            pollTimeoutMs: settings.pollTimeoutMs,
+            pollIntervalMs: settings.pollIntervalMs,
+            onUpdate: (event) => {
+              if (event.phase === 'submitted') {
+                this.log(`已提交到 ${label}${event.id ? '：#' + event.id : ''}${event.url ? '（' + event.url + '）' : ''}`);
+                progress.report({ message: `已提交${event.id ? ' #' + event.id : ''}，等待评测…` });
+                this._busyLabel = `${label} 评测中${event.id ? ' #' + event.id : ''}…`;
+                this.updateStatusBar();
+                this.testsView.update(this.buildTestsViewState());
+              } else if (event.phase === 'polling' && event.status) {
+                progress.report({ message: `评测中… ${event.status.verdictText || ''}` });
+              }
+            },
+          });
+        });
+      } finally {
+        this._submitBusy = false;
+        this._busyLabel = '';
+        this.updateStatusBar();
+        this.testsView.update(this.buildTestsViewState());
+        this.panel.post({ type: 'busy', busy: '' });
+      }
+    };
+
+    let outcome = null;
+    let failure = null;
+    try {
+      outcome = await runSubmit(cookie);
+    } catch (error) {
+      failure = error;
+    }
+    if (failure) {
+      const message = failure && failure.message ? failure.message : String(failure);
+      const retryAfterLogin = async () => {
+        const login = await this.ensureLoggedIn(ref.oj, { reason: `${label} 登录已失效（${message}），请重新登录` });
+        if (login.browserSubmit) {
+          await this.submitBrowser();
+          return;
+        }
+        if (!login.cookie) return;
+        try {
+          outcome = await runSubmit(login.cookie);
+          failure = null;
+        } catch (error) {
+          failure = error;
+        }
+        if (!failure) return;
+        const again = failure && failure.message ? failure.message : String(failure);
+        this.log(`重新登录后提交仍失败（${label}）：${again}`);
+        const next = await vscode.window.showWarningMessage(`重新登录后提交仍失败：${again}`, '重试', '浏览器提交');
+        if (next === '重试') {
+          failure = null;
+          outcome = null;
+          await this.submitAuto();
+        } else if (next === '浏览器提交') {
+          failure = null;
+          await this.submitBrowser();
+        }
+      };
+      if (this.isAuthFailure(failure, message)) {
+        this.log(`提交到 ${label} 时登录状态失效：${message}`);
+        const pick = await vscode.window.showWarningMessage(`${label} 登录已失效：${message}`, '重新登录并重试', '浏览器提交', '取消');
+        if (pick === '重新登录并重试') {
+          await retryAfterLogin();
+          if (!outcome || failure) return;
+        } else if (pick === '浏览器提交') {
+          await this.submitBrowser();
+          return;
+        } else {
+          return;
+        }
+      } else {
+        this.log(`提交失败（${label}）：${message}`);
+        const action = await vscode.window.showErrorMessage(`提交到 ${label} 失败：${message}`, '重试', '重新登录', '浏览器提交');
+        if (action === '重试') return this.submitAuto();
+        if (action === '重新登录') {
+          const login = await this.ensureLoggedIn(ref.oj, { reason: `提交到 ${label} 失败：${message}` });
+          if (login.cookie) return this.submitAuto();
+          if (login.browserSubmit) await this.submitBrowser();
+          return;
+        }
+        if (action === '浏览器提交') await this.submitBrowser();
+        return;
+      }
     }
     if (!outcome) return;
 

@@ -324,7 +324,10 @@ function problemToken(ref) {
 const LUOGU_LANG = { cpp: 28, c: 2, python: 7, java: 8 };
 const HDU_LANG = { cpp: 1, c: 2, java: 6 };
 const NOWCODER_LANG = {
-  cpp: { id: '2', name: 'ACM Clang18 C++23' },
+  cpp: { id: '2', name: 'C++' },
+  c: { id: '1', name: 'C' },
+  python: { id: '11', name: 'Python 3' },
+  java: { id: '4', name: 'Java' },
 };
 
 // 从页面下拉框中按关键字挑选语言（按优先级从前到后匹配）

@@ -1,10 +1,13 @@
 'use strict';
 
-// 多 OJ 登录接口：用账号密码走各平台登录表单 / API，成功后返回 Cookie 字符串。
+// 多 OJ 登录接口：支持三种方式——
+// 1. 浏览器登录（通解）：打开本机浏览器独立窗口手动登录，自动抓取完整 Cookie（见 browser-login.js）；
+// 2. 账号密码走各平台登录表单 / API（Codeforces / AtCoder / QOJ / HDU / VJudge）；
+// 3. 粘贴浏览器 Cookie。
 // 纯 Node，不依赖 vscode；网络请求可通过 options.requestImpl 注入以便单测。
-// 遇到验证码 / 风控 / SSO（洛谷、牛客等）时抛出 LoginUnsupportedError，由界面引导浏览器登录后保存 Cookie。
+// 遇到验证码 / 风控 / SSO（洛谷、牛客等）时，密码登录抛 LoginUnsupportedError，由界面引导浏览器登录或粘贴 Cookie。
 
-const { smartRequest, formatCookieJar } = require('../utils/http-request');
+const { smartRequest, formatCookieJar, parseCookieString } = require('../utils/http-request');
 
 class LoginUnsupportedError extends Error {
   constructor(message, oj) {
@@ -16,17 +19,66 @@ class LoginUnsupportedError extends Error {
 }
 
 const LOGIN_META = {
-  codeforces: { label: 'Codeforces', mode: 'form', loginUrl: 'https://codeforces.com/enter', hint: '账号为 handle 或注册邮箱' },
-  luogu: { label: '洛谷', mode: 'cookie', loginUrl: 'https://www.luogu.com.cn/auth/login', hint: '洛谷登录有验证码 / 风控，请在浏览器登录后粘贴 Cookie（需含 _uid 与 __client_id）' },
-  atcoder: { label: 'AtCoder', mode: 'form', loginUrl: 'https://atcoder.jp/login', hint: '账号为 AtCoder 用户名' },
-  nowcoder: { label: '牛客', mode: 'cookie', loginUrl: 'https://ac.nowcoder.com/login', hint: '牛客登录有验证码 / 单点登录，请在浏览器登录后粘贴 Cookie' },
-  vjudge: { label: 'VJudge', mode: 'form', loginUrl: 'https://vjudge.net/user/login', hint: '账号为 VJudge 用户名' },
-  qoj: { label: 'QOJ', mode: 'form', loginUrl: 'https://qoj.ac/login', hint: '账号为 QOJ 用户名' },
-  hdu: { label: 'HDU', mode: 'form', loginUrl: 'https://acm.hdu.edu.cn/userloginex.php?action=login', hint: '账号为 HDU 用户名（即学号 / Author ID）' },
+  codeforces: {
+    label: 'Codeforces',
+    mode: 'form',
+    loginUrl: 'https://codeforces.com/enter',
+    browserUrl: 'https://codeforces.com/enter',
+    cookieDomain: 'codeforces.com',
+    hint: '账号为 handle 或注册邮箱（推荐用「浏览器登录」自动获取 Cookie）',
+  },
+  luogu: {
+    label: '洛谷',
+    mode: 'cookie',
+    loginUrl: 'https://www.luogu.com.cn/auth/login',
+    browserUrl: 'https://www.luogu.com.cn/auth/login',
+    cookieDomain: 'luogu.com.cn',
+    hint: '洛谷登录有验证码 / 风控：用「浏览器登录」在独立窗口登录后自动保存完整 Cookie；也可手动粘贴（需含 _uid 与 __client_id）',
+  },
+  atcoder: {
+    label: 'AtCoder',
+    mode: 'form',
+    loginUrl: 'https://atcoder.jp/login',
+    browserUrl: 'https://atcoder.jp/login',
+    cookieDomain: 'atcoder.jp',
+    hint: '账号为 AtCoder 用户名（推荐用「浏览器登录」自动获取 Cookie）',
+  },
+  nowcoder: {
+    label: '牛客',
+    mode: 'cookie',
+    loginUrl: 'https://ac.nowcoder.com/login',
+    browserUrl: 'https://ac.nowcoder.com/login',
+    cookieDomain: 'nowcoder.com',
+    hint: '牛客登录有验证码 / 单点登录：用「浏览器登录」在独立窗口扫码或验证码登录，自动获取含 csrf_token 的完整 Cookie',
+  },
+  vjudge: {
+    label: 'VJudge',
+    mode: 'form',
+    loginUrl: 'https://vjudge.net/',
+    browserUrl: 'https://vjudge.net/',
+    cookieDomain: 'vjudge.net',
+    hint: '账号为 VJudge 用户名（用于抓取需要登录的题面；推荐用「浏览器登录」）',
+  },
+  qoj: {
+    label: 'QOJ',
+    mode: 'form',
+    loginUrl: 'https://qoj.ac/login',
+    browserUrl: 'https://qoj.ac/login',
+    cookieDomain: 'qoj.ac',
+    hint: '账号为 QOJ 用户名（推荐用「浏览器登录」自动获取 Cookie）',
+  },
+  hdu: {
+    label: 'HDU',
+    mode: 'form',
+    loginUrl: 'https://acm.hdu.edu.cn/userloginex.php?action=login',
+    browserUrl: 'https://acm.hdu.edu.cn/userloginex.php?action=login',
+    cookieDomain: 'hdu.edu.cn',
+    hint: '账号为 HDU 用户名（即学号 / Author ID；推荐用「浏览器登录」自动获取 Cookie）',
+  },
 };
 
 function loginMeta(oj) {
-  return LOGIN_META[oj] || { label: oj || 'OJ', mode: 'cookie', loginUrl: '', hint: '请登录后在浏览器复制 Cookie 粘贴保存' };
+  return LOGIN_META[oj] || { label: oj || 'OJ', mode: 'cookie', loginUrl: '', browserUrl: '', cookieDomain: '', hint: '请登录后在浏览器复制 Cookie 粘贴保存' };
 }
 
 function supportsPasswordLogin(oj) {
@@ -270,6 +322,125 @@ async function loginWithPassword(oj, username, password, options = {}) {
   }
 }
 
+// ===== Cookie 登录状态校验（浏览器登录自动识别 / 粘贴 Cookie 校验共用） =====
+
+function isBlockedResponse(res) {
+  const status = Number(res && res.status);
+  const sample = String((res && res.data) || '').slice(0, 6000);
+  if (status === 403 || status === 429 || status === 503) return true;
+  return /<title>\s*(?:just a moment|attention required)/i.test(sample);
+}
+
+/** 解析牛客首页的登录标记与用户 ID。 */
+function parseNowcoderLoginState(html) {
+  const source = String(html || '');
+  const isLoginTrue = /window\.isLogin\s*=\s*true\b/.test(source);
+  const isLoginFalse = /window\.isLogin\s*=\s*false\b/.test(source);
+  const ownerMatch =
+    /window\.globalInfo\.ownerId["']?\s*[:=]\s*["']([1-9]\d{0,11})["']/.exec(source) ||
+    /\bownerId["']?\s*:\s*["']([1-9]\d{0,11})["']/.exec(source);
+  return {
+    isLogin: isLoginTrue ? true : isLoginFalse ? false : null,
+    ownerId: ownerMatch ? ownerMatch[1] : '',
+  };
+}
+
+function parseHduUsernameFromHome(html) {
+  const m = /userstatus\.php\?user=([^"'&\s<>]+)/i.exec(String(html || ''));
+  if (!m) return '';
+  try {
+    return decodeURIComponent(m[1]);
+  } catch (_) {
+    return m[1];
+  }
+}
+
+/**
+ * 用给定 Cookie 请求各 OJ 的「需要登录」页面，判断 Cookie 是否真的处于登录状态。
+ * @param {string} oj
+ * @param {string} cookie
+ * @param {{ requestImpl?: Function }} [options]
+ * @returns {Promise<{ ok: boolean|null, username?: string, ownerId?: string, message?: string }>}
+ *   ok=true 已登录；ok=false 未登录 / 已过期；ok=null 被风控拦截或无法判定（调用方可改用页面 URL 等启发式）
+ */
+async function verifyLogin(oj, cookie, options = {}) {
+  const requestImpl = options.requestImpl || smartRequest;
+  const cookies = parseCookieString(String(cookie || ''));
+  if (!cookie || !Object.keys(cookies).length) return { ok: false, message: 'Cookie 为空' };
+  const get = (url, extra = {}) =>
+    requestImpl(url, { cookies: Object.assign({}, cookies), accept: 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs: 12000, ...extra });
+  try {
+    switch (oj) {
+      case 'nowcoder': {
+        const res = await get('https://ac.nowcoder.com/');
+        if (isBlockedResponse(res)) return { ok: null, message: '牛客风控拦截，暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: false, message: `HTTP ${res.status}` };
+        const state = parseNowcoderLoginState(res.data);
+        if (state.isLogin === false) return { ok: false, message: '牛客未登录或登录已过期' };
+        if (state.isLogin === true || state.ownerId) return { ok: true, ownerId: state.ownerId, username: '', message: '牛客已登录' };
+        return { ok: null, message: '未能识别牛客登录状态' };
+      }
+      case 'codeforces': {
+        const res = await get('https://codeforces.com/enter');
+        if (isBlockedResponse(res)) return { ok: null, message: 'Codeforces 风控拦截（403），暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: null, message: `HTTP ${res.status}` };
+        if (/handleOrEmail/i.test(res.data) && /type=["']password["']/i.test(res.data)) {
+          return { ok: false, message: 'Codeforces 未登录或登录已过期' };
+        }
+        return { ok: true, message: 'Codeforces 已登录' };
+      }
+      case 'atcoder': {
+        const res = await get('https://atcoder.jp/settings');
+        if (isBlockedResponse(res)) return { ok: null, message: 'AtCoder 风控拦截，暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: false, message: `HTTP ${res.status}` };
+        if (/\/login(?:[?#]|$)/i.test(String(res.url || '')) || (/name=["']username["']/i.test(res.data) && /type=["']password["']/i.test(res.data))) {
+          return { ok: false, message: 'AtCoder 未登录或登录已过期' };
+        }
+        return { ok: true, message: 'AtCoder 已登录' };
+      }
+      case 'luogu': {
+        const res = await get('https://www.luogu.com.cn/user/setting');
+        if (isBlockedResponse(res)) return { ok: null, message: '洛谷风控拦截，暂时无法校验登录状态' };
+        if (res.status === 401 || res.status === 403 || /\/auth\/login/i.test(String(res.url || ''))) {
+          return { ok: false, message: '洛谷未登录或登录已过期' };
+        }
+        if (res.status === 200) return { ok: true, message: '洛谷已登录' };
+        return { ok: null, message: `HTTP ${res.status}` };
+      }
+      case 'qoj': {
+        const res = await get('https://qoj.ac/');
+        if (isBlockedResponse(res)) return { ok: null, message: 'QOJ 风控拦截（403），暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: null, message: `HTTP ${res.status}` };
+        if (/\/logout\b/i.test(res.data)) return { ok: true, message: 'QOJ 已登录' };
+        if (/href=["']\/login\b/i.test(res.data)) return { ok: false, message: 'QOJ 未登录或登录已过期' };
+        return { ok: null, message: '未能识别 QOJ 登录状态' };
+      }
+      case 'hdu': {
+        const res = await get('https://acm.hdu.edu.cn/');
+        if (isBlockedResponse(res)) return { ok: null, message: 'HDU 风控拦截，暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: null, message: `HTTP ${res.status}` };
+        const username = parseHduUsernameFromHome(res.data);
+        if (username) return { ok: true, username, message: 'HDU 已登录：' + username };
+        if (/action=["']?logout|Sign Out|Log Out/i.test(res.data)) return { ok: true, username: '', message: 'HDU 已登录' };
+        if (/userloginex\.php\?action=login|Sign In/i.test(res.data)) return { ok: false, message: 'HDU 未登录或登录已过期' };
+        return { ok: null, message: '未能识别 HDU 登录状态' };
+      }
+      case 'vjudge': {
+        const res = await get('https://vjudge.net/');
+        if (isBlockedResponse(res)) return { ok: null, message: 'VJudge 风控拦截，暂时无法校验登录状态' };
+        if (res.status !== 200) return { ok: null, message: `HTTP ${res.status}` };
+        if (/class=["'][^"']*nav-link login/i.test(res.data)) return { ok: false, message: 'VJudge 未登录或登录已过期' };
+        if (/logout/i.test(res.data)) return { ok: true, message: 'VJudge 已登录' };
+        return { ok: null, message: '未能识别 VJudge 登录状态' };
+      }
+      default:
+        return { ok: null, message: '该平台暂不支持登录状态校验' };
+    }
+  } catch (error) {
+    return { ok: null, message: '校验请求失败：' + (error && error.message ? error.message : String(error)) };
+  }
+}
+
 module.exports = {
   LOGIN_META,
   LOGIN_HANDLERS,
@@ -277,6 +448,8 @@ module.exports = {
   loginMeta,
   supportsPasswordLogin,
   loginWithPassword,
+  verifyLogin,
+  parseNowcoderLoginState,
   extractHiddenInputs,
   extractFormAction,
   looksLikeChallenge,

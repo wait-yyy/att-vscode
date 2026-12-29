@@ -207,13 +207,32 @@
     updateDirtyUi();
   }
 
+  let fieldTypeCache = null;
+
+  function fieldTypeOf(key) {
+    if (!fieldTypeCache) {
+      fieldTypeCache = {};
+      const schema = Array.isArray(window.ATTSettingsSchema) ? window.ATTSettingsSchema : [];
+      schema.forEach((section) => {
+        (section.fields || []).forEach((field) => {
+          if (field && field.key) fieldTypeCache[field.key] = field.type;
+        });
+      });
+    }
+    return fieldTypeCache[key] || '';
+  }
+
   function readFieldValue(input) {
     if (input.type === 'checkbox') return input.checked;
     if (input.dataset.list) return input.value;
     const key = input.dataset.key || '';
-    if (/\.(fontSize|codeFontSize|lineHeight|contentMaxWidth|temperature|stackSizeMb|port|pollTimeoutSec|pollIntervalSec|languageId)$/.test(key)) {
-      const n = Number(input.value);
-      return Number.isFinite(n) ? n : input.value;
+    const type = fieldTypeOf(key);
+    const numeric = type === 'number' || (!type && /\.(fontSize|codeFontSize|lineHeight|contentMaxWidth|temperature|stackSizeMb|port|pollTimeoutSec|pollIntervalSec|timeoutSec|languageId)$/.test(key));
+    if (numeric) {
+      const raw = input.value;
+      if (raw === '' || raw == null) return raw;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : raw;
     }
     return input.value;
   }

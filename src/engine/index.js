@@ -17,6 +17,7 @@ const testCases = require('./services/test-cases');
 const ojCrawlers = require('./services/oj-crawlers');
 const ojSubmit = require('./services/oj-submit');
 const ojLogin = require('./services/oj-login');
+const browserLogin = require('./services/browser-login');
 const { createTranslator } = require('./services/translator');
 
 const translator = createTranslator();
@@ -31,6 +32,7 @@ module.exports = {
   ojCrawlers,
   ojSubmit,
   ojLogin,
+  browserLogin,
   translator,
   createTranslator,
 };

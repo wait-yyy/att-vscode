@@ -78,8 +78,14 @@
   - 显示当前题目、语言、OJ 与最近一次运行的结果摘要（verdict 徽标、通过 / 总数或单测编号）。
   - 每张测试卡片可编辑输入与期望输出（防抖 450ms 自动保存到 `tests.json`，有「未保存」提示），带单测运行、删除按钮与 PASS / WA / TLE / RE 徽标及耗时。
   - 「运行全部」（或 `Ctrl+Enter`）、「添加」测试；运行中显示进度条；底部可「查看完整结果与输出」（跳回面板结果标签页）。
+  - **「提交代码」按钮**：工具栏直接提交当前题——支持自动提交的平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU）提交并轮询判题结果，无 Cookie 或登录失效时会弹出登录方式选择（浏览器登录 / 浏览器提交等）；VJudge 自动改为「浏览器提交」（复制代码并打开提交页）；运行或提交中按钮显示进度并禁用。
   - 「在面板中查看题面」按钮；未打开题目时给出「打开题目 / 爬取题目」引导。
   - `att.tests.autoRunOnSave`（默认关闭）：保存当前题目源文件时自动运行全部测试。
+- **登录与提交通解（浏览器登录）**——牛客、洛谷等有验证码 / 扫码 / SSO、无法用账号密码接口登录的站点也能自动交题：
+  - **浏览器登录（推荐）**：命令「ATT: 浏览器登录 OJ（自动获取 Cookie）」（`att.login.browser`）或账号管理首项。用本机 Edge / Chrome 以**独立配置目录**打开登录窗口，你按平时的方式完成密码 / 验证码 / 扫码 / 第三方登录；扩展通过 Chrome DevTools Protocol 读取该窗口的**完整 Cookie（含 HttpOnly 的 `csrf_token` 等）**，再用各 OJ 的校验接口确认已登录后保存到 SecretStorage。不破解验证码、不读取你日常浏览器的数据。
+  - **登录态校验**：账号管理里「粘贴浏览器 Cookie」或浏览器登录成功后都会调用 `verifyLogin` 实际请求站点确认有效；被风控拦截无法判定时，结合浏览器页面是否已离开登录页做兜底判断。
+  - **提交失败不再卡死**：提交缺少 Cookie 时弹出统一的登录选择（浏览器登录 / 账号密码（支持的平台）/ 粘贴 Cookie / 浏览器提交跳过登录）；提交或轮询中检测到登录失效（`auth` 错误或「登录已失效 / 未登录 / csrf_token」等提示）会引导「重新登录并重试」；其它失败给出「重试 / 重新登录 / 浏览器提交」；所有失败路径都能回到可用状态，不会再出现「登录失败后无路可走」。
+  - **牛客交题升级**：改用牛客新版判题接口（`gw-c` 换 access token → `victorinox` 提交 / 轮询），支持 C / C++ / Python 3 / Java；旧接口保留为轮询回退；判题结果文本支持中文（答案正确 / 答案错误 / 运行超时等）。
 - **运行全部 / 运行单个**：`Ctrl+Alt+R`（macOS `Cmd+Alt+R`）、测试侧边栏的「运行全部」与卡片「运行」、面板主按钮、编辑器 CodeLens「运行测试(n)」。
 - **仅编译**：编译错误以**问题面板诊断 + 编辑器波浪线**定位（GCC / clang 风格、`javac`、Python Traceback 均支持）。
 - **结果标签页**：AC / WA / TLE / RE / CE 徽标、每测试点耗时、期望与实际输出并排 diff 提示、标准错误与超时信息、折叠/展开。
@@ -118,7 +124,7 @@
 
 ### 7. 设置面板
 
-命令「ATT: 打开 ATT 设置面板」（`att.settings.open`，或题库视图标题栏的齿轮图标），集中管理全部 43 项设置，schema 驱动、重新整理为 11 个分区（顶栏显示版本号与 Companion 状态，提供 `settings.json` 快捷打开、恢复默认、「保存设置」`Ctrl+S` 与「未保存」提示）：
+命令「ATT: 打开 ATT 设置面板」（`att.settings.open`，或题库视图标题栏的齿轮图标），集中管理全部 45 项设置，schema 驱动、重新整理为 11 个分区（顶栏显示版本号与 Companion 状态，提供 `settings.json` 快捷打开、恢复默认、「保存设置」`Ctrl+S` 与「未保存」提示）：
 
 - **外观与文字颜色**：文字风格、自定义正文 / 次要文字 / 强调色、字号、代码字号、行高、内容最大宽度 —— 修改即实时预览。
 - **面板与文件**：题面与代码左右布局（代码左 / 题面左 / 同标签组 + 一键循环切换）、打开题目自动显示面板、独立文件模式开关。
@@ -129,7 +135,7 @@
 - **Companion 接收器**：自动开启、端口、收到题目后自动打开。
 - **AI 助手**：协议、Base URL、模型、温度、API Key 与连接测试。
 - **口胡通道**：默认生成语言、打开口胡通道按钮。
-- **提交与账号**：提交轮询超时与间隔、HDU 用户名、自动登录、记住密码、cph-submit 语言 ID；下方列出每个 OJ 已保存的账号（当前账号、是否有 Cookie、是否有密码）与登录 / 账号管理入口。
+- **提交与账号**：提交轮询超时与间隔、HDU 用户名、自动登录、记住密码、浏览器登录等待超时与浏览器路径（留空自动查找 Edge / Chrome / Chromium）、cph-submit 语言 ID；下方列出每个 OJ 已保存的账号（当前账号、是否有 Cookie、是否有密码）与登录 / 账号管理入口。
 - **状态栏与数据**：状态栏显示开关、打开做题目录（并显示 `.att` 数据目录）、刷新题库。
 
 ### 8. 编辑器集成
@@ -142,7 +148,7 @@
 
 ## 快速开始
 
-1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.1.1.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
+1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.2.0.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
 2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
 3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板；写代码后按 `Ctrl+Alt+R` 运行测试，测试点在左侧「测试」侧边栏里编辑与运行。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
@@ -169,12 +175,13 @@
 | ATT: 打开测试侧边栏（编辑 / 运行测试） | 打开并聚焦侧边栏「测试」视图 | |
 | ATT: 打开口胡通道（口述思路生成代码） | 打开独立的口胡通道面板 | |
 | ATT: 打开 ATT 设置面板 | 集中设置界面、文字颜色、AI、编译、爬取、提交与账号 | |
-| ATT: 提交到 OJ（Cookie 自动提交并查判题结果） | 用已保存的 Cookie（或账号自动登录）提交当前题并自动轮询判题结果 | `Ctrl+Alt+Enter` / `Cmd+Alt+Enter` |
+| ATT: 提交到 OJ（Cookie 自动提交并查判题结果） | 用已保存的 Cookie 提交当前题并轮询判题结果；未登录或登录失效时弹出登录选择 / 重新登录并重试（也可在测试侧边栏点「提交代码」） | `Ctrl+Alt+Enter` / `Cmd+Alt+Enter` |
 | ATT: CPH 提交（cph-submit 浏览器扩展） | 通过 cph-submit 提交当前题到 Codeforces | |
-| ATT: 浏览器提交（复制代码并打开提交页） | 复制代码并打开对应 OJ 提交页（不支持自动提交的平台自动回退） | |
-| ATT: 设置 / 管理 OJ 登录 Cookie | 按 OJ 管理账号：账号密码登录、粘贴 Cookie、切换 / 删除已保存账号 | |
+| ATT: 浏览器提交（复制代码并打开提交页） | 复制代码并打开对应 OJ 提交页（不支持自动提交或想手动提交时使用） | |
+| ATT: 浏览器登录 OJ（自动获取 Cookie） | 打开独立浏览器窗口完成登录（扫码 / 验证码 / 密码均可），自动抓取完整 Cookie 并校验保存（全平台通解） | |
+| ATT: 设置 / 管理 OJ 登录 Cookie | 按 OJ 管理账号：浏览器登录、账号密码登录、粘贴 Cookie、切换 / 删除已保存账号 | |
 | ATT: 账号与登录管理（多 OJ 账号） | 先选 OJ 再进入账号管理 | |
-| ATT: 登录 OJ 账号（账号密码 / Cookie） | 直接进入某个 OJ 的登录流程 | |
+| ATT: 登录 OJ 账号（浏览器登录 / 账号密码 / Cookie） | 直接进入某个 OJ 的登录流程 | |
 | ATT: AI 提示 | 分级提示（方向 / 步骤 / 伪代码） | `Ctrl+Alt+H` / `Cmd+Alt+H` |
 | ATT: AI 找错 / 问 AI / AI 题解 / AI 翻译 / AI 造测试数据 | 见上文「AI 助手」 | |
 | ATT: 口胡生成代码…（打开口胡通道） | 打开口胡通道面板（旧入口保留） | |
@@ -191,7 +198,7 @@
 
 ## 设置项
 
-全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 43 项设置：
+全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 45 项设置：
 
 ### 外观与文字颜色（`att.ui.*`）
 
@@ -284,6 +291,8 @@
 | `att.submit.hduUsername` | 空 | HDU 用户名（HDU 状态页按用户名查询提交记录） |
 | `att.submit.autoLogin` | `true` | 没有 Cookie 时用当前保存账号的账号密码自动登录后提交 |
 | `att.account.rememberPassword` | `true` | 保存账号时记住密码（用于自动登录）；关闭后仅保存 Cookie |
+| `att.login.timeoutSec` | `300` | 浏览器登录等待超时（秒，最小 30）：等待在独立浏览器窗口完成登录的最长时间 |
+| `att.login.browserPath` | 空 | 浏览器登录使用的浏览器可执行文件路径；留空自动查找系统 Edge / Chrome / Chromium |
 | `att.cphSubmit.languageId` | `54` | CPH 提交使用的 Codeforces 语言 ID |
 
 ### 状态栏与数据
@@ -300,6 +309,7 @@
 - **没有打开工作区**：使用 VS Code 的扩展全局存储目录（`globalStorageUri/library`）。
 - **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`（无题面的普通源文件也同样使用 `<文件名>.att-tests.json` 保存测试）；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
 - AI API Key、各 OJ 登录 Cookie 与保存的 OJ 账号（用户名 / 密码 / Cookie）均存于 VS Code SecretStorage；不会写入设置文件、题面或仓库（设置面板只展示账号备注名与是否有 Cookie / 密码）。
+- 浏览器登录使用扩展全局存储目录下独立的浏览器配置目录（`browser-login-profile`）启动本机 Edge / Chrome，只读取该独立窗口的 Cookie；不读取、不修改你日常使用的浏览器配置，登录完成后窗口自动关闭。
 - 口胡历史记录（最多 20 条）保存在扩展全局存储 `att.kouhu.history`。
 - 所有渲染资源（KaTeX、markdown-it 等）均为本地文件，题面不会向外部发起资源请求。爬虫与 AI 仅访问你填写的 OJ 站点和 AI 接口。
 
@@ -309,11 +319,11 @@
 
 - 不内置题库，也不提供 att-web 的本地离线判题 / 写 testdata 能力；这里只做 CPH 式样例自测与输出对比。
 - 输出对比不忽略行内空白差异、不做浮点容差；交互题不支持本地交互判题（`interactive` 字段仅做标记与展示）。
-- 爬虫支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge；VJudge 会自动回源原站抓取题面与样例（仅支持可映射到 CodeForces / AtCoder / HDU / QOJ 的题号），自动提交不可用，请用「浏览器提交」；QOJ 部分题目题面为 PDF 时只给出下载链接；牛客自动提交目前仅映射 C++（ACM Clang18 C++23），且部分题目无权限抓取。
+- 爬虫支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge；VJudge 会自动回源原站抓取题面与样例（仅支持可映射到 CodeForces / AtCoder / HDU / QOJ 的题号），自动提交不可用，请用「浏览器提交」；QOJ 部分题目题面为 PDF 时只给出下载链接；牛客自动提交支持 C / C++ / Python 3 / Java（新版判题接口），且部分题目无权限抓取。
 - 题面自动翻译优先调用 AI，未配置 AI 或 AI 失败时走免费翻译；免费引擎可能因 OJ / 翻译服务限流或改版失效，此时在面板「AI 助手」中翻译题面或配置 AI Key 即可。
-- 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时请重新登录 / 粘贴 Cookie，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
-- 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器 Cookie）；洛谷、牛客不支持表单登录，请在浏览器登录后粘贴 Cookie。
-- 自动提交缺少 Cookie 时会按平台提供「账号密码登录 / 粘贴 Cookie / 浏览器提交」选项；`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录。
+- 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时优先用「浏览器登录」重新获取完整 Cookie 并重试，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
+- 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口。
+- 自动提交缺少 Cookie 时会统一弹出登录方式选择（浏览器登录 / 账号密码 / 粘贴 Cookie / 浏览器提交）；提交或轮询中遇到登录失效会提示「重新登录并重试」，其它失败可「重试 / 重新登录 / 浏览器提交」。测试侧边栏工具栏也有「提交代码」按钮。`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录（浏览器登录 / 校验成功时会自动填入）。
 - 提示：样例解析已尽可能覆盖各 OJ 的多组样例与换行格式，但若某 OJ 改版导致样例缺失，可在测试侧边栏手动补充，或使用「重新抓取当前题面」。
 - 需要本机安装对应编译器/解释器；Java 需要 `javac` 与 `java` 均在 `PATH`。
 - 扩展激活时会启动本地 HTTP 接收器（默认仅绑定 `127.0.0.1:27121`），如与其他使用 27121 端口的工具（如 CPH 本体）冲突，请只保留其一或修改 `att.companion.port`。
@@ -325,15 +335,15 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（90 个用例：核心判题、多 OJ 爬虫与样例、登录接口、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（120 个用例：核心判题、多 OJ 爬虫与样例、登录接口与浏览器登录、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）
 ```
 
 - 调试：用 VS Code 打开本项目，按 `F5`（见 `.vscode/launch.json`）启动 Extension Development Host，然后在新窗口中执行「Developer: Reload Window」之前可先打开一个测试工作区。
-- 目录：`src/extension.js`（激活入口）、`src/context.js`（核心编排）、`src/panel.js` + `media/`（题目面板）、`src/tests-view.js` + `media/tests-view.js`（测试侧边栏）、`src/kouhu-panel.js` + `media/kouhu.js`（口胡通道）、`src/settings-panel.js` + `media/settings.js` + `src/settings-schema.js`（设置面板）、`src/ui-theme.js`（文字颜色与排版变量）、`src/core/*`（纯逻辑、可单测）、`src/engine/*`（判题 / 爬虫 / AI / 口胡 / OJ 登录 `oj-login.js`）、`resources/kouhu/SKILL.md`（口胡规则）。
-- 界面冒烟（开发期，不进 VSIX）：`node .temp/gen-ui-demo.js && node .temp/ui-smoke.js`（用本机 Edge 无头模式跑 43 项交互断言）。
+- 目录：`src/extension.js`（激活入口）、`src/context.js`（核心编排）、`src/panel.js` + `media/`（题目面板）、`src/tests-view.js` + `media/tests-view.js`（测试侧边栏）、`src/kouhu-panel.js` + `media/kouhu.js`（口胡通道）、`src/settings-panel.js` + `media/settings.js` + `src/settings-schema.js`（设置面板）、`src/ui-theme.js`（文字颜色与排版变量）、`src/core/*`（纯逻辑、可单测）、`src/engine/*`（判题 / 爬虫 / AI / 口胡 / OJ 登录 `oj-login.js` / 浏览器登录 `browser-login.js`）、`resources/kouhu/SKILL.md`（口胡规则）。
+- 界面冒烟（开发期，不进 VSIX）：`node .temp/gen-ui-demo.js && node .temp/ui-smoke.js`（用本机 Edge 无头模式跑 45 项交互断言）。
 - 详细文档：架构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，CPH 功能对照见 [`docs/CPH-PARITY.md`](docs/CPH-PARITY.md)，版本与发布流程见 [`RELEASING.md`](RELEASING.md) 与 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
 ---

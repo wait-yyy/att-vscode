@@ -142,6 +142,16 @@ function submitSettings() {
   };
 }
 
+/** 浏览器登录（通解）相关设置：自定义浏览器路径与等待登录超时。 */
+function loginSettings() {
+  const c = cfg();
+  const timeout = Number(c.get('login.timeoutSec', 300));
+  return {
+    browserPath: String(c.get('login.browserPath', '') || '').trim(),
+    timeoutSec: Number.isFinite(timeout) && timeout > 0 ? Math.max(30, Math.round(timeout)) : 300,
+  };
+}
+
 // ===== 界面 / 行为设置 =====
 
 function toNumberInRange(value, fallback, min, max) {
@@ -371,6 +381,7 @@ module.exports = {
   problemsSettings,
   cphSubmitLanguageId,
   submitSettings,
+  loginSettings,
   uiSettings,
   crawlSettings,
   accountSettings,

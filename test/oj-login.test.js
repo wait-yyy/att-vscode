@@ -204,3 +204,128 @@ test('账号或密码为空时直接报错', async () => {
   await assert.rejects(() => ojLogin.loginWithPassword('atcoder', '', 'pw', { requestImpl: async () => ({}) }), /请填写账号与密码/);
   await assert.rejects(() => ojLogin.loginWithPassword('atcoder', 'u', '', { requestImpl: async () => ({}) }), /请填写账号与密码/);
 });
+
+// ===== verifyLogin：浏览器登录 / 粘贴 Cookie 后的登录态校验 =====
+
+test('verifyLogin：空 Cookie 直接判定未登录', async () => {
+  const res = await ojLogin.verifyLogin('atcoder', '');
+  assert.equal(res.ok, false);
+  assert.match(res.message, /Cookie 为空/);
+});
+
+test('verifyLogin：牛客 登录成功 / 未登录 / 风控', async () => {
+  const ok = await ojLogin.verifyLogin('nowcoder', 'csrf_token=a; NOWCODERUID=1', {
+    requestImpl: makeRequest({
+      'GET https://ac.nowcoder.com/': () => ({
+        data: '<script>window.isLogin = true; window.globalInfo.ownerId = "123456";</script>',
+      }),
+    }),
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.ownerId, '123456');
+
+  const out = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+    requestImpl: makeRequest({ 'GET https://ac.nowcoder.com/': () => ({ data: '<script>window.isLogin = false;</script>' }) }),
+  });
+  assert.equal(out.ok, false);
+  assert.match(out.message, /未登录|过期/);
+
+  const blocked = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+    requestImpl: makeRequest({ 'GET https://ac.nowcoder.com/': () => ({ status: 403, data: '<title>Just a moment...</title>' }) }),
+  });
+  assert.equal(blocked.ok, null);
+});
+
+test('verifyLogin：Codeforces 登录页 / 已登录 / Cloudflare 风控', async () => {
+  const out = await ojLogin.verifyLogin('codeforces', 'JSESSIONID=abc', {
+    requestImpl: makeRequest({ 'GET https://codeforces.com/enter': () => ({ data: CF_ENTER_HTML }) }),
+  });
+  assert.equal(out.ok, false);
+
+  const ok = await ojLogin.verifyLogin('codeforces', 'JSESSIONID=abc', {
+    requestImpl: makeRequest({
+      'GET https://codeforces.com/enter': () => ({ url: 'https://codeforces.com/', data: '<a href="/logout">Logout</a>' }),
+    }),
+  });
+  assert.equal(ok.ok, true);
+
+  const blocked = await ojLogin.verifyLogin('codeforces', 'JSESSIONID=abc', {
+    requestImpl: makeRequest({ 'GET https://codeforces.com/enter': () => ({ status: 403, data: '<title>Just a moment...</title>' }) }),
+  });
+  assert.equal(blocked.ok, null);
+});
+
+test('verifyLogin：AtCoder 重定向到登录页判定失效', async () => {
+  const out = await ojLogin.verifyLogin('atcoder', 'REVEL_SESSION=x', {
+    requestImpl: makeRequest({
+      'GET https://atcoder.jp/settings': () => ({ url: 'https://atcoder.jp/login?continue=https%3A%2F%2Fatcoder.jp%2Fsettings', data: '' }),
+    }),
+  });
+  assert.equal(out.ok, false);
+
+  const ok = await ojLogin.verifyLogin('atcoder', 'REVEL_SESSION=x', {
+    requestImpl: makeRequest({ 'GET https://atcoder.jp/settings': () => ({ url: 'https://atcoder.jp/settings', data: '<h1>Settings</h1>' }) }),
+  });
+  assert.equal(ok.ok, true);
+});
+
+test('verifyLogin：洛谷 401 / 200，QOJ 登录链接 / 登出链接', async () => {
+  const lgOut = await ojLogin.verifyLogin('luogu', '_uid=1; __client_id=x', {
+    requestImpl: makeRequest({ 'GET https://www.luogu.com.cn/user/setting': () => ({ status: 401, data: '' }) }),
+  });
+  assert.equal(lgOut.ok, false);
+  const lgOk = await ojLogin.verifyLogin('luogu', '_uid=1; __client_id=x', {
+    requestImpl: makeRequest({ 'GET https://www.luogu.com.cn/user/setting': () => ({ status: 200, data: 'settings' }) }),
+  });
+  assert.equal(lgOk.ok, true);
+
+  const qojOut = await ojLogin.verifyLogin('qoj', '__Host-UOJSESSID=x', {
+    requestImpl: makeRequest({ 'GET https://qoj.ac/': () => ({ data: '<a href="/login">Login</a>' }) }),
+  });
+  assert.equal(qojOut.ok, false);
+  const qojOk = await ojLogin.verifyLogin('qoj', '__Host-UOJSESSID=x', {
+    requestImpl: makeRequest({ 'GET https://qoj.ac/': () => ({ data: '<a href="/logout">Logout</a>' }) }),
+  });
+  assert.equal(qojOk.ok, true);
+  const qojBlocked = await ojLogin.verifyLogin('qoj', '__Host-UOJSESSID=x', {
+    requestImpl: makeRequest({ 'GET https://qoj.ac/': () => ({ status: 403, data: '' }) }),
+  });
+  assert.equal(qojBlocked.ok, null);
+});
+
+test('verifyLogin：HDU 解析用户名，VJudge 检测登录链接', async () => {
+  const hduOk = await ojLogin.verifyLogin('hdu', 'PHPSESSID=x', {
+    requestImpl: makeRequest({
+      'GET https://acm.hdu.edu.cn/': () => ({ data: '<a href="userstatus.php?user=alice">alice</a>' }),
+    }),
+  });
+  assert.equal(hduOk.ok, true);
+  assert.equal(hduOk.username, 'alice');
+
+  const hduOut = await ojLogin.verifyLogin('hdu', 'PHPSESSID=x', {
+    requestImpl: makeRequest({
+      'GET https://acm.hdu.edu.cn/': () => ({ data: '<a href="userloginex.php?action=login">Sign In</a>' }),
+    }),
+  });
+  assert.equal(hduOut.ok, false);
+
+  const vjOut = await ojLogin.verifyLogin('vjudge', 'JSESSIONID=x', {
+    requestImpl: makeRequest({
+      'GET https://vjudge.net/': () => ({ data: '<a class="nav-link login" href="/login">Login</a>' }),
+    }),
+  });
+  assert.equal(vjOut.ok, false);
+  const vjOk = await ojLogin.verifyLogin('vjudge', 'JSESSIONID=x', {
+    requestImpl: makeRequest({ 'GET https://vjudge.net/': () => ({ data: '<a href="/user/logout">Logout</a>' }) }),
+  });
+  assert.equal(vjOk.ok, true);
+});
+
+test('parseNowcoderLoginState 解析登录标记与 ownerId', () => {
+  assert.deepEqual(ojLogin.parseNowcoderLoginState('<script>window.isLogin = true; window.globalInfo.ownerId = "456789";</script>'), {
+    isLogin: true,
+    ownerId: '456789',
+  });
+  assert.deepEqual(ojLogin.parseNowcoderLoginState('<script>window.isLogin = false;</script>'), { isLogin: false, ownerId: '' });
+  assert.deepEqual(ojLogin.parseNowcoderLoginState('<html></html>'), { isLogin: null, ownerId: '' });
+});

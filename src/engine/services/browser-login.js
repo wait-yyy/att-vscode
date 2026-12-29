@@ -1,0 +1,437 @@
+'use strict';
+
+// 浏览器登录「通解」：用本机 Edge / Chrome / Chromium 打开独立登录窗口（专用配置目录），
+// 由用户手动完成密码 / 验证码 / 扫码 / SSO 登录；再通过 Chrome DevTools Protocol 读取该窗口的
+// 全部 Cookie（包括 HttpOnly 的会话与 csrf_token），交给各 OJ 的校验函数确认后保存。
+// 纯 Node，不依赖 vscode；仅使用本机已安装的浏览器，不破解验证码、不绕过站点验证。
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const WebSocket = require('ws');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ===== 浏览器定位 =====
+
+/** 各平台常见 Chromium 内核浏览器安装路径（按优先级）。 */
+function browserCandidates(platform = process.platform, env = process.env) {
+  const list = [];
+  if (platform === 'win32') {
+    const roots = [env['PROGRAMFILES(X86)'], env.PROGRAMFILES, env.LOCALAPPDATA].filter(Boolean);
+    for (const root of roots) {
+      list.push(path.join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+      list.push(path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+      list.push(path.join(root, 'Chromium', 'Application', 'chrome.exe'));
+    }
+  } else if (platform === 'darwin') {
+    list.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+    list.push('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
+    list.push('/Applications/Chromium.app/Contents/MacOS/Chromium');
+    list.push('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser');
+  } else {
+    list.push(
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/usr/bin/microsoft-edge',
+      '/snap/bin/chromium',
+    );
+  }
+  return [...new Set(list)];
+}
+
+/** 找到可用的浏览器可执行文件；可以用设置 att.login.browserPath 覆盖。 */
+function findBrowserExecutable(options = {}) {
+  const fsImpl = options.fsImpl || fs;
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const exists = (file) => {
+    try {
+      return !!file && fsImpl.existsSync(file);
+    } catch (_) {
+      return false;
+    }
+  };
+  const custom = String(options.browserPath || '').trim();
+  if (custom && exists(custom)) return custom;
+  for (const candidate of browserCandidates(platform, env)) {
+    if (exists(candidate)) return candidate;
+  }
+  return '';
+}
+
+// ===== Cookie 处理 =====
+
+/** 解析 `<profile>/DevToolsActivePort`：第一行端口，第二行浏览器 WebSocket 路径。 */
+function parseDevToolsActivePort(text) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const port = Number(lines[0]);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  return { port, wsPath: lines[1] || '' };
+}
+
+function normalizeDomain(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^\.+/, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+}
+
+/** Cookie 的 domain 是否适用于目标域名（含子域 / 父域双向匹配）。 */
+function domainMatches(cookieDomain, targetDomain) {
+  const d = normalizeDomain(cookieDomain);
+  const t = normalizeDomain(targetDomain);
+  if (!d || !t) return false;
+  return d === t || d.endsWith('.' + t) || t.endsWith('.' + d);
+}
+
+/**
+ * 从 CDP 返回的 Cookie 列表中筛出目标域名可用的项（去掉过期 / 空值，同名取更具体的一个）。
+ * @returns {{ name: string, value: string }[]}
+ */
+function cookiesForDomain(cookies, domain, nowMs = Date.now()) {
+  const list = Array.isArray(cookies) ? cookies : [];
+  const byName = new Map();
+  for (const cookie of list) {
+    if (!cookie || !cookie.name) continue;
+    const expires = Number(cookie.expires);
+    if (Number.isFinite(expires) && expires > 0 && expires * 1000 <= nowMs) continue;
+    if (!domainMatches(cookie.domain, domain)) continue;
+    const value = cookie.value == null ? '' : String(cookie.value);
+    if (!value) continue;
+    const score = normalizeDomain(cookie.domain).length * 1000 + String(cookie.path || '/').length;
+    const prev = byName.get(cookie.name);
+    if (!prev || score >= prev.score) byName.set(cookie.name, { name: cookie.name, value, score });
+  }
+  return [...byName.values()].map(({ name, value }) => ({ name, value }));
+}
+
+/** 生成 `Cookie` 请求头值（`name=value; name2=value2`）。 */
+function formatCookieHeader(cookies, domain, nowMs = Date.now()) {
+  return cookiesForDomain(cookies, domain, nowMs)
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
+    .join('; ');
+}
+
+// ===== CDP 连接 =====
+
+class CdpConnection {
+  constructor(wsUrl, options = {}) {
+    this.wsUrl = wsUrl;
+    this.timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.closed = false;
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      let ws;
+      try {
+        ws = new WebSocket(this.wsUrl, { perMessageDeflate: false, handshakeTimeout: this.timeoutMs });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      this.ws = ws;
+      const timer = setTimeout(() => {
+        try {
+          ws.terminate();
+        } catch (_) {}
+        reject(new Error('连接浏览器调试端口超时'));
+      }, this.timeoutMs);
+      ws.once('open', () => {
+        clearTimeout(timer);
+        resolve(this);
+      });
+      ws.once('error', (error) => {
+        clearTimeout(timer);
+        reject(new Error('无法连接浏览器调试端口：' + (error && error.message ? error.message : error)));
+      });
+      ws.on('message', (raw) => {
+        let message;
+        try {
+          message = JSON.parse(String(raw));
+        } catch (_) {
+          return;
+        }
+        if (!message || !message.id || !this.pending.has(message.id)) return;
+        const entry = this.pending.get(message.id);
+        this.pending.delete(message.id);
+        if (message.error) entry.reject(new Error(message.error.message || JSON.stringify(message.error)));
+        else entry.resolve(message.result);
+      });
+      ws.on('close', () => {
+        this.closed = true;
+        for (const entry of this.pending.values()) entry.reject(new Error('浏览器已关闭'));
+        this.pending.clear();
+      });
+    });
+  }
+
+  send(method, params = {}) {
+    if (this.closed || !this.ws) return Promise.reject(new Error('浏览器已关闭'));
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('浏览器调试请求超时：' + method));
+      }, this.timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }), (error) => {
+          if (!error) return;
+          const entry = this.pending.get(id);
+          if (!entry) return;
+          this.pending.delete(id);
+          entry.reject(error);
+        });
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+  }
+
+  close() {
+    this.closed = true;
+    for (const entry of this.pending.values()) entry.reject(new Error('浏览器已关闭'));
+    this.pending.clear();
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch (_) {}
+      try {
+        this.ws.terminate();
+      } catch (_) {}
+    }
+  }
+}
+
+// ===== 启动 / 关闭登录浏览器 =====
+
+/**
+ * 启动带远程调试端口的浏览器窗口。
+ * @param {object} options { executablePath?, profileDir, url, waitMs?, headless?, spawnImpl?, fsImpl?, extraArgs? }
+ */
+async function launchLoginBrowser(options = {}) {
+  const executablePath = options.executablePath || findBrowserExecutable(options);
+  if (!executablePath) {
+    const error = new Error('未找到可用的 Edge / Chrome / Chromium 浏览器，可在设置 att.login.browserPath 中手动填写浏览器路径');
+    error.code = 'BROWSER_NOT_FOUND';
+    throw error;
+  }
+  const profileDir = options.profileDir;
+  if (!profileDir) throw new Error('缺少浏览器登录配置目录');
+  const fsImpl = options.fsImpl || fs;
+  const spawnImpl = options.spawnImpl || spawn;
+  fsImpl.mkdirSync(profileDir, { recursive: true });
+  const portFile = path.join(profileDir, 'DevToolsActivePort');
+  try {
+    fsImpl.rmSync(portFile, { force: true });
+  } catch (_) {}
+
+  const args = [
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-features=Translate,msEdgeFirstRunExperience',
+    '--disable-sync',
+    '--window-size=1100,820',
+    ...(Array.isArray(options.extraArgs) ? options.extraArgs : []),
+  ];
+  if (options.headless) args.unshift('--headless=new');
+  if (options.url) args.push(options.url);
+
+  const child = spawnImpl(executablePath, args, {
+    stdio: 'ignore',
+    detached: false,
+    windowsHide: !!options.headless,
+  });
+  let exited = false;
+  let exitCode = null;
+  child.once('exit', (code) => {
+    exited = true;
+    exitCode = code;
+  });
+  child.once('error', () => {
+    exited = true;
+  });
+
+  const waitMs = Number(options.waitMs) > 0 ? Number(options.waitMs) : 20000;
+  const started = Date.now();
+  let portInfo = null;
+  while (Date.now() - started < waitMs) {
+    try {
+      if (fsImpl.existsSync(portFile)) {
+        portInfo = parseDevToolsActivePort(fsImpl.readFileSync(portFile, 'utf8'));
+        if (portInfo) break;
+      }
+    } catch (_) {}
+    if (exited) break;
+    await sleep(120);
+  }
+  if (!portInfo) {
+    try {
+      child.kill();
+    } catch (_) {}
+    const error = new Error(
+      exited
+        ? '浏览器启动后立即退出（可能已有使用同一登录配置的浏览器窗口未关闭，请关闭后重试）'
+        : '等待浏览器调试端口超时，请重试或改用粘贴 Cookie',
+    );
+    error.code = 'BROWSER_LAUNCH_FAILED';
+    throw error;
+  }
+
+  const wsUrl = `ws://127.0.0.1:${portInfo.port}${portInfo.wsPath || ''}`;
+  const cdp = new CdpConnection(wsUrl, { timeoutMs: 8000 });
+  let killed = false;
+  try {
+    await cdp.connect();
+  } catch (error) {
+    try {
+      child.kill();
+    } catch (_) {}
+    throw error;
+  }
+
+  return {
+    executablePath,
+    profileDir,
+    port: portInfo.port,
+    pid: child.pid,
+    child,
+    cdp,
+    exited: () => exited,
+    exitCode: () => exitCode,
+    async fetchCookies() {
+      if (exited) throw new Error('浏览器窗口已关闭');
+      const result = await cdp.send('Storage.getCookies', {});
+      return result && Array.isArray(result.cookies) ? result.cookies : [];
+    },
+    async listPageUrls() {
+      try {
+        const result = await cdp.send('Target.getTargets', {});
+        const infos = result && Array.isArray(result.targetInfos) ? result.targetInfos : [];
+        return infos.filter((info) => info && info.type === 'page').map((info) => ({ url: String(info.url || ''), title: String(info.title || '') }));
+      } catch (_) {
+        return [];
+      }
+    },
+    async close() {
+      try {
+        cdp.close();
+      } catch (_) {}
+      if (killed) return;
+      killed = true;
+      try {
+        if (!exited) child.kill();
+      } catch (_) {}
+      if (process.platform === 'win32' && child.pid) {
+        try {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+          killer.once('error', () => {});
+        } catch (_) {}
+      }
+    },
+  };
+}
+
+// ===== 等待登录完成 =====
+
+/**
+ * 轮询浏览器 Cookie，并用 verify(cookie) 判断是否已登录。
+ * @param {object} session launchLoginBrowser 返回的会话
+ * @param {object} options { domain, verify, timeoutMs?, intervalMs?, verifyEveryMs?, isCancelled?, urlCheck?, onTick?, sleepFn? }
+ * @returns {Promise<{ ok: boolean, cookie?: string, verify?: object, cancelled?: boolean, closed?: boolean, timeout?: boolean, message?: string }>}
+ */
+async function waitForLogin(session, options = {}) {
+  const domain = options.domain;
+  const verify = typeof options.verify === 'function' ? options.verify : async () => ({ ok: null });
+  const intervalMs = Number(options.intervalMs) > 0 ? Number(options.intervalMs) : 1200;
+  const verifyEveryMs = Number(options.verifyEveryMs) > 0 ? Number(options.verifyEveryMs) : 2500;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 300000;
+  const isCancelled = typeof options.isCancelled === 'function' ? options.isCancelled : () => false;
+  const onTick = typeof options.onTick === 'function' ? options.onTick : () => {};
+  const wait = typeof options.sleepFn === 'function' ? options.sleepFn : sleep;
+  const started = Date.now();
+  let lastCookie = '';
+  let firstCookie = '';
+  let lastVerifyAt = 0;
+  let lastVerify = null;
+
+  while (Date.now() - started < timeoutMs) {
+    if (isCancelled()) return { ok: false, cancelled: true, message: '已取消登录' };
+    if (session.exited && session.exited()) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+
+    let cookies = [];
+    try {
+      cookies = await session.fetchCookies();
+    } catch (error) {
+      if (session.exited && session.exited()) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+      onTick({ phase: 'waiting', message: '等待浏览器就绪…' });
+      await wait(intervalMs);
+      continue;
+    }
+    const cookie = formatCookieHeader(cookies, domain);
+    if (cookie && !firstCookie) firstCookie = cookie;
+    const now = Date.now();
+    const changed = !!cookie && cookie !== lastCookie;
+
+    if (cookie && (changed || now - lastVerifyAt >= verifyEveryMs) && now - lastVerifyAt >= 500) {
+      lastCookie = cookie;
+      lastVerifyAt = now;
+      try {
+        lastVerify = await verify(cookie);
+      } catch (error) {
+        lastVerify = { ok: null, message: error && error.message ? error.message : String(error) };
+      }
+      if (lastVerify && lastVerify.ok === true) return { ok: true, cookie, verify: lastVerify };
+      // 校验被风控拦截无法判定（ok === null）时：页面已离开登录页且 Cookie 相比初始已变化，也认为登录完成
+      if (lastVerify && lastVerify.ok === null && cookie !== firstCookie && typeof options.urlCheck === 'function') {
+        let done = false;
+        try {
+          done = await options.urlCheck(session);
+        } catch (_) {
+          done = false;
+        }
+        if (done) return { ok: true, cookie, verify: Object.assign({}, lastVerify, { ok: true, inferred: true }) };
+      }
+    }
+    onTick({ phase: 'waiting', cookie, verify: lastVerify, elapsedMs: now - started });
+    await wait(intervalMs);
+  }
+  return { ok: false, timeout: true, cookie: lastCookie, verify: lastVerify, message: '等待登录超时' };
+}
+
+module.exports = {
+  browserCandidates,
+  findBrowserExecutable,
+  parseDevToolsActivePort,
+  normalizeDomain,
+  domainMatches,
+  cookiesForDomain,
+  formatCookieHeader,
+  CdpConnection,
+  launchLoginBrowser,
+  waitForLogin,
+};
