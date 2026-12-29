@@ -257,56 +257,98 @@ async function crawlLuoguSingle(pid, options = {}) {
   };
 }
 
-async function crawlLuoguProblemSet(psId) {
+function normalizeSetPid(value) {
+  const s = String(value == null ? '' : value).trim().toUpperCase();
+  if (!s) return '';
+  if (/^[PU]\d{1,10}$/.test(s)) return s;
+  if (/^\d{1,10}$/.test(s)) return 'P' + s;
+  return '';
+}
+
+function pidFromSetItem(item) {
+  if (!item) return '';
+  if (typeof item === 'string') return normalizeSetPid(item);
+  const raw = item.problem && typeof item.problem === 'object' ? item.problem : item;
+  const candidates = [raw.pid, raw.problemId, raw.id, item.pid, item.problemId, item.id];
+  for (const value of candidates) {
+    const pid = normalizeSetPid(value);
+    if (pid) return pid;
+  }
+  return '';
+}
+
+/** 解析洛谷 题单/训练 响应（JSON 或内嵌 JSON 的 HTML）→ { title, pids }。 */
+function parseLuoguProblemSetPayload(input) {
+  let payload = input;
+  if (typeof input === 'string') {
+    const text = input.trim();
+    if (!text) return { title: '', pids: [] };
+    try {
+      payload = JSON.parse(text);
+    } catch (_) {
+      const extracted = extractLuoguData(text);
+      payload = extracted || {};
+    }
+  }
+  if (!payload || typeof payload !== 'object') return { title: '', pids: [] };
+  const current = payload.currentData || payload.data || payload;
+  const entity = current.training || current.problemSet || current || {};
+  const title = String(entity.title || entity.name || payload.title || '').trim();
+  const items = [entity.problems, current.problems, payload.list, entity.list, payload.problems].find((value) => Array.isArray(value)) || [];
+  const pids = [];
+  for (const item of items) {
+    const pid = pidFromSetItem(item);
+    if (pid && !pids.includes(pid)) pids.push(pid);
+  }
+  return { title, pids };
+}
+
+/**
+ * 爬取洛谷题单（problemSet / training）：需要登录 Cookie（否则 401）；题单标题与题号从接口 JSON 解析。
+ * @param {string} psId
+ * @param {{ kind?: 'set'|'training', cookie?: string }} [options]
+ */
+async function crawlLuoguProblemSet(psId, options = {}) {
   const normalizedId = String(psId ?? '').trim();
   if (!/^\d{1,10}$/.test(normalizedId)) {
     throw new Error('洛谷题单 ID 格式无效，请输入纯数字题单 ID');
   }
-  // 爬取题单
-  const results = [];
+  const kind = options.kind === 'training' ? 'training' : 'set';
+  const cookies = parseCookieString(String(options.cookie || ''));
+  const url = kind === 'training' ? `${LG_BASE}/training/${normalizedId}?_contentOnly=1` : `${LG_BASE}/problemSet/${normalizedId}?_allowApi`;
+  let resp;
   try {
-    const resp = await fetch(`${LG_BASE}/problemSet/${normalizedId}?_allowApi`);
-    if (resp.status === 200) {
-      try {
-        const data = JSON.parse(resp.data);
-        if (data.list) {
-          for (const item of data.list) {
-            try {
-              const problem = await crawlLuoguSingle(item.problemId || item.id);
-              results.push(problem);
-            } catch (e) {
-              console.error(`[LG] Failed: ${item.problemId || item.id}: ${e.message}`);
-            }
-          }
-        }
-      } catch {
-        // HTML 页面，提取题目链接
-        const links = resp.data.match(/\/problem\/([PU]\d+)/g) || [];
-        const seen = new Set();
-        for (const link of links) {
-          if (!seen.has(link)) {
-            seen.add(link);
-            try {
-              const problem = await crawlLuoguSingle(link.replace('/', ''));
-              results.push(problem);
-            } catch (e) {
-              console.error(`[LG] Failed: ${link}: ${e.message}`);
-            }
-          }
-        }
-      }
-    }
+    resp = await fetch(url, {}, cookies);
   } catch (e) {
     throw new Error(`洛谷题单爬取失败: ${e.message}`);
   }
-
+  const bodyText = String(resp.data || '');
+  if (resp.status === 401 || resp.status === 403 || (resp.status === 200 && /<title>[^<]*(登录|Login)/i.test(bodyText.slice(0, 4000)))) {
+    const error = new Error('洛谷题单需要登录后才能爬取：请先「浏览器登录」洛谷（或粘贴包含 _uid 与 __client_id 的 Cookie）后重试');
+    error.auth = true;
+    throw error;
+  }
+  if (resp.status !== 200) throw new Error(`洛谷题单爬取失败（HTTP ${resp.status}）`);
+  const parsed = parseLuoguProblemSetPayload(bodyText);
+  if (!parsed.pids.length) throw new Error('题单中未找到有效题目（可能题单不存在、未公开或需要登录）');
+  const results = [];
+  for (const pid of parsed.pids) {
+    try {
+      results.push(await crawlLuoguSingle(pid, { cookie: options.cookie }));
+    } catch (e) {
+      console.error(`[LG] Failed: ${pid}: ${e.message}`);
+    }
+  }
   if (results.length === 0) throw new Error('题单中未找到有效题目');
-  return { title: `Luogu 题单 ${psId}`, problems: results };
+  const prefix = kind === 'training' ? '洛谷训练' : '洛谷题单';
+  const title = parsed.title ? `${prefix} · ${parsed.title}` : `${prefix} ${normalizedId}`;
+  return { title, problems: results, total: parsed.pids.length };
 }
 
 module.exports = {
   crawlLuoguSingle,
   crawlLuoguProblemSet,
+  parseLuoguProblemSetPayload,
   normalizeLuoguFields,
   parseLuoguSamples,
 };

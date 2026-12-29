@@ -495,6 +495,83 @@ async function crawlNowcoderSingle(input, options = {}) {
   });
 }
 
+// ===== 牛客：整场比赛题目列表 =====
+
+/** 解析牛客 /acm/contest/problem-list 接口响应 → { problems:[{index,problemId,title}], total, pageCount }。 */
+function parseNowcoderContestProblemList(input) {
+  let payload = input;
+  if (typeof input === 'string') {
+    try {
+      payload = JSON.parse(input);
+    } catch (_) {
+      return { problems: [], total: 0, pageCount: 1 };
+    }
+  }
+  const data = payload && payload.data ? payload.data : payload || {};
+  const rows = Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : [];
+  const basic = data.basicInfo && typeof data.basicInfo === 'object' ? data.basicInfo : {};
+  const problems = rows
+    .map((row) => ({
+      index: String((row && row.index) || '').toUpperCase(),
+      problemId: String((row && (row.problemId || row.id)) || ''),
+      title: String((row && row.title) || ''),
+    }))
+    .filter((row) => row.index);
+  return {
+    problems,
+    total: Number(basic.problemCount) || problems.length,
+    pageCount: Number(basic.pageCount) || 1,
+  };
+}
+
+/**
+ * 爬取牛客整场比赛：先取比赛名 + problem-list 接口拿到全部题号，再逐题抓题面。
+ * @param {string} contestId
+ * @param {{ cookie?: string }} [options]
+ */
+async function crawlNowcoderContest(contestId, options = {}) {
+  const id = String(contestId || '').replace(/\D/g, '');
+  if (!id) throw new Error('牛客比赛 ID 无效');
+  const cookies = cookieJarFrom(options);
+  let contestName = '';
+  try {
+    const page = await smartRequest(`https://ac.nowcoder.com/acm/contest/${id}`, { cookies, timeoutMs: 20000, accept: 'text/html' });
+    if (page.status === 200) {
+      const pageInfo = parseNowcoderPageInfo(page.data);
+      contestName = String(pageInfo.name || pageInfo.competitionName_var || '').trim();
+    }
+  } catch (_) {
+    // 比赛名拿不到不影响按题号爬取
+  }
+  const rows = [];
+  for (let page = 1; page <= 30; page++) {
+    const res = await smartRequest(`https://ac.nowcoder.com/acm/contest/problem-list?id=${encodeURIComponent(id)}&page=${page}&pageSize=100`, {
+      cookies,
+      timeoutMs: 20000,
+      accept: 'application/json',
+      headers: { Referer: `https://ac.nowcoder.com/acm/contest/${id}`, 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    if (res.status !== 200) throw new Error(`牛客比赛题目列表获取失败（HTTP ${res.status}）`);
+    const parsed = parseNowcoderContestProblemList(res.data);
+    rows.push(...parsed.problems);
+    if (page >= parsed.pageCount || !parsed.problems.length) break;
+  }
+  if (!rows.length) throw new Error(`牛客比赛 ${id} 未找到题目（比赛可能不存在或需要报名 / 登录）`);
+  const problems = [];
+  for (const row of rows) {
+    const url = `https://ac.nowcoder.com/acm/contest/${id}/${row.index}`;
+    try {
+      const problem = await crawlNowcoderSingle(url, { cookie: options.cookie });
+      if (row.title && (!problem.title || problem.title === `牛客 ${row.problemId}`)) problem.title = row.title;
+      problems.push(problem);
+    } catch (error) {
+      console.error(`[NC] Failed: ${url}: ${error.message}`);
+    }
+  }
+  if (!problems.length) throw new Error(`牛客比赛 ${id} 的题面全部获取失败（可能需要登录 / 报名，或题目权限受限）`);
+  return { title: contestName ? `牛客 ${contestName}` : `牛客比赛 ${id}`, contestName, problems, total: rows.length };
+}
+
 // ===== QOJ =====
 
 function splitH3Sections(html) {
@@ -834,6 +911,53 @@ async function crawlHduSingle(pid, options = {}) {
   });
 }
 
+// ===== HDU：题单（Problem Set Vol）=====
+
+/** 解析 HDU listproblem.php?vol=N 页面中的 p(color,pid,solved,"title",ac,sub) 调用。 */
+function parseHduVolumeProblems(html) {
+  const source = String(html || '');
+  const out = [];
+  const seen = new Set();
+  const re = /\bp\(\s*\d+\s*,\s*(\d+)\s*,\s*-?\d+\s*,\s*"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(source))) {
+    const pid = m[1];
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    const title = decodeHtmlEntities(String(m[2] || '').replace(/\\"/g, '"').replace(/\\'/g, "'")).trim();
+    out.push({ pid, title });
+  }
+  return out;
+}
+
+/**
+ * 爬取 HDU 题单（Vol）：默认只取前 30 题（可在 options.limit 调整），返回 total / truncated 便于提示。
+ */
+async function crawlHduVolume(vol, options = {}) {
+  const v = String(vol || '').replace(/\D/g, '');
+  if (!v) throw new Error('HDU 题单 Vol 编号无效');
+  const res = await smartRequest(`https://acm.hdu.edu.cn/listproblem.php?vol=${v}`, {
+    cookies: cookieJarFrom(options),
+    timeoutMs: 20000,
+    accept: 'text/html',
+  });
+  if (res.status !== 200) throw new Error(`HDU 题单获取失败（HTTP ${res.status}）`);
+  const all = parseHduVolumeProblems(res.data);
+  if (!all.length) throw new Error(`HDU 题单 Vol.${v} 中未解析到题目`);
+  const limit = Number(options.limit) > 0 ? Number(options.limit) : 30;
+  const items = all.slice(0, limit);
+  const problems = [];
+  for (const item of items) {
+    try {
+      problems.push(await crawlHduSingle(item.pid, { cookie: options.cookie }));
+    } catch (_) {
+      // 单题失败不阻断
+    }
+  }
+  if (!problems.length) throw new Error(`HDU 题单 Vol.${v} 的题面全部获取失败`);
+  return { title: `HDU 题单 Vol.${v}`, problems, total: all.length, truncated: all.length > items.length };
+}
+
 // ===== VJudge =====
 
 function parseVjudgeDescriptionHtml(html) {
@@ -1020,6 +1144,70 @@ async function crawlVjudgeSingle(handle, options = {}) {
   });
 }
 
+// ===== VJudge：整场比赛 =====
+
+/** 从 VJudge 比赛页面 / 接口响应里提取题目 handle（如 CodeForces-1A）。 */
+function parseVjudgeContestProblems(input) {
+  const text = typeof input === 'string' ? input : JSON.stringify(input || {});
+  const handles = [];
+  const push = (value) => {
+    const handle = String(value == null ? '' : value).trim();
+    if (/^[A-Za-z0-9_.]+-[A-Za-z0-9_]+$/.test(handle) && !handles.includes(handle)) handles.push(handle);
+  };
+  if (input && typeof input === 'object') {
+    const data = input.data && typeof input.data === 'object' ? input.data : input;
+    const candidates = [
+      Array.isArray(data.problems) ? data.problems : null,
+      data.contest && Array.isArray(data.contest.problems) ? data.contest.problems : null,
+      Array.isArray(input.problems) ? input.problems : null,
+    ].filter(Boolean);
+    for (const list of candidates) {
+      for (const item of list) {
+        if (item && typeof item === 'object') push(item.pid || item.problemId || item.id);
+      }
+    }
+  }
+  if (!handles.length) {
+    let m;
+    // 一次扫描同时兼容 JSON pid 与 HTML /problem/<handle> 链接，并按出现顺序保留
+    const re = /(?:"(?:pid|problemId)"\s*:\s*"|\/problem\/)([A-Za-z0-9_.]+-[A-Za-z0-9_]+)/g;
+    while ((m = re.exec(text))) push(m[1]);
+  }
+  return handles;
+}
+
+/**
+ * 爬取 VJudge 整场比赛：VJudge 比赛页需要登录 Cookie 才能看到题表；未登录会给出明确提示。
+ */
+async function crawlVjudgeContest(contestId, options = {}) {
+  const id = String(contestId || '').replace(/\D/g, '');
+  if (!id) throw new Error('VJudge 比赛 ID 无效');
+  const res = await smartRequest(`https://vjudge.net/contest/${id}`, {
+    cookies: cookieJarFrom(options),
+    timeoutMs: 20000,
+    accept: 'application/json,text/html;q=0.8,*/*;q=0.5',
+    headers: { Referer: 'https://vjudge.net/', 'X-Requested-With': 'XMLHttpRequest' },
+  });
+  const url = String(res.url || '');
+  const loginLike = res.status === 401 || res.status === 403 || /[?&]login=1|continue=%2Fcontest|name=["']username/i.test(url + ' ' + String(res.data || '').slice(0, 3000));
+  const handles = res.status === 200 && !loginLike ? parseVjudgeContestProblems(res.data) : [];
+  if (!handles.length) {
+    const error = new Error(`VJudge 比赛 ${id} 需要登录且有权限访问（请先「浏览器登录」VJudge，或粘贴包含 JSESSIONID 的 Cookie 后重试）`);
+    error.auth = loginLike || res.status === 401 || res.status === 403;
+    throw error;
+  }
+  const problems = [];
+  for (const handle of handles) {
+    try {
+      problems.push(await crawlVjudgeSingle(handle, { cookie: options.cookie }));
+    } catch (_) {
+      // 单题失败不阻断
+    }
+  }
+  if (!problems.length) throw new Error(`VJudge 比赛 ${id} 的题面全部获取失败`);
+  return { title: `VJudge 比赛 ${id}`, problems, total: handles.length };
+}
+
 // ===== 统一入口 =====
 
 async function crawlUrl(url, options = {}) {
@@ -1045,18 +1233,24 @@ module.exports = {
   crawlAtCoderSingle,
   crawlAtCoderContest,
   crawlNowcoderSingle,
+  crawlNowcoderContest,
   crawlQojSingle,
   crawlQojContest,
   crawlHduSingle,
+  crawlHduVolume,
   crawlVjudgeSingle,
+  crawlVjudgeContest,
   crawlVjudgeFromSource,
   crawlUrl,
   // 纯解析函数（可单测）
   parseAtCoderStatement,
   parseNowcoderPageInfo,
   parseNowcoderProblem,
+  parseNowcoderContestProblemList,
   parseQojStatement,
   parseHduProblem,
+  parseHduVolumeProblems,
+  parseVjudgeContestProblems,
   parseVjudgeDescriptionHtml,
   extractBalancedDiv,
   preToText,

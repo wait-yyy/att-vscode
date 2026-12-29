@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.3.0] — 2026-12-30
+
+### 新增
+
+- **爬取自动识别单题 / 题单**：`parseCrawlInput` 重写，支持按链接精确区分单题与整场题单，并新增简写 `ncc:<比赛ID>`（牛客比赛）、`vjc:<比赛ID>`（VJudge 比赛）、`hdu:vol:<N>` / `hduvol:<N>`（HDU 题单 Vol）；洛谷题单自动区分训练 `/training/<id>` 与题单 `/problemSet/<id>`，Codeforces 区分比赛与 gym。新增 `oj.isListPlan(plan)`、`oj.planOj(plan)`、`oj.LIST_TARGETS`。
+- **牛客比赛整场爬取**：新增 `crawlNowcoderContest(contestId)`，从 `/acm/contest/problem-list` 分页读取比赛名与全部题目（含题号），逐题抓取题面与样例；实测 5657 场 11 题全部带样例。
+- **HDU 题单 Vol 爬取**：新增 `crawlHduVolume(vol, { limit })`，解析题单页 `p(color,pid,solved,"title",...)` 列表（每 Vol 默认前 30 题，返回总数与是否截断）。
+- **VJudge 比赛爬取**：新增 `crawlVjudgeContest(contestId)`，解析比赛题目列表并回源原站抓取题面；未登录或无权限时抛出明确登录提示（`error.auth`）。
+- **洛谷题单爬取加固**：`crawlLuoguProblemSet(psId, { kind, cookie })` 支持训练 / 题单两种接口，兼容 `currentData.training`、`currentData.problemSet` 与旧 `list` 结构（`parseLuoguProblemSetPayload`）；需要登录时明确提示先「浏览器登录」或粘贴 Cookie。
+- **题单归档与自动生成题目文件夹**：爬取题单后登记到 `.att/lists.json`，每题写入 `listKey / listName / listKind / listUrl / listFolder`，工作目录自动分层为 `.att/work/<题单文件夹>/<id>_<slug>/`（如 `cf-contest-2278`、`lg-training-12`、`hdu-vol-1`、`custom-DP-专项`），并为每道题生成模板源文件、`statement.md`、`tests.json` 与 `.cph` 缓存。爬取完成弹窗可直接「打开题单文件夹」或选择题目打开。新增设置 `att.crawl.createListFolder`（默认开启）。
+- **按网址前缀三级分类（网站 › 比赛 / 题单 › 题目）**：新增 `src/core/problem-origin.js`（`classifyUrl / originOf / listInfoForPlan / listMemberships / listFolderForKey`）；侧边栏「分类方式」新增 `origin`，由题目网址直接推导 网站 › 比赛 / 题单 › 题目，可在比赛子分组上右键「打开题单文件夹」。
+- **按题单分组与「保存到题单」**：新增 `lists.json` 题单注册表与 `collections` 字段，题目可额外保存到任意多个题单（来源题单保留）；侧边栏分类新增 `list`，一道题可同时出现在多个题单下，无归属题目归入「未归类」。新增命令「ATT: 保存到题单…」（右键题目，支持勾选 / 取消、现场新建题单、移出全部自定义题单）与「ATT: 打开题单文件夹」。
+- **题面工具提示增强**：题库悬停提示显示网址分类（`网站 › 比赛`）与所属全部题单；分组为网址 / 题单时题目描述不再重复显示来源题单前缀。
+
+### 改进
+
+- `Store` 新增题单方法：`lists / saveLists / getList / findListByName / ensureList / createList / addProblemToCollection / removeProblemFromCollection`，以及 `workListFolder / workDirFor / findWorkDir` 支持题单分层目录；`cleanProblem` 白名单透传新字段并清理空值。
+- `context.resolveTarget` 改为从当前源文件向上查找含 `problem.json` 的目录，兼容 `.att/work/<题单>/<题目>/` 两层工作目录；`openProblem` / 重新抓取 / 更新 workdir 均通过 `findWorkDir` 定位。
+- 设置面板「爬题与翻译」分区新增「爬取题单时自动生成题目文件夹」，设置项共 46 项；`att.problems.groupBy` 新增 `list`、`origin` 选项，并同步 `package.json` 配置枚举、`src/config.js` 白名单与设置 schema。
+- 新增右键菜单：题目 inline 与右键菜单「保存到题单…」、题单分组右键「打开题单文件夹」。
+
+### 测试
+
+- 新增 13 个用例（共 139 个）：`test/problem-origin.test.js`（文件夹命名、各平台链接分类、题单信息、网址来源推导、多题单归属）、`test/list-crawl.test.js`（牛客比赛列表、HDU 题单列表、VJudge 比赛列表、洛谷题单结构解析）；`test/problem-list.test.js` 增加网址三级分类、按题单多归属、Store 题单与分层目录 3 个用例；`test/oj.test.js` 增加整场题单输入与 `isListPlan / planOj` 用例。
+- UI 演示与冒烟（46 项断言）全部通过；真实接口验证：牛客比赛 5657 全部 11 题带样例，HDU Vol.1 共 100 题（默认取前 30），洛谷题单未登录返回清晰登录提示，VJudge 比赛未登录返回登录提示。
+
 ## [1.2.1] — 2026-12-30
 
 ### 新增

@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.1.1**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题 → 可定制的题库分类与自定义分类 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+当前版本 **v1.3.0**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -22,11 +22,18 @@
 | 方式 | 说明 |
 | --- | --- |
 | Competitive Companion | 与 CPH 相同的 HTTP 接收器，默认监听 `127.0.0.1:27121`，任意路径 `POST` 均可。在 Codeforces / 洛谷 / AtCoder 等题页点 Companion 的「+」即可入库并自动建好源文件与面板；Codeforces / 洛谷题还会在后台补全完整题面并翻译为中文。 |
-| 爬取（多 OJ） | 命令「ATT: 爬取题目」，支持输入链接或简写：Codeforces（题目/比赛/gym 链接、`2278` / `cf:2278`）、洛谷（`P1000` / 题目链接 / 题单 `ps:123`）、AtCoder（链接、`at:abc402` 整场、`at:abc402_a` 单题）、牛客（链接、`nc:16692`、`nc:5657/A`）、QOJ（链接、`qoj:9`、`qojc:比赛ID`）、HDU（`hdu:1000` 或 `showproblem.php?pid=1000`）、VJudge（`vj:CodeForces-1A`、`vj:AtCoder-abc402_a` 或题目链接，自动回源原站抓取题面与样例）。 |
+| 爬取（多 OJ） | 命令「ATT: 爬取题目」，**自动识别是单题还是题单**，支持输入链接或简写。Codeforces：单题 `contest/2278/problem/A` 或 `problemset/problem/2278/A` 链接、整场 `contest/2278` / `gym/104000` 链接与简写 `2278` / `cf:2278`；洛谷：`P1000` / 题目链接 / 题单 `ps:123`（自动区分训练 `training` 与题单 `problemSet`）；AtCoder：`at:abc402` 整场、`at:abc401_a` 单题；牛客：`nc:16692` 单题、`ncc:5657` 比赛整场（自动抓取比赛名与全部题目）；QOJ：`qoj:9` 单题、`qojc:123` 比赛；HDU：`hdu:1000` 单题、`hdu:vol:1` / `hduvol:1` 题单 Vol（默认前 30 题）；VJudge：`vj:CodeForces-1A` 单题、`vjc:700000` 比赛（自动回源原站抓取题面与样例）。 |
 | 导入 JSON | 命令「ATT: 导入题目 JSON」，兼容 att-web 导出格式与精简格式（`title/name`、`description`、`tests`/`samples`、`timeLimitMs/timeLimit`、`memoryLimitMb/memoryLimit` 等）。 |
 | 打开任意独立文件 | 直接打开任意 `.cpp` / `.c` / `.py` / `.java` 文件即可作为**独立文件**直接写代码与测试：有同目录 `.cph` / `<文件名>.json` 时按题目读取；没有题面和题目 JSON 时也支持（独立文件模式，测试保存在 `<文件名>.att-tests.json`，同名 `.md` 会作为题面显示）。 |
 
-侧边栏「ATT 算法训练 → 题库」可自由选择分类方式（`att.problems.groupBy`）：按来源平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge / Companion / 导入 / 其他）、按自定义分类、按完成状态（未通过 / 已通过）、按难度、按算法标签分组，或按排序平铺；排序支持最近使用 / 添加优先（默认）、编号、标题、难度、测试数量，可隐藏已通过题目。题库标题栏新增分类按钮（`att.problems.view`）可快速切换；右键任意题目「设置分类…」可归入自定义分类（如「DP 专项」「补题」）。显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
+侧边栏「ATT 算法训练 → 题库」可自由选择分类方式（`att.problems.groupBy`）：按来源平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge / Companion / 导入 / 其他）、按网址分类（`origin`：**网站 › 比赛 / 题单 › 题目** 三级树，直接由题目网址前缀推导）、按题单（`list`：来源比赛 / 训练题单 / 自定义题单，一道题可同时出现在多个题单）、按自定义分类、按完成状态（未通过 / 已通过）、按难度、按算法标签分组，或按排序平铺；排序支持最近使用 / 添加优先（默认）、编号、标题、难度、测试数量，可隐藏已通过题目。题库标题栏新增分类按钮（`att.problems.view`）可快速切换；右键任意题目「设置分类…」可归入自定义分类（如「DP 专项」「补题」），右键「保存到题单…」可把题目保存到其他题单（也可新建题单）。显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
+
+**单题 / 题单自动识别与题单归档**：
+
+- 输入的链接或简写会自动判断是单题还是整场题单（`parseCrawlInput` / `isListPlan`），题单支持 Codeforces 比赛与 gym、洛谷训练 / 题单、AtCoder 比赛、牛客比赛、QOJ 比赛、HDU Vol、VJudge 比赛。
+- 题单爬取完成后登记到 `.att/lists.json`，每道题写入来源题单字段（`listKey / listName / listKind / listUrl / listFolder`），工作目录自动放在 **`.att/work/<题单文件夹>/<id>_<slug>/`**（如 `.att/work/cf-contest-2278/2278A_.../`、`.att/work/lg-training-12/...`、`.att/work/hdu-vol-1/...`），每道题各自生成模板源文件、`statement.md`、`tests.json` 与 `.cph` 缓存。可用 `att.crawl.createListFolder` 关闭自动生成（默认开启）。爬取完成后的弹窗可直接「打开题单文件夹」或选择题目打开。
+- **题目保存到别的题单**：右键题目（或命令「ATT: 保存到题单…」）可勾选 / 取消任意题单，也可现场新建题单（如「DP 专项」「补题」）；题目原有来源题单保留，额外归属存在 `collections` 中。按题单分组时，一道题会同时出现在多个题单下，没有任何归属的题目归入「未归类」。侧边栏题单分组右键「打开题单文件夹」可直达对应工作目录。
+- 洛谷题单、VJudge 比赛需要登录：未登录时会明确提示先用「浏览器登录」或粘贴 Cookie；HDU 每题单默认爬取前 30 题（提示会注明题单总题数）；Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）目前只提示不支持整场爬取。
 
 **爬取（含 Companion 补全）后的行为**（设置 `att.crawl.openAfterCrawl`，默认开启）：抓取完成后自动在 `.att/work/<id>_<slug>/` 生成当前语言的模板源文件并打开编辑器，同时在侧边打开题目面板展示题面；一次新增多道题时弹出快速选择列表。样例解析覆盖多组样例、换行与缩进保留、HTML 实体解码（QOJ 新旧排版、Codeforces 逐行 `div`、HDU 多面板、牛客多 `textarea`、洛谷数组/对象结构、AtCoder 无编号标题）。`att.crawl.translate` 可关闭自动翻译，`att.crawl.useAI` 控制是否优先用 AI 翻译。
 
@@ -204,7 +211,9 @@
 | ATT: AI 找错 / 问 AI / AI 题解 / AI 翻译 / AI 造测试数据 | 见上文「AI 助手」 | |
 | ATT: 口胡生成代码…（打开口胡通道） | 打开口胡通道面板（旧入口保留） | |
 | ATT: 设置 AI API Key / 测试 AI 连接 / 打开 AI 设置 | AI 配置 | |
-| ATT: 爬取题目（CF / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge） | 输入链接或简写批量/单题爬取，完成后自动打开模板与题面 | |
+| ATT: 爬取题目（CF / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge） | 输入链接或简写，自动识别单题 / 题单；题单爬取后自动登记并按题单文件夹归档，完成后自动打开模板与题面（或弹出题单结果列表） |
+| ATT: 保存到题单… | 把当前 / 右键题目保存到其他题单（可多选、可新建题单；来源题单保留） |
+| ATT: 打开题单文件夹 | 打开某题单在 `.att/work/<题单文件夹>/` 下的工作目录 | |
 | ATT: 重新抓取当前题面 | 用爬虫刷新当前题面并翻译（支持多 OJ） | |
 | ATT: 导入题目 JSON… | 从 JSON 文件批量导入 | |
 | ATT: Companion 接收器状态 / 启用 / 停用 | 查看或开关 27121 端口接收器 | |
@@ -216,7 +225,7 @@
 
 ## 设置项
 
-全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 45 项设置：
+全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 46 项设置：
 
 ### 外观与文字颜色（`att.ui.*`）
 
@@ -243,7 +252,7 @@
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `att.problems.groupBy` | `source` | 分类方式：`source` 来源平台 / `category` 自定义分类 / `status` 状态 / `difficulty` 难度 / `tag` 标签 / `none` 不分组 |
+| `att.problems.groupBy` | `source` | 分类方式：`source` 来源平台 / `origin` 按网址分类（网站 › 比赛 / 题单 › 题目 三级） / `list` 按题单（来源题单 + 额外保存的题单，一道题可多归属） / `category` 自定义分类 / `status` 状态 / `difficulty` 难度 / `tag` 标签 / `none` 不分组 |
 | `att.problems.sortBy` | `recent` | 排序方式：`recent` 最近使用 / `id` 编号 / `title` 标题 / `difficulty` 难度 / `tests` 测试数 |
 | `att.problems.hideSolved` | `false` | 隐藏已通过题目 |
 
@@ -273,6 +282,7 @@
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `att.crawl.openAfterCrawl` | `true` | 爬取（或 Companion 补全）后自动打开模板源文件与题面面板 |
+| `att.crawl.createListFolder` | `true` | 爬取比赛 / 题单时在 `.att/work/<题单文件夹>/` 下为每道题自动生成源文件、题面与样例 |
 | `att.crawl.translate` | `true` | 爬取后自动翻译题面为简体中文 |
 | `att.crawl.useAI` | `true` | 自动翻译时优先使用已配置的 AI（关闭则直接用免费翻译） |
 
@@ -323,7 +333,7 @@
 
 ## 数据存放与隐私
 
-- **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`work/<id>_<slug>/`，自定义模板默认在 `templates/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。题目自定义分类保存在 `problems.json` 的 `category` 字段。
+- **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`lists.json`、`work/...`，自定义模板默认在 `templates/`）。单题工作目录是 `work/<id>_<slug>/`；从题单爬取的题目放在 `work/<题单文件夹>/<id>_<slug>/`（如 `work/cf-contest-2278/`、`work/lg-training-12/`、`work/hdu-vol-1/`、`work/custom-DP-专项/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。题目自定义分类保存在 `problems.json` 的 `category` 字段，来源题单字段为 `listKey / listName / listKind / listUrl / listFolder`，额外保存的题单在 `collections` 数组中。
 - **没有打开工作区**：使用 VS Code 的扩展全局存储目录（`globalStorageUri/library`）。
 - **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`（无题面的普通源文件也同样使用 `<文件名>.att-tests.json` 保存测试）；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
 - AI API Key、各 OJ 登录 Cookie 与保存的 OJ 账号（用户名 / 密码 / Cookie）均存于 VS Code SecretStorage；不会写入设置文件、题面或仓库（设置面板只展示账号备注名与是否有 Cookie / 密码）。
@@ -338,6 +348,7 @@
 - 不内置题库，也不提供 att-web 的本地离线判题 / 写 testdata 能力；这里只做 CPH 式样例自测与输出对比。
 - 输出对比不忽略行内空白差异、不做浮点容差；交互题不支持本地交互判题（`interactive` 字段仅做标记与展示）。
 - 爬虫支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge；VJudge 会自动回源原站抓取题面与样例（仅支持可映射到 CodeForces / AtCoder / HDU / QOJ 的题号），自动提交不可用，请用「浏览器提交」；QOJ 部分题目题面为 PDF 时只给出下载链接；牛客自动提交支持 C / C++ / Python 3 / Java（新版判题接口），且部分题目无权限抓取。
+- 题单爬取边界：Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）只支持单题、暂不支持整场爬取；洛谷训练 / 题单、VJudge 比赛需要登录后才能读取题目列表（未登录会提示先「浏览器登录」或粘贴 Cookie）；HDU 题单 Vol 每题单默认取前 30 题并提示总题数；牛客比赛走 `problem-list` 接口逐题抓取，部分无权限题目可能失败；题单内个别题目抓取失败不会阻断其他题目。
 - 题面自动翻译优先调用 AI，未配置 AI 或 AI 失败时走免费翻译；免费引擎可能因 OJ / 翻译服务限流或改版失效，此时在面板「AI 助手」中翻译题面或配置 AI Key 即可。
 - 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时优先用「浏览器登录」重新获取完整 Cookie 并重试，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
 - 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口。
@@ -355,7 +366,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（126 个用例：核心判题、多 OJ 爬虫与样例、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（139 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

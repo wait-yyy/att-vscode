@@ -32,6 +32,10 @@ function registerCommands(ctx) {
 
   reg('att.setProblemCategory', (arg) => ctx.setProblemCategory(arg));
 
+  reg('att.saveProblemToList', (arg) => ctx.saveProblemToList(arg));
+
+  reg('att.openListFolder', (arg) => ctx.openListFolder(arg));
+
   reg('att.panel.cycleLayout', () => ctx.cyclePanelLayout());
 
   reg('att.template.manage', () => ctx.manageTemplates());

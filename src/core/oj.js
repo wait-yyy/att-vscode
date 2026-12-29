@@ -166,35 +166,53 @@ function parseCrawlInput(raw) {
   if (!text) return null;
   let m;
 
-  // ---- 多 OJ 的 URL 解析（优先按 URL 精确识别）----
+  // ---- 多 OJ 的 URL 解析（优先按 URL 精确识别单题 / 题单）----
   if (/^https?:\/\//i.test(text)) {
     const ref = parseProblemUrl(text);
     if (ref) {
+      if (ref.oj === 'codeforces') return { target: 'cf-single', url: ref.url };
       if (ref.oj === 'atcoder') return { target: 'atcoder-single', url: ref.url, contest: ref.contest, task: ref.task };
-      if (ref.oj === 'nowcoder') {
-        if (ref.contestId) return { target: 'nc-single', url: ref.url };
-        return { target: 'nc-single', url: ref.url };
-      }
+      if (ref.oj === 'nowcoder') return { target: 'nc-single', url: ref.url };
       if (ref.oj === 'vjudge') return { target: 'vj-single', handle: ref.handle, url: ref.url };
       if (ref.oj === 'qoj') return { target: 'qoj-single', problemId: ref.problemId, url: ref.url, contestId: ref.contestId };
       if (ref.oj === 'hdu') return { target: 'hdu-single', pid: ref.pid, url: ref.url };
-      if (ref.oj === 'luogu') {
-        if (/luogu\.(?:com\.cn|com)\/(?:training|problemSet|list)\/(\d+)/i.test(text)) {
-          m = /luogu\.(?:com\.cn|com)\/(?:training|problemSet|list)\/(\d+)/i.exec(text);
-          return { target: 'lg-set', psId: m[1] };
-        }
-        if (ref.pid) return { target: 'lg-single', pid: ref.pid };
-      }
+      if (ref.oj === 'luogu') return { target: 'lg-single', pid: ref.pid };
+    }
+    // Codeforces 团队比赛页（整场）
+    if ((m = /codeforces\.(?:com|ru)\/group\/([^/?#\s]+)\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'cf-group-contest', groupId: m[1], contestId: m[2] };
+    }
+    // Codeforces 比赛主页（整场）
+    if ((m = /codeforces\.(?:com|ru)\/gym\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'cf-contest', contestId: m[1], gym: true };
+    }
+    if ((m = /codeforces\.(?:com|ru)\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'cf-contest', contestId: m[1] };
     }
     // AtCoder 比赛主页
-    m = /atcoder\.jp\/contests\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(text);
-    if (m) return { target: 'atcoder-contest', contest: m[1] };
+    if ((m = /atcoder\.jp\/contests\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'atcoder-contest', contest: m[1] };
+    }
+    // 牛客比赛主页（无题目序号，整场）
+    if ((m = /nowcoder\.com\/acm\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'nc-contest', contestId: m[1] };
+    }
     // 洛谷题单 / 训练
-    m = /luogu\.(?:com\.cn|com)\/(?:training|problemSet|list)\/(\d+)/i.exec(text);
-    if (m) return { target: 'lg-set', psId: m[1] };
+    if ((m = /luogu\.(?:com\.cn|com)\/(training|problemSet|list)\/(\d+)/i.exec(text))) {
+      return { target: 'lg-set', psId: m[2], kind: m[1].toLowerCase() === 'training' ? 'training' : 'set' };
+    }
     // QOJ 比赛页
-    m = /qoj\.ac\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text);
-    if (m) return { target: 'qoj-contest', contestId: m[1] };
+    if ((m = /qoj\.ac\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+      return { target: 'qoj-contest', contestId: m[1] };
+    }
+    // VJudge 比赛页
+    if ((m = /vjudge\.net\/contest\/(\d+)/i.exec(text))) {
+      return { target: 'vj-contest', contestId: m[1] };
+    }
+    // HDU 题单（Problem Set Vol）
+    if ((m = /hdu\.edu\.cn\/[^\s]*[?&]vol=(\d+)/i.exec(text))) {
+      return { target: 'hdu-volume', vol: m[1] };
+    }
   }
 
   // ---- Codeforces 原有规则 ----
@@ -213,12 +231,12 @@ function parseCrawlInput(raw) {
     return { target: 'lg-single', pid: m[1].toUpperCase() };
   }
   if ((m = /luogu\.(?:com\.cn|com)\/(?:training|problemSet|list)\/(\d+)/i.exec(text))) {
-    return { target: 'lg-set', psId: m[1] };
+    return { target: 'lg-set', psId: m[1], kind: 'set' };
   }
 
   // ---- 简写 ----
   if (/^cf:?\d+$/i.test(text)) return { target: 'cf-contest', contestId: text.replace(/\D/g, '') };
-  if (/^ps:?\d+$/i.test(text)) return { target: 'lg-set', psId: text.replace(/\D/g, '') };
+  if (/^ps:?\d+$/i.test(text)) return { target: 'lg-set', psId: text.replace(/\D/g, ''), kind: 'set' };
   if (/^\d+$/.test(text)) return { target: 'cf-contest', contestId: text };
   if (/^P\d+$/i.test(text)) return { target: 'lg-single', pid: text.toUpperCase() };
   // AtCoder：at:abc402 或 at:abc402_a
@@ -233,22 +251,56 @@ function parseCrawlInput(raw) {
     if (underscore > 0) return { target: 'atcoder-single', contest: first.slice(0, underscore), task: first };
     return { target: 'atcoder-contest', contest: first };
   }
-  // 牛客：nc:16692 或 nc:5657/A
+  // 牛客：nc:16692（题库单题）/ nc:5657/A（比赛单题）/ ncc:16692（整场比赛）
+  if ((m = /^ncc:(\d+)$/i.exec(text))) return { target: 'nc-contest', contestId: m[1] };
   if ((m = /^(?:nc|nowcoder):(\d+)(?:\/([A-Za-z0-9]+))?$/i.exec(text))) {
     if (m[2]) return { target: 'nc-single', url: `https://ac.nowcoder.com/acm/contest/${m[1]}/${m[2].toUpperCase()}` };
     return { target: 'nc-single', url: `https://ac.nowcoder.com/acm/problem/${m[1]}` };
   }
-  // VJudge：vj:CodeForces-1A
+  // VJudge：vj:CodeForces-1A（单题）/ vjc:123（比赛）
+  if ((m = /^vjc:(\d+)$/i.exec(text))) return { target: 'vj-contest', contestId: m[1] };
   if ((m = /^(?:vj|vjudge):([A-Za-z0-9_.]+-[A-Za-z0-9_]+)$/i.exec(text))) {
     return { target: 'vj-single', handle: m[1], url: `https://vjudge.net/problem/${m[1]}` };
   }
   // QOJ：qoj:9 或 q:9；qojc:123 比赛
   if ((m = /^(?:qoj|q):(\d+)$/i.exec(text))) return { target: 'qoj-single', problemId: m[1], url: `https://qoj.ac/problem/${m[1]}` };
   if ((m = /^qojc:(\d+)$/i.exec(text))) return { target: 'qoj-contest', contestId: m[1] };
-  // HDU：hdu:1000
+  // HDU：hdu:1000（单题）/ hdu:vol:1 或 hduvol:1（题单 Vol）
+  if ((m = /^(?:hdu:vol:|hduvol:)(\d+)$/i.exec(text))) return { target: 'hdu-volume', vol: m[1] };
   if ((m = /^hdu:?(\d+)$/i.exec(text))) return { target: 'hdu-single', pid: m[1], url: `https://acm.hdu.edu.cn/showproblem.php?pid=${m[1]}` };
 
   return null;
+}
+
+// 哪些抓取计划属于「题单 / 整场比赛」（返回 problems 数组）
+const LIST_TARGETS = ['cf-contest', 'cf-group-contest', 'lg-set', 'atcoder-contest', 'nc-contest', 'vj-contest', 'qoj-contest', 'hdu-volume'];
+
+/** 判断抓取计划是单题还是题单（比赛 / 训练 / 题单 / Vol）。 */
+function isListPlan(plan) {
+  return !!(plan && LIST_TARGETS.includes(plan.target));
+}
+
+/** 抓取计划对应的 OJ（用于取登录 Cookie）。 */
+function planOj(plan) {
+  if (!plan) return '';
+  const map = {
+    'cf-single': 'codeforces',
+    'cf-contest': 'codeforces',
+    'cf-group-contest': 'codeforces',
+    'lg-single': 'luogu',
+    'lg-set': 'luogu',
+    'atcoder-single': 'atcoder',
+    'atcoder-contest': 'atcoder',
+    'nc-single': 'nowcoder',
+    'nc-contest': 'nowcoder',
+    'vj-single': 'vjudge',
+    'vj-contest': 'vjudge',
+    'qoj-single': 'qoj',
+    'qoj-contest': 'qoj',
+    'hdu-single': 'hdu',
+    'hdu-volume': 'hdu',
+  };
+  return map[plan.target] || '';
 }
 
 /** 人类可读的抓取计划说明（用于进度标题）。 */
@@ -266,6 +318,10 @@ function describeCrawlPlan(plan) {
     'qoj-single': '正在抓取 QOJ 题目…',
     'qoj-contest': '正在抓取 QOJ 整场比赛…',
     'hdu-single': '正在抓取 HDU 题目…',
+    'cf-group-contest': '正在抓取 Codeforces 团队比赛…',
+    'nc-contest': '正在抓取牛客比赛题目列表…',
+    'vj-contest': '正在抓取 VJudge 比赛题目列表…',
+    'hdu-volume': '正在抓取 HDU 题单…',
   };
   return map[plan.target] || '正在抓取题目…';
 }
@@ -441,6 +497,9 @@ module.exports = {
   detectOjByUrl,
   parseProblemUrl,
   parseCrawlInput,
+  isListPlan,
+  planOj,
+  LIST_TARGETS,
   describeCrawlPlan,
   submitPageUrl,
   problemToken,

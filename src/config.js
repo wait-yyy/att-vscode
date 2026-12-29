@@ -119,7 +119,7 @@ function problemsSettings() {
   const groupBy = String(c.get('problems.groupBy', 'source') || 'source');
   const sortBy = String(c.get('problems.sortBy', 'recent') || 'recent');
   return {
-    groupBy: ['source', 'category', 'status', 'difficulty', 'tag', 'none'].includes(groupBy) ? groupBy : 'source',
+    groupBy: ['source', 'list', 'origin', 'category', 'status', 'difficulty', 'tag', 'none'].includes(groupBy) ? groupBy : 'source',
     sortBy: ['recent', 'id', 'title', 'difficulty', 'tests'].includes(sortBy) ? sortBy : 'recent',
     hideSolved: c.get('problems.hideSolved', false) === true,
   };
@@ -181,6 +181,7 @@ function crawlSettings() {
   const c = cfg();
   return {
     openAfterCrawl: c.get('crawl.openAfterCrawl', true) !== false,
+    createListFolder: c.get('crawl.createListFolder', true) !== false,
     translate: c.get('crawl.translate', true) !== false,
     useAI: c.get('crawl.useAI', true) !== false,
   };

@@ -11,6 +11,7 @@ const engine = require('./engine');
 const statement = require('./core/statement');
 const companionCore = require('./core/companion');
 const ojCore = require('./core/oj');
+const problemOrigin = require('./core/problem-origin');
 const workspaceCore = require('./core/workspace');
 const judge = require('./core/judge');
 const diagnosticsCore = require('./core/diagnostics');
@@ -181,8 +182,20 @@ class Context {
     const workRoot = path.join(this.storageRoot, 'work');
     const rel = path.relative(workRoot, filePath);
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      const dirName = rel.split(path.sep)[0];
-      const workDir = path.join(workRoot, dirName);
+      // 工作目录可能是 .att/work/<id>_<slug>/ 或 .att/work/<题单文件夹>/<id>_<slug>/：向上找到含 problem.json 的目录
+      let workDir = null;
+      let dir = path.dirname(filePath);
+      const rootResolved = path.resolve(workRoot);
+      for (;;) {
+        if (fs.existsSync(path.join(dir, 'problem.json'))) {
+          workDir = dir;
+          break;
+        }
+        const current = path.resolve(dir);
+        if (current === rootResolved || !current.startsWith(rootResolved + path.sep)) break;
+        dir = path.dirname(dir);
+      }
+      if (!workDir) return null;
       const data = workspaceCore.readWorkdir(workDir);
       if (!data) return null;
       return {
@@ -597,6 +610,118 @@ class Context {
     vscode.window.setStatusBarMessage(category ? `$(folder) 已归入分类「${category}」` : `$(circle-slash) 已清除「${problem.title}」的分类`, 2500);
   }
 
+  /** 题目保存到别的题单（右键「保存到题单…」）：可新建自定义题单，也可保存到已有题单或从额外题单移出。 */
+  async saveProblemToList(arg) {
+    const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
+    const problem = this.store.getProblem(id);
+    if (!problem) return;
+    const lists = this.store.lists();
+    const primaryKey = problem.listKey || '';
+    const collections = Array.isArray(problem.collections) ? problem.collections : [];
+    const items = [];
+    items.push({ label: '$(add) 新建题单并保存…', description: '输入新题单名称，创建后把这道题保存进去', action: 'new' });
+    for (const list of lists) {
+      const isPrimary = list.key === primaryKey;
+      const saved = isPrimary || collections.includes(list.key);
+      items.push({
+        label: `${saved ? '$(check)' : '$(library)'} ${list.name}`,
+        description: isPrimary ? '来源题单（爬取时自动归入）' : saved ? '已保存到该题单 · 选择可移出' : `保存到该题单${list.url ? ' · ' + list.url : ''}`,
+        action: saved && !isPrimary ? 'remove' : isPrimary ? 'primary' : 'add',
+        listKey: list.key,
+      });
+    }
+    if (collections.length) items.push({ label: '$(trash) 移出全部自定义题单', description: `当前额外保存在 ${collections.length} 个题单中`, action: 'clear' });
+    const pick = await vscode.window.showQuickPick(items, {
+      title: `保存到题单 · ${problem.title}`,
+      placeHolder: '选择题单：已保存的可移出，未保存的保存进去；也可新建题单（Esc 取消）',
+    });
+    if (!pick) return;
+    const finish = (list, message) => {
+      this.refreshTree();
+      this.pushState();
+      const workDir = this.store.findWorkDir(problem.id);
+      if (workDir) {
+        const updated = this.store.getProblem(problem.id);
+        if (updated) workspaceCore.updateWorkdir(workDir, updated);
+      }
+      vscode.window.showInformationMessage(message);
+    };
+    if (pick.action === 'new') {
+      const name = await vscode.window.showInputBox({
+        title: `新建题单 · ${problem.title}`,
+        prompt: '题单名称（例如：DP 专项 / 补题 / 寒假训练）',
+        placeHolder: '题单名称',
+        ignoreFocusOut: true,
+      });
+      if (name === undefined) return;
+      const clean = name.trim();
+      if (!clean) {
+        vscode.window.showWarningMessage('题单名称不能为空');
+        return;
+      }
+      let list;
+      try {
+        list = this.store.createList(clean);
+      } catch (error) {
+        vscode.window.showErrorMessage(error.message || String(error));
+        return;
+      }
+      this.store.addProblemToCollection(problem.id, list.key);
+      finish(list, `已保存「${problem.title}」到题单「${list.name}」。`);
+      return;
+    }
+    if (pick.action === 'primary') {
+      vscode.window.showInformationMessage(`「${problem.title}」来自题单「${problem.listName || pick.label}」，已默认归入，无需重复保存。`);
+      return;
+    }
+    if (pick.action === 'add') {
+      const list = this.store.getList(pick.listKey);
+      this.store.addProblemToCollection(problem.id, pick.listKey);
+      finish(list, `已保存「${problem.title}」到题单「${list ? list.name : pick.listKey}」。`);
+    } else if (pick.action === 'remove') {
+      const list = this.store.getList(pick.listKey);
+      this.store.removeProblemFromCollection(problem.id, pick.listKey);
+      finish(list, `已把「${problem.title}」移出题单「${list ? list.name : pick.listKey}」。`);
+    } else if (pick.action === 'clear') {
+      this.store.upsertProblem({ ...problem, collections: [] });
+      finish(null, `已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
+    }
+  }
+
+  /** 打开某个题单的工作文件夹（.att/work/<题单文件夹>/），不存在时先创建。 */
+  async openListFolder(listKey) {
+    let key = typeof listKey === 'string' ? listKey : listKey && (listKey.listKey || listKey.id);
+    if (!key) {
+      const lists = this.store.lists();
+      if (!lists.length) {
+        vscode.window.showInformationMessage('还没有题单：爬取一个题单 / 比赛，或右键题目「保存到题单…」新建。');
+        return;
+      }
+      const pick = await vscode.window.showQuickPick(
+        lists.map((list) => ({ label: `$(library) ${list.name}`, description: `.att/work/${list.folder}/`, key: list.key })),
+        { title: '打开题单文件夹', placeHolder: '选择题单' },
+      );
+      if (!pick) return;
+      key = pick.key;
+    }
+    const list = this.store.getList(key);
+    if (!list) {
+      vscode.window.showWarningMessage('没有找到该题单（可能尚未爬取或已删除）');
+      return;
+    }
+    const dir = path.join(this.store.workRoot, list.folder || problemOrigin.listFolderForKey(list.key));
+    fs.mkdirSync(dir, { recursive: true });
+    await vscode.env.openExternal(vscode.Uri.file(dir));
+  }
+
+  /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
+  ensureProblemWorkdir(problem) {
+    const workDir = this.store.findWorkDir(problem.id) || this.store.workDirFor(problem);
+    const language = this.existingSourceLanguage(workDir) || config.templateLanguage();
+    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText(language) });
+    return scaffold.workDir;
+  }
+
   async openUntitled(code, language) {
     const doc = await vscode.workspace.openTextDocument({ language: language || 'cpp', content: String(code || '') });
     await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
@@ -610,7 +735,7 @@ class Context {
       vscode.window.showWarningMessage(`没有找到题目 #${id}（可能已从「我的题目」移除）`);
       return;
     }
-    const workDir = this.store.workDirFor(problem);
+    const workDir = this.store.findWorkDir(problem.id) || this.store.workDirFor(problem);
     const existingLang = this.existingSourceLanguage(workDir);
     const language = existingLang || config.templateLanguage();
     const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText(language) });
@@ -2004,11 +2129,11 @@ class Context {
 
   async crawlInteractive() {
     const input = await vscode.window.showInputBox({
-      title: 'ATT · 爬取题目',
-      prompt: '粘贴题目 / 比赛链接，或输入简写：CF(2278 / cf:2278 / ps:题单)、洛谷(P1000 / ps:123)、AtCoder(at:abc402 或 at:abc402_a)、牛客(nc:16692 / nc:5657/A)、QOJ(qoj:9 / qojc:比赛ID)、HDU(hdu:1000)、VJudge(vj:CodeForces-1A)',
-      placeHolder: '例：https://atcoder.jp/contests/abc402/tasks/abc402_a ｜ nc:5657/A ｜ hdu:1000 ｜ qoj:9',
+      title: 'ATT · 爬取题目 / 题单',
+      prompt: '粘贴题目或题单链接（自动识别单题 / 题单）：CF(contest/gym/group)、洛谷(problem / training / problemSet)、AtCoder(contest)、牛客(problem / contest)、QOJ(problem / contest)、HDU(pid / listproblem?vol=)、VJudge(problem / contest)。简写：cf:2278、ps:123、at:abc402、nc:5657/A、ncc:16692、qoj:9、qojc:123、hdu:1000、hdu:vol:1、vjc:123、vj:CodeForces-1A',
+      placeHolder: '例：https://codeforces.com/contest/2278 ｜ https://www.luogu.com.cn/training/123 ｜ https://ac.nowcoder.com/acm/contest/5657 ｜ hdu:1000',
       ignoreFocusOut: true,
-      validateInput: (value) => (ojCore.parseCrawlInput(value) ? null : '无法识别：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的题目或比赛链接，以及 cf:/ps:/P1000/at:/nc:/qoj:/hdu:/vj: 简写'),
+      validateInput: (value) => (ojCore.parseCrawlInput(value) ? null : '无法识别：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的题目或题单链接，以及 cf:/ps:/P1000/at:/nc:/ncc:/qoj:/qojc:/hdu:/hdu:vol:/vj:/vjc: 简写'),
     });
     if (!input) return;
     await this.crawl(input);
@@ -2031,28 +2156,35 @@ class Context {
   async crawl(rawText) {
     const plan = ojCore.parseCrawlInput(rawText);
     if (!plan) {
-      vscode.window.showWarningMessage('无法识别输入：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的链接，以及 cf:比赛ID、ps:题单ID、P1000、at:abc402、nc:16692、qoj:9、hdu:1000、vj:CodeForces-1A 等简写。');
+      vscode.window.showWarningMessage('无法识别输入：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的题目或题单链接，以及 cf:比赛ID、ps:题单ID、P1000、at:abc402、nc:16692、ncc:16692、qoj:9、qojc:123、hdu:1000、hdu:vol:1、vjc:123、vj:CodeForces-1A 等简写。');
+      return;
+    }
+    if (plan.target === 'cf-group-contest') {
+      vscode.window.showWarningMessage('Codeforces 团队比赛通常仅团队成员登录后可见，暂不支持整场自动爬取：请在浏览器打开比赛页面，逐题复制题目链接爬取。');
       return;
     }
     let localized;
     let translateError = '';
     const translateOptions = await this.crawlTranslateOptions();
-    const singleOj = { 'cf-single': 'codeforces', 'lg-single': 'luogu', 'atcoder-single': 'atcoder', 'nc-single': 'nowcoder', 'qoj-single': 'qoj', 'hdu-single': 'hdu', 'vj-single': 'vjudge' }[plan.target];
+    const cookieOj = ojCore.planOj(plan);
     try {
       localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
-        const cookie = singleOj ? await this.cookieForOj(singleOj) : '';
+        const cookie = cookieOj ? await this.cookieForOj(cookieOj) : '';
         let raw;
         if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url, { cookie });
         else if (plan.target === 'cf-contest') raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId);
         else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid, { cookie });
-        else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId);
+        else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId, { kind: plan.kind, cookie });
         else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle({ contest: plan.contest, task: plan.task, url: plan.url, cookie });
         else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest);
         else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url, { cookie });
+        else if (plan.target === 'nc-contest') raw = await engine.ojCrawlers.crawlNowcoderContest(plan.contestId, { cookie });
         else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie });
+        else if (plan.target === 'vj-contest') raw = await engine.ojCrawlers.crawlVjudgeContest(plan.contestId, { cookie });
         else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId, { cookie });
         else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId);
         else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid, { cookie });
+        else if (plan.target === 'hdu-volume') raw = await engine.ojCrawlers.crawlHduVolume(plan.vol, { cookie });
         else throw new Error('不支持的抓取类型：' + plan.target);
 
         let result = raw;
@@ -2082,22 +2214,81 @@ class Context {
     }
 
     const openAfterCrawl = config.crawlSettings().openAfterCrawl;
+    const listMode = ojCore.isListPlan(plan);
     try {
       if (localized && Array.isArray(localized.problems)) {
-        const added = localized.problems.map((item) => this.store.upsertProblem(this.normalizeCrawled(item)).problem);
+        const listInfo = listMode ? problemOrigin.listInfoForPlan(plan, { name: localized.title || localized.contestName }) : null;
+        if (listInfo) this.store.ensureList(listInfo);
+        const added = localized.problems.map((item) => {
+          const normalized = this.normalizeCrawled(item);
+          if (listInfo) {
+            Object.assign(normalized, {
+              listKey: listInfo.key,
+              listName: listInfo.name,
+              listKind: listInfo.kind,
+              listUrl: listInfo.url,
+              listFolder: listInfo.folder,
+            });
+          }
+          return this.store.upsertProblem(normalized).problem;
+        });
+        let folderCount = 0;
+        if (listInfo && config.crawlSettings().createListFolder) {
+          for (const problem of added) {
+            try {
+              this.ensureProblemWorkdir(problem);
+              folderCount += 1;
+            } catch (error) {
+              this.log(`生成题目文件夹失败（${problem.title}）：${error && error.message ? error.message : error}`);
+            }
+          }
+        }
         this.refreshTree();
         this.pushState();
+        const truncatedNote = localized.truncated && localized.total > added.length ? `（题单共 ${localized.total} 题，本次爬取前 ${added.length} 题）` : '';
+        const folderNote = listInfo
+          ? folderCount > 0
+            ? `已生成 ${folderCount} 个题目文件夹：.att/work/${listInfo.folder}/`
+            : `题单文件夹：.att/work/${listInfo.folder}/`
+          : '';
         if (translateError) vscode.window.showWarningMessage(`已添加 ${added.length} 道题（自动翻译失败，保留原文）：${translateError}`);
-        else vscode.window.showInformationMessage(`已添加 ${added.length} 道题到「我的题目」。`);
+        else {
+          const parts = [];
+          parts.push(listInfo ? `已爬取题单「${listInfo.name}」：${added.length} 道题` : `已添加 ${added.length} 道题到「我的题目」`);
+          if (truncatedNote) parts.push(truncatedNote);
+          if (folderNote) parts.push(folderNote);
+          vscode.window.showInformationMessage(parts.join('；') + '。');
+        }
+        this.log(
+          `爬取完成（${plan.target}）：${added.length} 道题${listInfo ? `，题单「${listInfo.name}」（${listInfo.key}），文件夹 .att/work/${listInfo.folder}/` : ''}`,
+        );
         if (added.length === 1 && openAfterCrawl) {
           await this.openProblem(added[0].id);
           return;
         }
-        const pick = await vscode.window.showQuickPick(
-          added.map((problem) => ({ label: problem.title, description: `${problem.tests.length} 组样例 · ${problem.time_limit} ms`, id: problem.id })),
-          { title: '选择一道题打开', placeHolder: '选择要打开的题目（Esc 跳过）' },
+        const items = [];
+        if (listInfo) {
+          items.push({
+            label: `$(folder-opened) 打开题单文件夹（.att/work/${listInfo.folder}/）`,
+            description: path.join(this.store.workRoot, listInfo.folder),
+            action: 'folder',
+            listKey: listInfo.key,
+          });
+        }
+        items.push(
+          ...added.map((problem) => ({
+            label: `$(file-code) ${problem.title}`,
+            description: `${problem.tests.length} 组样例 · ${problem.time_limit} ms`,
+            action: 'open',
+            id: problem.id,
+          })),
         );
-        if (pick) await this.openProblem(pick.id);
+        const pick = await vscode.window.showQuickPick(items, {
+          title: listInfo ? `题单「${listInfo.name}」· 选择一道题打开` : '选择一道题打开',
+          placeHolder: '选择要打开的题目（Esc 跳过）',
+        });
+        if (pick && pick.action === 'folder') await this.openListFolder(pick.listKey);
+        else if (pick && pick.action === 'open') await this.openProblem(pick.id);
       } else {
         const { problem } = this.store.upsertProblem(this.normalizeCrawled(localized));
         this.refreshTree();

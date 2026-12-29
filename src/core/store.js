@@ -9,6 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { listFolderForKey } = require('./problem-origin');
 
 const MAX_TESTS = 500;
 const MAX_RUNS = 500;
@@ -80,6 +81,16 @@ function cleanProblem(problem) {
   };
   if (raw.source_url) record.source_url = String(raw.source_url);
   if (raw.source) record.source = String(raw.source);
+  for (const key of ['listKey', 'listName', 'listKind', 'listUrl', 'listFolder']) {
+    const value = String(raw[key] == null ? '' : raw[key]).trim();
+    if (value) record[key] = value;
+    else delete record[key];
+  }
+  const collections = Array.isArray(raw.collections)
+    ? [...new Set(raw.collections.map((item) => String(item == null ? '' : item).trim()).filter(Boolean))]
+    : [];
+  if (collections.length) record.collections = collections;
+  else delete record.collections;
   const category = String(raw.category == null ? '' : raw.category).trim();
   if (category) record.category = category;
   else delete record.category;
@@ -128,9 +139,11 @@ class Store {
     this.root = path.resolve(root);
     this.userFile = path.join(this.root, 'problems.json');
     this.progressFile = path.join(this.root, 'progress.json');
+    this.listsFile = path.join(this.root, 'lists.json');
     this.workRoot = path.join(this.root, 'work');
     this._problems = null;
     this._progress = null;
+    this._lists = null;
   }
 
   ensureRoot() {
@@ -141,6 +154,7 @@ class Store {
   invalidate() {
     this._problems = null;
     this._progress = null;
+    this._lists = null;
   }
 
   // ===== 我的题目 =====
@@ -215,13 +229,122 @@ class Store {
     return true;
   }
 
+  // ===== 题单（比赛 / 训练 / 自定义题单） =====
+
+  lists() {
+    if (this._lists) return this._lists;
+    const raw = readJson(this.listsFile, []);
+    const seen = new Set();
+    this._lists = (Array.isArray(raw) ? raw : [])
+      .filter((item) => item && typeof item === 'object' && String(item.key || '').trim())
+      .map((item) => {
+        const key = String(item.key).trim();
+        return {
+          key,
+          name: String(item.name == null ? '' : item.name).trim() || key,
+          kind: String(item.kind || 'list').trim() || 'list',
+          site: String(item.site || '').trim(),
+          url: String(item.url || '').trim(),
+          folder: String(item.folder || '').trim() || listFolderForKey(key),
+          createdAt: Number(item.createdAt) > 0 ? Number(item.createdAt) : Date.now(),
+        };
+      })
+      .filter((item) => {
+        if (seen.has(item.key)) return false;
+        seen.add(item.key);
+        return true;
+      });
+    return this._lists;
+  }
+
+  saveLists(list) {
+    this._lists = Array.isArray(list) ? list : [];
+    this.ensureRoot();
+    writeJson(this.listsFile, this._lists);
+    return this._lists;
+  }
+
+  getList(key) {
+    const k = String(key == null ? '' : key).trim();
+    if (!k) return null;
+    return this.lists().find((item) => item.key === k) || null;
+  }
+
+  findListByName(name) {
+    const n = String(name == null ? '' : name).trim();
+    if (!n) return null;
+    return this.lists().find((item) => item.name === n) || null;
+  }
+
+  /** 新增或更新题单（按 key 匹配）。 */
+  ensureList(info) {
+    const key = String((info && info.key) || '').trim();
+    if (!key) return null;
+    const list = this.lists().slice();
+    const index = list.findIndex((item) => item.key === key);
+    const existing = index >= 0 ? list[index] : null;
+    const record = {
+      key,
+      name: String((info && info.name) || (existing && existing.name) || key).trim() || key,
+      kind: String((info && info.kind) || (existing && existing.kind) || 'list').trim() || 'list',
+      site: String((info && info.site) || (existing && existing.site) || '').trim(),
+      url: String((info && info.url) || (existing && existing.url) || '').trim(),
+      folder: String((info && info.folder) || (existing && existing.folder) || listFolderForKey(key)).trim() || listFolderForKey(key),
+      createdAt: (existing && existing.createdAt) || Number(info && info.createdAt) || Date.now(),
+    };
+    if (index >= 0) list[index] = record;
+    else list.push(record);
+    this.saveLists(list);
+    return record;
+  }
+
+  /** 新建自定义题单；同名题单已存在时直接返回。 */
+  createList(name) {
+    const clean = String(name == null ? '' : name).trim();
+    if (!clean) throw new Error('题单名称不能为空');
+    const existing = this.findListByName(clean);
+    if (existing) return existing;
+    let key = 'custom:' + clean;
+    let suffix = 2;
+    while (this.getList(key)) key = 'custom:' + clean + '-' + suffix++;
+    return this.ensureList({ key, name: clean, kind: 'custom', site: 'custom', folder: listFolderForKey(key) });
+  }
+
+  /** 把题目额外保存到某个题单（若就是来源题单则不重复记录）。 */
+  addProblemToCollection(problemId, listKey) {
+    const problem = this.getProblem(problemId);
+    const key = String(listKey == null ? '' : listKey).trim();
+    if (!problem || !key) return null;
+    if (problem.listKey === key) return problem;
+    const collections = [...new Set([...(problem.collections || []), key])];
+    return this.upsertProblem({ ...problem, collections }).problem;
+  }
+
+  /** 把题目从某个额外题单中移出（不影响来源题单）。 */
+  removeProblemFromCollection(problemId, listKey) {
+    const problem = this.getProblem(problemId);
+    const key = String(listKey == null ? '' : listKey).trim();
+    if (!problem || !key) return null;
+    const collections = (problem.collections || []).filter((item) => item !== key);
+    return this.upsertProblem({ ...problem, collections }).problem;
+  }
+
   // ===== 工作目录 =====
 
   workDirName(problem) {
     return `${problem.id}_${slugify(problem.title)}`;
   }
 
+  /** 题目所属文件夹：爬自题单时放入 .att/work/<题单文件夹>/，否则直接放 .att/work/ 下。 */
+  workListFolder(problem) {
+    const key = problem && problem.listKey ? String(problem.listKey).trim() : '';
+    if (!key) return '';
+    return String((problem && problem.listFolder) || '').trim() || listFolderForKey(key);
+  }
+
   workDirFor(problem) {
+    const folder = this.workListFolder(problem);
+    if (folder) return path.join(this.workRoot, folder, this.workDirName(problem));
     return path.join(this.workRoot, this.workDirName(problem));
   }
 
@@ -240,8 +363,21 @@ class Store {
       return null;
     }
     const prefix = `${numeric}_`;
-    const hit = entries.find((entry) => entry.isDirectory() && entry.name.startsWith(prefix));
-    return hit ? path.join(this.workRoot, hit.name) : null;
+    // 先找 .att/work/<题目目录>（未归入题单），再找 .att/work/<题单>/<题目目录>
+    const direct = entries.find((entry) => entry.isDirectory() && entry.name.startsWith(prefix));
+    if (direct) return path.join(this.workRoot, direct.name);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      let children = [];
+      try {
+        children = fs.readdirSync(path.join(this.workRoot, entry.name), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const hit = children.find((child) => child.isDirectory() && child.name.startsWith(prefix));
+      if (hit) return path.join(this.workRoot, entry.name, hit.name);
+    }
+    return null;
   }
 
   // ===== 做题记录 =====

@@ -122,6 +122,99 @@ test('Store：自定义分类、createdAt 与最近打开时间', () => {
   assert.equal(cleanProblem({ title: 'x', category: '  ' }).category, undefined);
 });
 
+test('problem-list：按网址三级分类（网站 › 比赛 / 题单 › 题目）', () => {
+  const problems = [
+    problem(1, { title: '2278A', source_url: 'https://codeforces.com/contest/2278/problem/A' }),
+    problem(2, { title: '2278B', source_url: 'https://codeforces.com/contest/2278/problem/B' }),
+    problem(3, { title: 'P1000', source: 'luogu', source_url: 'https://www.luogu.com.cn/problem/P1000' }),
+    problem(4, { title: 'abc402_a', source: 'atcoder', source_url: 'https://atcoder.jp/contests/abc402/tasks/abc402_a' }),
+    problem(5, { title: 'NC 5657 A', source: 'nowcoder', source_url: 'https://ac.nowcoder.com/acm/contest/5657/A' }),
+  ];
+  const groups = buildProblemTree(problems, { groupBy: 'origin', sortBy: 'id' });
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ['Codeforces', '洛谷', 'AtCoder', '牛客'],
+  );
+  const cf = groups[0];
+  assert.equal(cf.children.length, 1);
+  assert.equal(cf.children[0].label, 'Codeforces 2278');
+  assert.deepEqual(
+    cf.children[0].problems.map((p) => p.id),
+    [1, 2],
+  );
+  const luogu = groups[1];
+  assert.equal(luogu.children[0].label, '单题');
+  assert.equal(groups[2].children[0].label, 'AtCoder ABC402');
+  assert.equal(groups[3].children[0].label, '牛客比赛 5657');
+});
+
+test('problem-list：按题单分组，支持题目保存到多个题单与未归类', () => {
+  const lists = [
+    { key: 'cf:contest:2278', name: 'Codeforces 2278', kind: 'contest', site: 'codeforces', folder: 'cf-contest-2278' },
+    { key: 'custom:补题', name: '补题', kind: 'custom', site: 'custom', folder: 'custom-补题' },
+  ];
+  const problems = [
+    problem(1, { listKey: 'cf:contest:2278', listName: 'Codeforces 2278', listKind: 'contest', listFolder: 'cf-contest-2278' }),
+    problem(2, { listKey: 'cf:contest:2278', listName: 'Codeforces 2278', listKind: 'contest', listFolder: 'cf-contest-2278', collections: ['custom:补题'] }),
+    problem(3, { source_url: 'https://www.luogu.com.cn/problem/P1000', source: 'luogu', collections: ['custom:补题'] }),
+    problem(4),
+  ];
+  const groups = buildProblemTree(problems, { groupBy: 'list', sortBy: 'id', lists });
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ['Codeforces 2278', '补题', '未归类'],
+  );
+  assert.deepEqual(
+    groups[0].problems.map((p) => p.id),
+    [1, 2],
+  );
+  assert.deepEqual(
+    groups[1].problems.map((p) => p.id),
+    [2, 3],
+  );
+  assert.deepEqual(
+    groups[2].problems.map((p) => p.id),
+    [4],
+  );
+});
+
+test('Store：题单注册表、工作文件夹分层与题目多题单归属', () => {
+  const root = tempDir('att-list-store-');
+  const store = new Store({ root });
+  const list = store.ensureList({ key: 'cf:contest:2278', name: 'Codeforces 2278', kind: 'contest', site: 'codeforces', folder: 'cf-contest-2278' });
+  assert.equal(list.folder, 'cf-contest-2278');
+  assert.equal(store.getList('cf:contest:2278').name, 'Codeforces 2278');
+
+  const { problem } = store.upsertProblem({
+    title: 'A. Test',
+    source_url: 'https://codeforces.com/contest/2278/problem/A',
+    listKey: list.key,
+    listName: list.name,
+    listKind: list.kind,
+    listFolder: list.folder,
+  });
+  const expectedDir = path.join(root, 'work', 'cf-contest-2278', `${problem.id}_a-test`);
+  assert.equal(store.workDirFor(problem), expectedDir);
+  fs.mkdirSync(expectedDir, { recursive: true });
+  assert.equal(store.findWorkDir(problem.id), expectedDir);
+
+  // 自定义题单：同名复用，可创建多个不同题单
+  const custom = store.createList('DP 专项');
+  assert.equal(custom.key, 'custom:DP 专项');
+  assert.equal(custom.folder, 'custom-DP-专项');
+  assert.equal(store.createList('DP 专项').key, custom.key);
+  assert.throws(() => store.createList('  '), /题单名称不能为空/);
+
+  // 保存到别的题单：可多归属，主题单 / 文件夹不变
+  const added = store.addProblemToCollection(problem.id, custom.key);
+  assert.deepEqual(added.collections, [custom.key]);
+  assert.equal(store.workDirFor(added), expectedDir);
+  const again = store.addProblemToCollection(problem.id, list.key);
+  assert.equal(again.collections.length, 1, '保存到来源题单不重复记录');
+  const removed = store.removeProblemFromCollection(problem.id, custom.key);
+  assert.equal(removed.collections, undefined);
+});
+
 test('workspace.readPlainFile：独立文件读取同名测试与 md', () => {
   const dir = tempDir('att-plain-');
   const file = path.join(dir, 'main.cpp');

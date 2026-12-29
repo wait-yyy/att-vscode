@@ -2,7 +2,7 @@
   "name": "att-vscode",
   "displayName": "ATT · 算法训练助手",
   "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、多 OJ 爬题（完整样例 + AI 翻译中文）、可定制分类与排序的题库（来源/自定义分类/状态/难度/标签）、侧边栏测试与无题面独立文件模式、本地编译运行（C++/C/Python/Java）、题面与代码左右分屏/同标签布局、Cookie 自动提交与多账号登录、独立口胡通道、分区设置面板与按语言自定义模板、cph-submit 与 AI 提示/找错/题解/翻译/造数据。",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "publisher": "waityyy",
   "author": "wait-yyy",
   "license": "GPL-3.0-only",
@@ -95,6 +95,18 @@
         "title": "设置分类…",
         "category": "ATT",
         "icon": "$(tag)"
+      },
+      {
+        "command": "att.saveProblemToList",
+        "title": "保存到题单…",
+        "category": "ATT",
+        "icon": "$(library)"
+      },
+      {
+        "command": "att.openListFolder",
+        "title": "打开题单文件夹",
+        "category": "ATT",
+        "icon": "$(folder-opened)"
       },
       {
         "command": "att.panel.cycleLayout",
@@ -337,6 +349,21 @@
           "command": "att.setProblemCategory",
           "when": "view == att.problems && viewItem =~ /^att\\.problem/",
           "group": "inline@2"
+        },
+        {
+          "command": "att.saveProblemToList",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "inline@3"
+        },
+        {
+          "command": "att.saveProblemToList",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "1_modification@0"
+        },
+        {
+          "command": "att.openListFolder",
+          "when": "view == att.problems && viewItem == att.group.list",
+          "group": "1_modification@0"
         },
         {
           "command": "att.openProblemById",
@@ -604,6 +631,8 @@
           "type": "string",
           "enum": [
             "source",
+            "list",
+            "origin",
             "category",
             "status",
             "difficulty",
@@ -612,6 +641,8 @@
           ],
           "enumDescriptions": [
             "按来源平台分组（默认）",
+            "按题单分组（比赛 / 训练题单 / 自定义题单，一道题可保存到多个题单）",
+            "按网址分类（网站 › 比赛 / 题单 › 题目）",
             "按自定义分类分组（右键题目设置分类）",
             "按完成状态分组（未通过 / 已通过）",
             "按难度分组（简单 / 中等 / 困难）",
@@ -649,6 +680,11 @@
           "type": "boolean",
           "default": true,
           "description": "爬取题目成功后自动创建工作目录、打开模板源文件并显示题面面板（与旧版 ATT / CPH 一致）"
+        },
+        "att.crawl.createListFolder": {
+          "type": "boolean",
+          "default": true,
+          "description": "爬取题单（比赛 / 训练 / 题单）时自动在 .att/work/<题单文件夹>/ 下为每道题生成工作文件夹、模板源文件与题面"
         },
         "att.crawl.translate": {
           "type": "boolean",
@@ -722,8 +758,8 @@
   "scripts": {
     "build": "node scripts/build.js",
     "watch": "node scripts/build.js --watch",
-    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
-    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
+    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
+    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
     "package": "node scripts/package.js",
     "release:bump": "node scripts/version.js"
   },

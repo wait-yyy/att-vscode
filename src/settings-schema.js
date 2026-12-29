@@ -68,6 +68,8 @@ const SETTINGS_SCHEMA = [
         type: 'select',
         options: [
           ['source', '按来源平台分组（默认）'],
+          ['list', '按题单分组（比赛 / 训练题单 / 自定义题单）'],
+          ['origin', '按网址分类（网站 › 比赛 / 题单 › 题目）'],
           ['category', '按自定义分类分组'],
           ['status', '按完成状态分组（未通过 / 已通过）'],
           ['difficulty', '按难度分组（简单 / 中等 / 困难）'],
@@ -157,6 +159,7 @@ const SETTINGS_SCHEMA = [
     desc: '爬取题目后的打开行为与自动翻译策略（支持 CF / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）。',
     fields: [
       { key: 'crawl.openAfterCrawl', label: '爬题后自动打开模板源文件与题面', type: 'boolean', hint: '爬完立即创建工作目录、打开模板代码并显示题面' },
+      { key: 'crawl.createListFolder', label: '爬取题单时自动生成题目文件夹', type: 'boolean', hint: '整场 / 题单爬取时在 .att/work/<题单文件夹>/ 下为每道题自动生成源文件与题面' },
       { key: 'crawl.translate', label: '爬题后自动翻译为简体中文', type: 'boolean' },
       { key: 'crawl.useAI', label: '翻译时优先使用 AI', type: 'boolean', hint: '关闭或未配置 AI 时使用免费翻译兜底' },
     ],
@@ -277,6 +280,7 @@ const SETTING_DEFAULTS = {
   'compiler.extraArgs': [],
   'tests.autoRunOnSave': false,
   'crawl.openAfterCrawl': true,
+  'crawl.createListFolder': true,
   'crawl.translate': true,
   'crawl.useAI': true,
   'companion.enabled': true,

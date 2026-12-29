@@ -87,6 +87,16 @@ test('OJ 爬取输入：parseCrawlInput 支持各平台链接与简写', () => {
     ['qojc:123', 'qoj-contest'],
     ['https://acm.hdu.edu.cn/showproblem.php?pid=1000', 'hdu-single'],
     ['hdu:1000', 'hdu-single'],
+    ['https://codeforces.com/gym/104000', 'cf-contest'],
+    ['https://codeforces.com/group/abc/contest/123', 'cf-group-contest'],
+    ['https://www.luogu.com.cn/problemSet/456', 'lg-set'],
+    ['https://ac.nowcoder.com/acm/contest/16692', 'nc-contest'],
+    ['ncc:16692', 'nc-contest'],
+    ['https://vjudge.net/contest/700000', 'vj-contest'],
+    ['vjc:700000', 'vj-contest'],
+    ['https://acm.hdu.edu.cn/listproblem.php?vol=1', 'hdu-volume'],
+    ['hdu:vol:1', 'hdu-volume'],
+    ['hduvol:2', 'hdu-volume'],
   ];
   for (const [input, target] of cases) {
     const plan = oj.parseCrawlInput(input);
@@ -102,6 +112,55 @@ test('OJ 爬取输入：parseCrawlInput 支持各平台链接与简写', () => {
   assert.equal(oj.parseCrawlInput('https://acm.hdu.edu.cn/showproblem.php?pid=1000').pid, '1000');
   assert.equal(oj.parseProblemUrl('https://vjudge.net/problem/AtCoder-abc402_a').handle, 'AtCoder-abc402_a');
   assert.equal(typeof crawlers.crawlVjudgeFromSource, 'function');
+});
+
+test('OJ 爬取输入：自动识别单题 / 题单（isListPlan / planOj / kind）', () => {
+  const listCases = [
+    ['https://codeforces.com/contest/2278', 'codeforces'],
+    ['https://codeforces.com/gym/104000', 'codeforces'],
+    ['https://codeforces.com/group/abc/contest/123', 'codeforces'],
+    ['https://www.luogu.com.cn/training/123', 'luogu'],
+    ['https://www.luogu.com.cn/problemSet/456', 'luogu'],
+    ['ps:123', 'luogu'],
+    ['https://atcoder.jp/contests/abc402', 'atcoder'],
+    ['https://ac.nowcoder.com/acm/contest/16692', 'nowcoder'],
+    ['ncc:16692', 'nowcoder'],
+    ['https://vjudge.net/contest/700000', 'vjudge'],
+    ['vjc:700000', 'vjudge'],
+    ['https://qoj.ac/contest/123', 'qoj'],
+    ['qojc:123', 'qoj'],
+    ['https://acm.hdu.edu.cn/listproblem.php?vol=1', 'hdu'],
+    ['hdu:vol:1', 'hdu'],
+  ];
+  for (const [input, site] of listCases) {
+    const plan = oj.parseCrawlInput(input);
+    assert.ok(plan, `应能识别：${input}`);
+    assert.equal(oj.isListPlan(plan), true, `应识别为题单：${input}`);
+    assert.equal(oj.planOj(plan), site, `题单所属平台：${input}`);
+  }
+  const singleCases = [
+    'https://codeforces.com/contest/2278/problem/A',
+    'https://codeforces.com/problemset/problem/4/A',
+    'https://www.luogu.com.cn/problem/P1000',
+    'P1000',
+    'https://atcoder.jp/contests/abc402/tasks/abc402_a',
+    'https://ac.nowcoder.com/acm/contest/5657/A',
+    'nc:16692',
+    'https://vjudge.net/problem/CodeForces-1A',
+    'vj:CodeForces-1A',
+    'https://qoj.ac/problem/9',
+    'qoj:9',
+    'https://acm.hdu.edu.cn/showproblem.php?pid=1000',
+    'hdu:1000',
+  ];
+  for (const input of singleCases) {
+    const plan = oj.parseCrawlInput(input);
+    assert.ok(plan, `应能识别：${input}`);
+    assert.equal(oj.isListPlan(plan), false, `应识别为单题：${input}`);
+  }
+  assert.equal(oj.parseCrawlInput('https://www.luogu.com.cn/training/123').kind, 'training');
+  assert.equal(oj.parseCrawlInput('https://www.luogu.com.cn/problemSet/456').kind, 'set');
+  assert.equal(oj.isListPlan(null), false);
 });
 
 test('OJ 爬取输入：submitPageUrl / problemToken / 自动提交能力', () => {
