@@ -2,6 +2,8 @@
 
 // 题面与输出处理的纯函数（不依赖 vscode，可单测）。
 
+const { normalizeMarkdown } = require('../engine/utils/rich-text-source');
+
 const DIFFICULTY_LABELS = {
   easy: '简单',
   medium: '中等',
@@ -79,7 +81,7 @@ function problemToMarkdown(problem, options = {}) {
 
   const section = (title, content) => {
     if (content == null) return;
-    const text = String(content).trim();
+    const text = normalizeMarkdown(String(content)).trim();
     if (!text) return;
     lines.push('');
     lines.push(`## ${title}`);

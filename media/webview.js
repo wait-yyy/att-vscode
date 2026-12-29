@@ -266,6 +266,108 @@
 
   // ===== 题面 =====
 
+  // 把题面 Markdown 按二级标题拆成多个分区（只在围栏代码块之外切分）
+  function splitStatementSections(markdown) {
+    const lines = String(markdown || '').split('\n');
+    const intro = [];
+    const sections = [];
+    let current = null;
+    let fenceChar = '';
+    let fenceLen = 0;
+    for (const line of lines) {
+      const fence = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceChar) {
+        if (fence && fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2].trim()) {
+          fenceChar = '';
+          fenceLen = 0;
+        }
+      } else if (fence) {
+        fenceChar = fence[1][0];
+        fenceLen = fence[1].length;
+      } else {
+        const head = /^##\s+(.+?)\s*$/.exec(line);
+        if (head) {
+          current = { title: head[1], lines: [] };
+          sections.push(current);
+          continue;
+        }
+      }
+      if (current) current.lines.push(line);
+      else intro.push(line);
+    }
+    return {
+      intro: intro.join('\n').trim(),
+      sections: sections.map((sec) => ({ title: sec.title, body: sec.lines.join('\n').trim() })),
+    };
+  }
+
+  // 从「输入：\n\n```...```」这样的片段中取出代码围栏内容
+  function extractFenceAfter(text, labelRe) {
+    const match = labelRe.exec(text);
+    if (!match) return null;
+    const rest = text.slice(match.index + match[0].length);
+    const fence = /(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\2(?=\n|$)/.exec(rest);
+    if (!fence) return null;
+    return fence[3].replace(/\n$/, '');
+  }
+
+  // 解析「## 样例」里的 ### 样例 #n + 输入/输出 代码块
+  function parseStatementSamples(body) {
+    const text = String(body || '');
+    const heads = [];
+    const re = /^###\s+(.+?)\s*$/gm;
+    let m;
+    while ((m = re.exec(text))) heads.push({ title: m[1], start: m.index, bodyStart: m.index + m[0].length });
+    const samples = [];
+    for (let i = 0; i < heads.length; i++) {
+      const end = i + 1 < heads.length ? heads[i + 1].start : text.length;
+      const chunk = text.slice(heads[i].bodyStart, end);
+      const input = extractFenceAfter(chunk, /(?:^|\n)\s*输入\s*[：:]?\s*(?=\n|$)/);
+      const output = extractFenceAfter(chunk, /(?:^|\n)\s*输出\s*[：:]?\s*(?=\n|$)/);
+      if (input !== null || output !== null) {
+        samples.push({ title: heads[i].title.trim(), input: input === null ? '' : input, output: output === null ? '' : output });
+      }
+    }
+    return samples;
+  }
+
+  function renderStatementMarkdown(markdown) {
+    if (window.ATTRichText && typeof window.ATTRichText.render === 'function') {
+      return window.ATTRichText.render(markdown);
+    }
+    return `<pre class="code-block">${esc(markdown)}</pre>`;
+  }
+
+  function statementSectionClass(title) {
+    if (/^输入/.test(title)) return 'stmt-section stmt-io stmt-input';
+    if (/^输出/.test(title)) return 'stmt-section stmt-io stmt-output';
+    if (/样例/.test(title)) return 'stmt-section stmt-samples';
+    return 'stmt-section';
+  }
+
+  function statementSectionBadge(title) {
+    if (/^输入/.test(title)) return '<span class="stmt-badge stmt-badge-in">输入</span>';
+    if (/^输出/.test(title)) return '<span class="stmt-badge stmt-badge-out">输出</span>';
+    if (/^题目描述|^题面/.test(title)) return '<span class="stmt-badge stmt-badge-desc">题面</span>';
+    if (/样例/.test(title)) return '<span class="stmt-badge stmt-badge-sample">样例</span>';
+    return '';
+  }
+
+  function renderSampleCards(samples) {
+    const cards = samples
+      .map(
+        (sample, index) => `<div class="sample-card">
+          <div class="sample-head">${esc(sample.title || `样例 #${index + 1}`)}</div>
+          <div class="sample-grid">
+            <div class="sample-col"><div class="sample-label">输入</div><pre class="sample-pre">${sample.input ? esc(sample.input) : '<span class="sample-empty">（空）</span>'}</pre></div>
+            <div class="sample-col"><div class="sample-label">输出</div><pre class="sample-pre">${sample.output ? esc(sample.output) : '<span class="sample-empty">（空）</span>'}</pre></div>
+          </div>
+        </div>`,
+      )
+      .join('');
+    return `<div class="sample-list">${cards}</div>`;
+  }
+
   function ensureStatement() {
     const el = $('tab-statement');
     if (!S || S.empty) {
@@ -283,13 +385,36 @@
     const tags = (Array.isArray(S.tags) ? S.tags : []).filter((tag) => tag && !skip.has(tag));
     const tagsHtml = tags.length ? `<div class="stmt-tags">${tags.map((tag) => `<span class="tag-chip">${esc(tag)}</span>`).join('')}</div>` : '';
 
-    let body;
-    if (window.ATTRichText && typeof window.ATTRichText.render === 'function') {
-      body = window.ATTRichText.render(markdown);
-    } else {
-      body = `<pre class="code-block">${esc(markdown)}</pre>`;
+    // 提取首行一级标题直接挂在容器下（CSS 已隐藏，避免与面板头部标题重复）
+    let titleHtml = '';
+    let rest = markdown;
+    const h1 = /^\s*#\s+(.+?)\s*(?:\n|$)/.exec(rest);
+    if (h1) {
+      titleHtml = `<h1 class="stmt-title">${esc(h1[1])}</h1>`;
+      rest = rest.slice(h1[0].length);
     }
-    el.innerHTML = tagsHtml + body;
+    const { intro, sections } = splitStatementSections(rest);
+    const parts = [titleHtml, tagsHtml];
+    if (intro) parts.push(`<div class="stmt-intro markdown-body">${renderStatementMarkdown(intro)}</div>`);
+    if (!sections.length) {
+      parts.push(`<div class="stmt-content markdown-body">${renderStatementMarkdown(rest)}</div>`);
+    } else {
+      sections.forEach((sec) => {
+        let bodyHtml;
+        if (/样例/.test(sec.title)) {
+          const samples = parseStatementSamples(sec.body);
+          bodyHtml = samples.length
+            ? renderSampleCards(samples)
+            : `<div class="markdown-body">${renderStatementMarkdown(sec.body)}</div>`;
+        } else {
+          bodyHtml = `<div class="markdown-body">${renderStatementMarkdown(sec.body)}</div>`;
+        }
+        parts.push(
+          `<section class="${statementSectionClass(sec.title)}"><div class="stmt-head" role="heading" aria-level="2">${statementSectionBadge(sec.title)}<span class="stmt-head-text">${esc(sec.title)}</span></div>${bodyHtml}</section>`,
+        );
+      });
+    }
+    el.innerHTML = parts.join('');
   }
 
   // ===== 结果 =====

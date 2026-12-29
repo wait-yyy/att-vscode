@@ -3,7 +3,12 @@
 // 多 OJ 题面爬虫：AtCoder / 牛客 / QOJ / HDU / VJudge（+ Codeforces / 洛谷 由已有模块负责）。
 // 输出结构与 codeforces.js / luogu.js 的题目对象保持一致，供 Context.normalizeCrawled → store.upsertProblem 使用。
 
-const { htmlToMarkdown, decodeHtmlEntities } = require('../utils/rich-text-source');
+const {
+  htmlToCleanMarkdown,
+  normalizeMarkdown,
+  equationTexFromUrl,
+  decodeHtmlEntities,
+} = require('../utils/rich-text-source');
 const { smartRequest, requestJson, parseCookieString } = require('../utils/http-request');
 const codeforces = require('./codeforces');
 
@@ -79,7 +84,7 @@ function ensureAbsoluteUrl(base, src) {
   return value;
 }
 
-/** 把 HTML 片段转成 Markdown，并把相对图片地址补成绝对地址。 */
+/** 把 HTML 片段转成干净 Markdown，并把相对图片地址补成绝对地址。 */
 function richMarkdown(html, base) {
   if (!html || !String(html).trim()) return '';
   const withImages = String(html).replace(/<img\b[^>]*>/gi, (tag) => {
@@ -87,9 +92,7 @@ function richMarkdown(html, base) {
     const abs = ensureAbsoluteUrl(base, src);
     return abs ? `<img src="${abs}">` : tag;
   });
-  return htmlToMarkdown(withImages)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return normalizeMarkdown(htmlToCleanMarkdown(withImages)).trim();
 }
 
 function makeProblem({ title, difficulty = 'medium', tags, description, input_format = '', output_format = '', constraints = '', time_limit = 2000, memory_limit = 256, source_url, source, tests = [], extra = {} }) {
@@ -283,6 +286,47 @@ function parseNowcoderPageInfo(html) {
   return info;
 }
 
+function nowcoderAttr(tag, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(String(tag || ''));
+  return m ? decodeHtmlEntities(m[1] || m[2] || m[3] || '') : '';
+}
+
+/** 把牛客 equation 公式图片转成 $tex$，其余内容走通用 HTML → Markdown。 */
+function nowcoderMarkdown(html) {
+  if (!html || !String(html).trim()) return '';
+  const withMath = String(html).replace(/<img\b[^>]*>/gi, (tag) => {
+    const src = nowcoderAttr(tag, 'src');
+    if (!/equation\?/i.test(src)) return tag;
+    const tex = equationTexFromUrl(src);
+    if (tex === null) return tag;
+    return tex ? `$${tex}$` : '';
+  });
+  return richMarkdown(withMath, UA_HOSTS.nowcoder);
+}
+
+function nowcoderHeadings(html) {
+  const heads = [];
+  const re = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
+  let m;
+  while ((m = re.exec(String(html || '')))) {
+    heads.push({
+      title: stripTags(m[2]).replace(/[:：]\s*$/, '').trim(),
+      start: m.index,
+      bodyStart: m.index + m[0].length,
+    });
+  }
+  return heads;
+}
+
+function nowcoderSectionBody(html, heads, index) {
+  const end = index + 1 < heads.length ? heads[index + 1].start : html.length;
+  return html.slice(heads[index].bodyStart, end);
+}
+
+const NCODER_INPUT_TITLE = /^(?:输入描述|输入格式|输入说明|输入要求|输入)$/;
+const NCODER_OUTPUT_TITLE = /^(?:输出描述|输出格式|输出说明|输出要求|输出)$/;
+const NCODER_HINT_TITLE = /^(?:提示|说明|备注|数据范围|注意|hint|note)$/i;
+
 function parseNowcoderProblem(html) {
   const source = String(html || '');
   const pageInfo = parseNowcoderPageInfo(source);
@@ -297,27 +341,57 @@ function parseNowcoderProblem(html) {
   const mm = /空间限制[：:][^0-9]*([\d.]+)\s*([MG])/i.exec(metaHtml);
   if (mm) memoryMb = mm[2].toUpperCase() === 'G' ? Math.round(Number(mm[1]) * 1024) : Math.round(Number(mm[1]));
 
-  // 题目描述：<div class="subject-question"> 到下一个 <h2 或 .question-oi 之前
-  let descHtml = '';
-  const dStart = source.indexOf('<div class="subject-question">');
-  if (dStart >= 0) {
-    const bodyStart = dStart + '<div class="subject-question">'.length;
-    const rest = source.slice(bodyStart);
-    const ends = ['<h2', '<div class="question-oi"', '<div class="js-sample-io"'].map((k) => rest.indexOf(k)).filter((i) => i >= 0);
-    const cut = ends.length ? Math.min(...ends) : Math.min(rest.length, 60000);
-    descHtml = rest.slice(0, cut);
-  }
-  // 牛客公式图片 → $tex$
-  descHtml = descHtml.replace(/<img\b[^>]*src="[^"]*equation\?tex=([^"&]*)[^"]*"[^>]*>/gi, (all, tex) => {
-    try {
-      return `$${decodeURIComponent(tex.replace(/\+/g, ' '))}$`;
-    } catch (_) {
-      return all;
-    }
-  });
+  // 样例区域起点（question-oi / js-sample-io），用于把正文与样例区分开
+  const sampleMarker = /<div[^>]*class=["'][^"']*\bquestion-oi\b/i.exec(source);
+  const jsSampleIdx = source.indexOf('js-sample-io');
+  const sampleStart = sampleMarker ? sampleMarker.index : jsSampleIdx >= 0 ? jsSampleIdx : -1;
+  const headRegion = sampleStart > 0 ? source.slice(0, sampleStart) : source;
 
-  const inputHtml = firstMatch(source, /输入描述[:：]?\s*<\/h2>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || firstMatch(source, /输入描述[:：]?\s*<\/h2>\s*<pre[^>]*>([\s\S]*?)<\/pre>/i);
-  const outputHtml = firstMatch(source, /输出描述[:：]?\s*<\/h2>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || firstMatch(source, /输出描述[:：]?\s*<\/h2>\s*<pre[^>]*>([\s\S]*?)<\/pre>/i);
+  // 题目描述容器（平衡 div，避免被内部嵌套 div 提前截断）
+  let descHtml = '';
+  const descOpen = /<div[^>]*class=["'][^"']*\bsubject-question\b[^"']*["'][^>]*>/i.exec(source);
+  if (descOpen) descHtml = extractBalancedDiv(source, descOpen.index);
+
+  let inputHtml = '';
+  let outputHtml = '';
+  let hintHtml = '';
+
+  // 情况一：输入 / 输出 / 提示小标题嵌在描述容器内部
+  const innerHeads = nowcoderHeadings(descHtml);
+  const innerInputIdx = innerHeads.findIndex((h) => NCODER_INPUT_TITLE.test(h.title));
+  if (innerInputIdx >= 0) {
+    const outIdx = innerHeads.findIndex((h) => NCODER_OUTPUT_TITLE.test(h.title));
+    const hintIdx = innerHeads.findIndex((h) => NCODER_HINT_TITLE.test(h.title));
+    inputHtml = nowcoderSectionBody(descHtml, innerHeads, innerInputIdx);
+    if (outIdx >= 0) outputHtml = nowcoderSectionBody(descHtml, innerHeads, outIdx);
+    if (hintIdx >= 0) hintHtml = nowcoderSectionBody(descHtml, innerHeads, hintIdx);
+    descHtml = descHtml.slice(0, innerHeads[innerInputIdx].start);
+  } else {
+    // 情况二：牛客常规布局，描述在 .subject-question，输入 / 输出描述是同级的 h2 + pre/div
+    const heads = nowcoderHeadings(headRegion);
+    const inIdx = heads.findIndex((h) => NCODER_INPUT_TITLE.test(h.title));
+    const outIdx = heads.findIndex((h) => NCODER_OUTPUT_TITLE.test(h.title));
+    const hintIdx = heads.findIndex((h) => NCODER_HINT_TITLE.test(h.title));
+    if (inIdx >= 0) inputHtml = nowcoderSectionBody(headRegion, heads, inIdx);
+    if (outIdx >= 0) outputHtml = nowcoderSectionBody(headRegion, heads, outIdx);
+    if (hintIdx >= 0) hintHtml = nowcoderSectionBody(headRegion, heads, hintIdx);
+  }
+  const cutAtSample = (value) => {
+    const s = String(value || '');
+    const idx = s.search(/<div[^>]*class=["'][^"']*\bquestion-oi\b/i);
+    return idx >= 0 ? s.slice(0, idx) : s;
+  };
+  inputHtml = cutAtSample(inputHtml);
+  outputHtml = cutAtSample(outputHtml);
+  hintHtml = cutAtSample(hintHtml);
+
+  // 兜底：更老的排版没有可识别标题时按旧的 pre/div 正则提取
+  if (!inputHtml.trim()) {
+    inputHtml = firstMatch(source, /输入描述[:：]?\s*<\/h[1-6]>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || '';
+  }
+  if (!outputHtml.trim()) {
+    outputHtml = firstMatch(source, /输出描述[:：]?\s*<\/h[1-6]>\s*(?:<pre[^>]*>([\s\S]*?)<\/pre>|<div[^>]*>([\s\S]*?)<\/div>)/i, 1) || '';
+  }
 
   const tests = extractNowcoderSamples(source);
 
@@ -326,9 +400,10 @@ function parseNowcoderProblem(html) {
     title,
     time_limit: timeSec ? Math.round(timeSec * 1000) : 2000,
     memory_limit: memoryMb,
-    description: richMarkdown(descHtml, UA_HOSTS.nowcoder),
-    input_format: richMarkdown(inputHtml, UA_HOSTS.nowcoder),
-    output_format: richMarkdown(outputHtml, UA_HOSTS.nowcoder),
+    description: nowcoderMarkdown(descHtml),
+    input_format: nowcoderMarkdown(inputHtml),
+    output_format: nowcoderMarkdown(outputHtml),
+    hint: nowcoderMarkdown(hintHtml),
     tests,
   };
 }
@@ -398,11 +473,12 @@ async function crawlNowcoderSingle(input, options = {}) {
   if (!parsed.title && !parsed.description) {
     throw new Error('未能解析牛客题目页面（该题可能需要登录后查看；已登录请先在「账号与登录」中保存牛客账号或 Cookie）');
   }
-  const constraints = [
+  const meta = [
     `来源: 牛客 ${parsed.pageInfo.problemId || ''}${parsed.pageInfo.contestId ? '（比赛 ' + parsed.pageInfo.contestId + '）' : ''}`.trim(),
     `时间限制: ${parsed.time_limit} ms`,
     `内存限制: ${parsed.memory_limit} MB`,
   ].join('\n');
+  const constraints = [meta, parsed.hint || ''].filter(Boolean).join('\n\n');
   return makeProblem({
     title: parsed.title || `牛客 ${parsed.pageInfo.problemId || ''}`,
     tags: ['牛客'],

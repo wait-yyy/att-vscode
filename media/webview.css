@@ -2121,3 +2121,184 @@ body.sidebar-body {
   border-color: color-mix(in srgb, var(--att-fg) 18%, transparent);
   color: var(--att-muted);
 }
+
+/* ===== 题面分区卡片（题目描述 / 输入 / 输出 / 样例） ===== */
+
+#tab-statement .stmt-title[hidden] {
+  display: none;
+}
+
+#tab-statement .stmt-intro {
+  margin-bottom: 4px;
+}
+
+#tab-statement .stmt-section {
+  margin-top: 16px;
+  padding: 15px 18px 14px;
+  border: 1px solid var(--att-border-soft);
+  border-radius: var(--att-radius);
+  background: var(--att-surface);
+}
+
+#tab-statement .stmt-section > .markdown-body > *:first-child {
+  margin-top: 0;
+}
+
+#tab-statement .stmt-section > .markdown-body > *:last-child {
+  margin-bottom: 0;
+}
+
+#tab-statement .stmt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--att-fg);
+  letter-spacing: 0.1px;
+}
+
+#tab-statement .stmt-head-text {
+  min-width: 0;
+}
+
+#tab-statement .stmt-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.65;
+  letter-spacing: 0.3px;
+  background: var(--att-surface-3);
+  color: var(--att-muted);
+}
+
+#tab-statement .stmt-badge-in {
+  background: color-mix(in srgb, var(--att-link) 18%, transparent);
+  color: var(--att-link);
+}
+
+#tab-statement .stmt-badge-out {
+  background: color-mix(in srgb, var(--att-ok) 18%, transparent);
+  color: var(--att-ok);
+}
+
+#tab-statement .stmt-badge-desc {
+  background: color-mix(in srgb, var(--att-accent) 22%, transparent);
+  color: color-mix(in srgb, var(--att-accent) 70%, var(--att-fg));
+}
+
+#tab-statement .stmt-io {
+  border-left: 3px solid var(--att-border);
+}
+
+#tab-statement .stmt-io.stmt-input {
+  border-left-color: var(--att-link);
+}
+
+#tab-statement .stmt-io.stmt-output {
+  border-left-color: var(--att-ok);
+}
+
+#tab-statement .stmt-samples {
+  background: transparent;
+  border-style: dashed;
+}
+
+#tab-statement .sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#tab-statement .sample-card {
+  overflow: hidden;
+  border: 1px solid var(--att-border-soft);
+  border-radius: var(--att-radius-sm);
+  background: var(--att-surface);
+}
+
+#tab-statement .sample-head {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--att-muted);
+  background: var(--att-surface-2);
+  border-bottom: 1px solid var(--att-border-soft);
+}
+
+#tab-statement .sample-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#tab-statement .sample-col {
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+
+#tab-statement .sample-col + .sample-col {
+  border-left: 1px solid var(--att-border-soft);
+}
+
+#tab-statement .sample-label {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--att-muted);
+}
+
+#tab-statement .sample-pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--att-code-bg);
+  border: 1px solid var(--att-border-soft);
+  border-radius: var(--att-radius-xs);
+  color: var(--att-text);
+  font-family: var(--att-mono);
+  font-size: var(--att-code-size, 12.5px);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#tab-statement .sample-empty {
+  color: var(--att-muted);
+  font-style: italic;
+}
+
+/* 公式始终跟随正文颜色，避免主题/第三方样式导致深色背景下发黑 */
+.markdown-body .katex,
+.markdown-body .katex-display {
+  color: var(--att-text);
+}
+
+/* 深色主题下给图片加浅色底，避免牛客/其它 OJ 透明底黑色公式图片看不清 */
+body.vscode-dark .markdown-body img,
+body.vscode-high-contrast .markdown-body img {
+  background: #ffffff;
+  padding: 6px;
+}
+
+@media (max-width: 640px) {
+  #tab-statement .sample-grid {
+    grid-template-columns: 1fr;
+  }
+
+  #tab-statement .sample-col + .sample-col {
+    border-left: 0;
+    border-top: 1px solid var(--att-border-soft);
+  }
+
+  #tab-statement .stmt-section {
+    padding: 13px 14px 12px;
+  }
+}

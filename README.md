@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.1.0**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题 → 可定制的题库分类与自定义分类 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+当前版本 **v1.1.1**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题 → 可定制的题库分类与自定义分类 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -142,7 +142,7 @@
 
 ## 快速开始
 
-1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.1.0.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
+1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.1.1.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
 2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
 3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板；写代码后按 `Ctrl+Alt+R` 运行测试，测试点在左侧「测试」侧边栏里编辑与运行。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
