@@ -473,6 +473,21 @@ async function launchLoginBrowser(options = {}) {
         return [];
       }
     },
+    /**
+     * 在浏览器里打开一个新标签页访问指定 URL，并等待其加载完成。
+     * 用于登录成功后导航到目标域，触发该域下发 HttpOnly 会话 Cookie（例如牛客的 csrf_token）。
+     * 返回新标签页的 targetId，失败返回 ''。
+     */
+    async navigateTo(url, waitMs = 5000) {
+      try {
+        const created = await cdp.send('Target.createTarget', { url });
+        const targetId = created && created.targetId;
+        if (targetId) await sleep(waitMs);
+        return targetId || '';
+      } catch (_) {
+        return '';
+      }
+    },
     async close() {
       try {
         cdp.close();

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.5] — 2026-12-30
+
+- 修复牛客登录判定错误：之前把「缺 csrf_token」当成「未登录」，但 csrf_token 是登录 ACM 竞赛域（ac.nowcoder.com）之后才下发的 HttpOnly Cookie；用户常在 www 主站登录，导致登录成功却永远等不到 csrf_token、一直卡在等待。现在登录判定改为以登录态为准（`window.isLogin=true` / `ownerId`），csrf_token 缺失仅作提交时的警告。
+- 牛客登录入口改为 `https://ac.nowcoder.com/login?callBack=/`，登录后回调到 ACM 域，确保竞赛系统登录态正确建立。
+- 浏览器登录成功后，若仍缺 csrf_token，自动导航到 ac.nowcoder.com 补齐提交凭证。
+
 ## [1.3.4] — 2026-12-30
 
 - 修复登录进程清理失效导致登录窗口反复秒退：`commandUsesProfile` 的盘符大小写归一化在 Windows 上失效（`C:` 与 `c:` 被当作不同路径），导致 `findProfileBrowserProcesses` 找不到占用的残留进程、`terminateProfileBrowsers` 杀不干净。现在统一盘符小写 + 分隔符归一化后再比较，能可靠定位并清理占用同一登录配置的浏览器进程树。

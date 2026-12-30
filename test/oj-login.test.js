@@ -237,6 +237,8 @@ test('verifyLogin：牛客 登录成功 / 未登录 / 风控', async () => {
 });
 
 test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺失项', async () => {
+  // 牛客：csrf_token 只在访问 ACM 竞赛系统后才下发，不能据此判未登录；缺它时仍走在线校验，
+  // 以登录态为准，仅把 csrf_token 记入 missing 供后续警告。
   let requested = 0;
   const nowcoder = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
     requestImpl: async () => {
@@ -244,10 +246,17 @@ test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺�
       return { status: 200, data: '' };
     },
   });
-  assert.equal(nowcoder.ok, false);
+  assert.equal(nowcoder.ok, null); // 无法识别登录态（而不是「未登录」）
   assert.deepEqual(nowcoder.missing, ['csrf_token']);
-  assert.match(nowcoder.message, /csrf_token/);
-  assert.equal(requested, 0);
+  assert.equal(requested, 1);
+
+  // 牛客：登录态为 true 时，即使缺 csrf_token 也判定已登录，并把 csrf_token 记入 missing 警告
+  const loggedIn = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+    requestImpl: async () => ({ status: 200, data: 'window.isLogin = true; window.globalInfo.ownerId = "12345"' }),
+  });
+  assert.equal(loggedIn.ok, true);
+  assert.deepEqual(loggedIn.missing, ['csrf_token']);
+  assert.match(loggedIn.message, /csrf_token/);
 
   const luogu = await ojLogin.verifyLogin('luogu', '_uid=1', { requestImpl: async () => ({ status: 200, data: '' }) });
   assert.equal(luogu.ok, false);
