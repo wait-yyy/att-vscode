@@ -45,14 +45,15 @@ src/context.js（Context）
    ├─ core/workspace.js             → .att/work/<id>_<slug>/、.cph/、独立文件模式
    ├─ core/judge.js → engine/services/evaluator.js
    ├─ engine/services/{codeforces,luogu,translator,llm,kouhu}
-   ├─ panel.js + media/webview.js   → 题面 / 测试 / 结果 / AI 四个标签
+   ├─ panel.js + media/webview.js   → 题面 / AI 两个标签（运行结果与 OJ 提交结果在侧边栏测试视图展示）
+   ├─ tests-view.js + media/tests-view.js → 侧边栏「测试」：用例编辑、完整运行结果、OJ 提交结果（WA 特殊卡片）
    ├─ tree.js                       → 侧边栏题库
    └─ companion-server.js           → 127.0.0.1:27121
 ```
 
 - **`src/core/*` 与 `src/engine/*` 不 require `vscode`**，因此全部逻辑都能在普通 Node 下用 `node --test` 直接测试（`test/core.test.js` 会真实调用本机 `g++` / `python` 验证 AC/WA/CE/TLE）。
-- **Webview 只通过 `postMessage` 与宿主通信**：前端发 `ready / run / compile / saveTests / ai / kouhu / submit / refetch / openFile / openExternal / command / applyCode / copy`；宿主回 `state / result / tests / toast / busy / ai / showTab`。
-- **判题流程**：`Context.runTests` 读取当前目标（工作目录或独立文件）→ 落盘源码与测试 → `judge.runTests`（编译一次，逐测试点运行、墙钟超时、进程树清理、输出截断 2MB、输出归一化比较）→ `Store.recordRun` 记录进度 → 推送结果到面板并更新状态栏。
+- **Webview 只通过 `postMessage` 与宿主通信**：前端发 `ready / run / compile / saveTests / ai / kouhu / submit / refetch / openFile / openExternal / command / applyCode / copy`；宿主回 `state / result / tests / toast / busy / ai / showTab`。题目面板只保留「题面 / AI 助手」标签；侧边栏「测试」视图通过 `state` 接收当前题目、用例、完整运行结果与最近一次 OJ 提交结果（`Context.lastSubmit`），运行结果只渲染汇总卡片，各测试点的状态 / 耗时 / 失败时的实际输出与 stderr 直接并入对应测试卡片，避免重复展示输入与期望输出，WA 提交时前端渲染特殊抖动高亮卡片。
+- **判题流程**：`Context.runTests` 读取当前目标（工作目录或独立文件）→ 落盘源码与测试 → `judge.runTests`（编译一次，逐测试点运行、墙钟超时、进程树清理、输出截断 2MB、输出归一化比较）→ `Store.recordRun` 记录进度 → 推送完整结果到侧边栏「测试」视图并更新状态栏；`Context.submitAuto` 在提交、轮询、判定各阶段通过 `setSubmitState` 把 OJ 状态同步到侧边栏。
 - **独立文件模式**：`Context.resolveTarget(uri)` 根据文件路径判断它属于某个 `.att/work/<dir>`，还是独立的 `.cpp/.py/...`；后者通过 `core/workspace.readStandalone` 读取同目录 `.cph` 缓存、`<stem>.json`、`<stem>.md`、`<stem>.att-tests.json`。
 - **Companion 流程**：`POST` → `core/companion.companionToProblem` → `Store.upsertProblem` → 60ms 后刷新树、按 `autoOpen` 打开题目（`scaffoldWorkdir` + 面板）；Codeforces / 洛谷题目再异步 `enrichProblem`（爬虫 + 翻译 + 写回题面并刷新缓存）。
 

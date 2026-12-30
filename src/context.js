@@ -100,6 +100,7 @@ class Context {
 
     this.currentTarget = null;
     this.lastResult = null;
+    this.lastSubmit = null;
     this.aiState = null;
     this.aiConfigured = false;
     this.diagUri = null;
@@ -296,6 +297,7 @@ class Context {
     if (!target) return current;
     this.currentTarget = target;
     this.lastResult = null;
+    this.lastSubmit = null;
     this.aiState = null;
     vscode.commands.executeCommand('setContext', 'att.activeProblem', true);
     this.pushState();
@@ -311,6 +313,7 @@ class Context {
     const oldKey = this.currentTarget ? this.currentTarget.key : null;
     if (newKey !== oldKey) {
       this.lastResult = null;
+      this.lastSubmit = null;
       this.aiState = null;
     }
     this.currentTarget = target;
@@ -352,7 +355,6 @@ class Context {
         ].join('\n')
       : '';
     const markdown = isPlain ? plainMarkdown : t.kind === 'standalone' && t.statementMarkdown ? t.statementMarkdown : statement.problemToMarkdown(t.problem, { preview: true });
-    const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
     const sourceUrl = t.problem.source_url || '';
     const ref = sourceUrl ? ojCore.parseProblemUrl(sourceUrl) : null;
     const oj = ref ? ref.oj : '';
@@ -381,7 +383,6 @@ class Context {
       filePath: t.filePath,
       panelLayout: config.panelSettings().layout,
       solved: t.problem.id > 0 ? this.store.isSolved(t.problem.id) : false,
-      result,
       ai: this.aiState,
     };
   }
@@ -398,11 +399,20 @@ class Context {
     this.testsView.post({ type: 'toast', level, message });
   }
 
-  /** 侧边栏「测试」视图状态：当前题目 + 测试 + 最近一次运行结果（按用例编号对应）+ 提交入口信息。 */
+  /** 更新最近一次 OJ 提交状态并推送到侧边栏「测试」视图。 */
+  setSubmitState(t, patch) {
+    if (!t) return;
+    const prev = this.lastSubmit && this.lastSubmit.key === t.key ? this.lastSubmit : {};
+    this.lastSubmit = { ...prev, key: t.key, ...patch };
+    this.testsView.update(this.buildTestsViewState());
+  }
+
+  /** 侧边栏「测试」视图状态：当前题目 + 测试 + 完整运行结果 + OJ 提交结果 + 提交入口信息。 */
   buildTestsViewState() {
     const t = this.currentTarget;
     if (!t) return { empty: true, key: '__empty__' };
     const result = this.lastResult && this.lastResult.key === t.key ? this.lastResult : null;
+    const submission = this.lastSubmit && this.lastSubmit.key === t.key ? this.lastSubmit : null;
     const ref = t.problem.source_url ? ojCore.parseProblemUrl(String(t.problem.source_url)) : null;
     const oj = ref ? ref.oj : '';
     const busy = this._runBusy ? this._busyLabel || '运行中…' : this._submitBusy ? this._busyLabel || '提交中…' : '';
@@ -419,22 +429,11 @@ class Context {
       tests: t.tests,
       result: result
         ? {
-            key: result.key,
-            kind: result.kind || '',
-            verdict: result.verdict,
-            passed: result.passed,
-            total: result.total,
-            timeMs: result.timeMs,
-            singleIndex: result.singleIndex,
-            cases: (Array.isArray(result.cases) ? result.cases : []).map((item) => ({
-              index: item.index,
-              pass: !!item.pass,
-              timeOut: !!item.timeOut,
-              exitCode: item.exitCode,
-              timeMs: item.timeMs,
-            })),
+            ...result,
+            cases: (Array.isArray(result.cases) ? result.cases : []).map((item) => ({ ...item })),
           }
         : null,
+      submission: submission ? { ...submission } : null,
       busy,
     };
   }
@@ -469,6 +468,9 @@ class Context {
       case 'openPanel':
         this.panel.ensure(true);
         if (message.tab) this.panel.showTab(message.tab);
+        break;
+      case 'openExternal':
+        await this.openExternalUrl(message.url);
         break;
       case 'command':
         if (['att.openProblem', 'att.crawl', 'att.openPanel', 'att.settings.open', 'att.tests.open'].includes(message.name)) {
@@ -1490,8 +1492,8 @@ class Context {
     }
 
     this.panel.post({ type: 'busy', busy: '' });
-    this.panel.post({ type: 'result', result: payload });
     this.testsView.update(this.buildTestsViewState());
+    this.testsView.reveal(true);
     this.refreshTree();
     this.updateStatusBar();
   }
@@ -1517,9 +1519,9 @@ class Context {
     const payload = { key: t.key, ts: Date.now(), kind: 'compile', singleIndex: null, language: t.language, verdict: 'CE', total: 0, passed: 0, cases: [], timeMs: 0, compileError: result.error || '编译失败', error: '', timeLimitMs: t.problem.time_limit, memoryLimitMB: t.problem.memory_limit };
     this.lastResult = payload;
     await this.applyDiagnostics(t, payload);
-    this.panel.ensure(true);
-    this.panel.post({ type: 'result', result: payload });
-    vscode.window.showErrorMessage('编译失败：已把错误标注到编辑器和「问题」面板。');
+    this.testsView.update(this.buildTestsViewState());
+    this.testsView.reveal(true);
+    vscode.window.showErrorMessage('编译失败：已把错误标注到编辑器和「问题」面板，完整信息见侧边栏「测试」。');
   }
 
   async applyDiagnostics(target, result) {
@@ -1916,6 +1918,7 @@ class Context {
       await doc.save();
       await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
       this.lastResult = null;
+      this.lastSubmit = null;
       this.pushState();
       return true;
     } catch (error) {
@@ -2623,13 +2626,29 @@ class Context {
       this._submitBusy = true;
       this._busyLabel = `正在提交到 ${label}…`;
       this.updateStatusBar();
-      this.testsView.update(this.buildTestsViewState());
+      this.setSubmitState(t, {
+        ts: Date.now(),
+        oj: ref.oj,
+        ojLabel: label,
+        languageLabel: judge.languageLabel(t.language),
+        phase: 'submitting',
+        done: false,
+        timeout: false,
+        verdict: 'PENDING',
+        verdictText: '正在提交代码…',
+        resultName: '',
+        id: '',
+        url: '',
+        submissionUrl: '',
+        compileError: '',
+        timeMs: 0,
+        error: '',
+      });
+      this.testsView.reveal(true);
       this.panel.post({ type: 'busy', busy: this._busyLabel });
       this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
       this.log(`[debug] ref=${JSON.stringify(ref)} language=${t.language} cookie长度=${activeCookie ? String(activeCookie).length : 0}`);
       globalThis.__attDebug = (...args) => this.log('[oj-submit]', ...args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))));
-      this.panel.ensure(true);
-      this.panel.post({ type: 'showTab', tab: 'result' });
       try {
         return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
           progress.report({ message: '正在提交代码…' });
@@ -2647,9 +2666,22 @@ class Context {
                 progress.report({ message: `已提交${event.id ? ' #' + event.id : ''}，等待评测…` });
                 this._busyLabel = `${label} 评测中${event.id ? ' #' + event.id : ''}…`;
                 this.updateStatusBar();
-                this.testsView.update(this.buildTestsViewState());
-              } else if (event.phase === 'polling' && event.status) {
-                progress.report({ message: `评测中… ${event.status.verdictText || ''}` });
+                this.setSubmitState(t, {
+                  phase: 'polling',
+                  done: false,
+                  verdict: 'PENDING',
+                  verdictText: '已提交，等待评测…',
+                  id: event.id != null ? String(event.id) : '',
+                  url: event.url || '',
+                  submissionUrl: event.url || '',
+                });
+              } else if (event.phase === 'polling') {
+                if (event.status && event.status.verdictText) {
+                  progress.report({ message: `评测中… ${event.status.verdictText}` });
+                  this.setSubmitState(t, { verdictText: String(event.status.verdictText) });
+                } else if (event.error) {
+                  this.setSubmitState(t, { verdictText: '轮询异常，重试中：' + event.error });
+                }
               }
             },
           });
@@ -2672,6 +2704,7 @@ class Context {
     }
     if (failure) {
       const message = failure && failure.message ? failure.message : String(failure);
+      this.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: message, error: message, resultName: '提交失败' });
       const retryAfterLogin = async () => {
         const login = await this.ensureLoggedIn(ref.oj, { reason: `${label} 登录已失效（${message}），请重新登录` });
         if (login.browserSubmit) {
@@ -2687,6 +2720,7 @@ class Context {
         }
         if (!failure) return;
         const again = failure && failure.message ? failure.message : String(failure);
+        this.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: again, error: again, resultName: '提交失败' });
         this.log(`重新登录后提交仍失败（${label}）：${again}`);
         const next = await vscode.window.showWarningMessage(`重新登录后提交仍失败：${again}`, '重试', '浏览器提交');
         if (next === '重试') {
@@ -2726,10 +2760,30 @@ class Context {
     }
     if (!outcome) return;
 
-    const verdictNames = { AC: 'Accepted（通过）', WA: 'Wrong Answer', TLE: 'Time Limit Exceeded', MLE: 'Memory Limit Exceeded', RE: 'Runtime Error', CE: 'Compile Error', OLE: 'Output Limit Exceeded', PE: 'Presentation Error', OTHERS: '其他错误', PENDING: '仍在评测' };
+    const verdictNames = { AC: 'Accepted（通过）', WA: 'Wrong Answer（WA）', TLE: 'Time Limit Exceeded', MLE: 'Memory Limit Exceeded', RE: 'Runtime Error', CE: 'Compile Error', OLE: 'Output Limit Exceeded', PE: 'Presentation Error', OTHERS: '其他错误', PENDING: '仍在评测' };
     const resultName = outcome.done ? verdictNames[outcome.verdict] || outcome.verdictText || outcome.verdict : `还在评测中（${outcome.verdictText || '超时'}）`;
     this.log(`判题结果（${label}${outcome.id ? ' #' + outcome.id : ''}）：${resultName}${outcome.submissionUrl ? ' ' + outcome.submissionUrl : ''}`);
     if (outcome.compileError) this.log('编译诊断：\n' + outcome.compileError);
+
+    this.setSubmitState(t, {
+      ts: Date.now(),
+      oj: ref.oj,
+      ojLabel: label,
+      languageLabel: judge.languageLabel(t.language),
+      phase: 'done',
+      done: !!outcome.done && !outcome.timeout,
+      timeout: !!outcome.timeout,
+      verdict: outcome.timeout ? 'PENDING' : String(outcome.verdict || 'OTHERS'),
+      verdictText: outcome.verdictText || '',
+      resultName,
+      id: outcome.id != null ? String(outcome.id) : '',
+      url: outcome.url || '',
+      submissionUrl: outcome.submissionUrl || outcome.url || '',
+      compileError: outcome.compileError || '',
+      timeMs: Number(outcome.timeMs) || 0,
+      error: '',
+    });
+    this.testsView.reveal(true);
 
     if (outcome.done && t.problem.id > 0) {
       try {
@@ -3332,6 +3386,7 @@ class Context {
     this._store = null;
     this.currentTarget = null;
     this.lastResult = null;
+    this.lastSubmit = null;
     this.aiState = null;
     this.syncActive();
     this.refreshTree();

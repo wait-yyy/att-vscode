@@ -101,7 +101,6 @@ class AttPanel {
   <nav id="tabs" class="tabs" hidden></nav>
   <main id="body">
     <section id="tab-statement" class="tab-panel markdown-body"></section>
-    <section id="tab-result" class="tab-panel"></section>
     <section id="tab-ai" class="tab-panel"></section>
   </main>
   <section id="empty" hidden></section>

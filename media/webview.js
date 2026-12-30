@@ -1,19 +1,9 @@
-/* ATT 题目面板前端逻辑：题面 / 测试 / 结果 / AI 四个标签页。无框架、无构建。 */
+/* ATT 题目面板前端逻辑：题面 / AI 两个标签页，运行结果与提交结果在侧边栏「测试」中展示。无框架、无构建。 */
 (function () {
   'use strict';
 
   const vscode = acquireVsCodeApi();
   const post = (message) => vscode.postMessage(message);
-
-  const VERDICTS = {
-    AC: { label: 'AC', text: '全部通过', cls: 'ok', icon: 'check' },
-    WA: { label: 'WA', text: '答案错误', cls: 'bad', icon: 'x' },
-    TLE: { label: 'TLE', text: '超出时限', cls: 'warn', icon: 'clock' },
-    RE: { label: 'RE', text: '运行错误', cls: 'warn', icon: 'alert' },
-    CE: { label: 'CE', text: '编译错误', cls: 'bad', icon: 'x' },
-    SKIPPED: { label: '—', text: '没有测试', cls: 'muted', icon: 'minus' },
-  };
-  const LANG_NAMES = { cpp: 'C++', c: 'C', python: 'Python', java: 'Java' };
 
   // 线性图标（内联 SVG，跟随主题文字色）
   const ICON_PATHS = {
@@ -60,7 +50,6 @@
   let S = null; // 扩展推送的完整状态
   let activeTab = 'statement';
   let tests = [];
-  let result = null;
   let ai = null;
   let busy = '';
   let statementKey = null;
@@ -138,7 +127,7 @@
     let submitBtn = '';
     if (hasUrl) {
       submitBtn = auto
-        ? `<button class="btn tonal" id="btn-submit" title="用已保存的 Cookie 自动提交到 ${esc(ojName)} 并轮询判题结果（Ctrl+Alt+Enter）">${icon('send', 14)}<span>提交判题</span></button>`
+        ? `<button class="btn tonal" id="btn-submit" title="用已保存的 Cookie 自动提交到 ${esc(ojName)}，判题结果显示在侧边栏「测试」（Ctrl+Alt+Enter）">${icon('send', 14)}<span>提交判题</span></button>`
         : `<button class="btn tonal" id="btn-browser" title="复制代码并打开 ${esc(ojName)} 提交页，手动粘贴提交">${icon('external', 14)}<span>浏览器提交</span></button>`;
     }
 
@@ -187,7 +176,7 @@
           </div>
         </div>
         <div class="action-bar">
-          <button class="btn primary" id="btn-run" ${canRun ? '' : 'disabled'} title="编译并运行全部测试（Ctrl+Alt+R）">${icon('play', 13)}<span>运行测试</span>${tests.length ? `<span class="btn-count">${tests.length}</span>` : ''}</button>
+          <button class="btn primary" id="btn-run" ${canRun ? '' : 'disabled'} title="编译并运行全部测试，结果在侧边栏「测试」中查看（Ctrl+Alt+R）">${icon('play', 13)}<span>运行测试</span>${tests.length ? `<span class="btn-count">${tests.length}</span>` : ''}</button>
           ${submitBtn}
         </div>
       </div>`;
@@ -232,10 +221,8 @@
       tabsEl.innerHTML = '';
       return;
     }
-    const verdictDot = result ? (VERDICTS[result.verdict] || {}).cls : '';
     const tabs = [
       { id: 'statement', label: '题面', icon: 'book' },
-      { id: 'result', label: '结果', icon: 'activity', dot: verdictDot && verdictDot !== 'muted' ? verdictDot : '' },
       {
         id: 'ai',
         label: 'AI 助手',
@@ -255,12 +242,11 @@
   }
 
   function renderActivePanel() {
-    const map = { statement: 'tab-statement', result: 'tab-result', ai: 'tab-ai' };
+    const map = { statement: 'tab-statement', ai: 'tab-ai' };
     Object.keys(map).forEach((name) => {
       $(map[name]).hidden = name !== activeTab;
     });
     if (activeTab === 'statement') ensureStatement();
-    else if (activeTab === 'result') renderResult();
     else if (activeTab === 'ai') renderAiTab();
   }
 
@@ -414,113 +400,6 @@
           `<section class="${statementSectionClass(sec.title)}"><div class="stmt-head" role="heading" aria-level="2">${statementSectionBadge(sec.title)}<span class="stmt-head-text">${esc(sec.title)}</span></div>${bodyHtml}</section>`,
         );
       });
-    }
-    el.innerHTML = parts.join('');
-  }
-
-  // ===== 结果 =====
-
-  function shorten(text, max) {
-    const value = String(text == null ? '' : text);
-    return value.length > max ? value.slice(0, max - 1) + '…' : value;
-  }
-
-  function diffHint(expected, actual) {
-    const exp = String(expected == null ? '' : expected);
-    const act = String(actual == null ? '' : actual);
-    if (exp === act) return '';
-    const e = exp.split('\n');
-    const a = act.split('\n');
-    const n = Math.max(e.length, a.length);
-    for (let i = 0; i < n; i++) {
-      if (e[i] === a[i]) continue;
-      if (e[i] === undefined) return `多输出了第 ${i + 1} 行`;
-      if (a[i] === undefined) return `缺少第 ${i + 1} 行输出`;
-      return `第 ${i + 1} 行不同：期望「${shorten(e[i], 22)}」实际「${shorten(a[i], 22)}」`;
-    }
-    return '输出不同';
-  }
-
-  function ioBlock(title, text, cls) {
-    const value = String(text == null ? '' : text);
-    const body = value === '' ? '<span class="empty-output">（空）</span>' : esc(value);
-    return `<div class="io-block ${cls || ''}"><div class="io-label">${esc(title)}</div><pre class="code-block">${body}</pre></div>`;
-  }
-
-  function caseCard(item, limitMs) {
-    const failed = !item.pass;
-    let chip;
-    if (item.pass) chip = '<span class="chip ok">PASS</span>';
-    else if (item.timeOut) chip = '<span class="chip warn">TLE</span>';
-    else if (item.exitCode !== 0) chip = '<span class="chip warn">RE</span>';
-    else chip = '<span class="chip bad">WA</span>';
-
-    const parts = [];
-    parts.push(ioBlock('输入', item.input));
-    if (item.timeOut) {
-      parts.push(`<div class="note warn">超出时限（限时 ${esc(limitMs)} ms）${item.exitCode !== 0 ? ` · 退出码 ${esc(item.exitCode)}` : ''}</div>`);
-    } else if (item.exitCode !== 0) {
-      parts.push(`<div class="note bad">程序退出码 ${esc(item.exitCode)}${item.signal ? `（信号 ${esc(item.signal)}）` : ''}</div>`);
-    }
-    if (item.pass) {
-      parts.push(ioBlock('输出', item.actual, 'good'));
-    } else {
-      parts.push(ioBlock('期望输出', item.expected));
-      parts.push(ioBlock('实际输出', item.actual, 'bad'));
-    }
-    if (item.stderr) parts.push(ioBlock('stderr', item.stderr));
-    if (item.truncated) parts.push('<div class="note muted">输出超过 2MB，已截断</div>');
-
-    const hint = failed ? `<span class="case-hint">${esc(diffHint(item.expected, item.actual))}</span>` : '';
-    return `<details class="case-card ${item.pass ? 'pass' : 'fail'}" ${failed ? 'open' : ''}>
-      <summary><span class="case-index">#${item.index + 1}</span>${chip}<span class="case-time">${esc(item.timeMs)} ms</span>${hint}</summary>
-      <div class="case-body">${parts.join('')}</div>
-    </details>`;
-  }
-
-  function renderResult() {
-    const el = $('tab-result');
-    if (!result) {
-      el.innerHTML = `<div class="placeholder">
-        <div class="placeholder-title">还没有运行结果</div>
-        <div class="placeholder-sub">在编辑器按 <kbd>Ctrl+Alt+R</kbd>，或点上方「运行测试」，也可以只做「仅编译检查」。</div>
-      </div>`;
-      return;
-    }
-    const info = VERDICTS[result.verdict] || { label: result.verdict || '—', text: '', cls: 'muted', icon: 'minus' };
-    const kindLabel = result.kind === 'compile' ? '编译检查' : result.singleIndex != null ? `单测 #${result.singleIndex + 1}` : '运行全部测试';
-    const isCompile = result.kind === 'compile';
-    const metric = (key, value) => `<div class="metric"><span class="metric-k">${esc(key)}</span><span class="metric-v">${esc(value)}</span></div>`;
-    const metrics = [];
-    if (!isCompile) {
-      metrics.push(metric('通过', `${result.passed}/${result.total}`));
-      metrics.push(metric('总耗时', `${result.timeMs} ms`));
-    }
-    metrics.push(metric('语言', LANG_NAMES[result.language] || result.language || '—'));
-    if (Number(result.timeLimitMs) > 0) metrics.push(metric('时间限制', `${result.timeLimitMs} ms`));
-    if (Number(result.memoryLimitMB) > 0) metrics.push(metric('内存限制', `${result.memoryLimitMB} MB`));
-
-    const parts = [];
-    parts.push(`<div class="result-card ${info.cls}">
-      <div class="result-top">
-        <div class="result-main">
-          <span class="verdict ${info.cls}">${icon(info.icon, 14)}${esc(info.label)}</span>
-          <div class="result-text">
-            <div class="verdict-text">${esc(info.text || info.label)}</div>
-            <div class="result-kind">${esc(kindLabel)}</div>
-          </div>
-        </div>
-        <button class="btn small tonal" id="r-run" title="重新运行全部测试">${icon('refresh', 13)}再运行</button>
-      </div>
-      <div class="result-metrics">${metrics.join('')}</div>
-    </div>`);
-    if (result.compileError) {
-      parts.push(`<div class="card error-card"><div class="card-title">${icon('alert', 14)}编译错误</div><pre class="code-block error-text">${esc(result.compileError)}</pre></div>`);
-    }
-    if (Array.isArray(result.cases) && result.cases.length) {
-      parts.push(result.cases.map((item) => caseCard(item, result.timeLimitMs)).join(''));
-    } else if (!result.compileError) {
-      parts.push('<div class="placeholder"><div class="placeholder-title">没有测试用例</div></div>');
     }
     el.innerHTML = parts.join('');
   }
@@ -715,10 +594,6 @@
     post({ type: 'run' });
   }
 
-  function runSingle(index) {
-    post({ type: 'run', index });
-  }
-
   function askAi(action, extra) {
     post({ type: 'ai', action, payload: extra || {} });
   }
@@ -771,11 +646,6 @@
       if (!anchor) return;
       event.preventDefault();
       post({ type: 'openExternal', url: anchor.href });
-    });
-
-    $('tab-result').addEventListener('click', (event) => {
-      const btn = event.target.closest('button');
-      if (btn && btn.id === 'r-run') runAll();
     });
 
     const aiEl = $('tab-ai');
@@ -855,11 +725,9 @@
           statementSource = null;
           aiControlsKey = null;
           tests = cloneTests(S.tests);
-          result = S.result || null;
           ai = S.ai || null;
         } else if (!S.empty) {
           tests = cloneTests(S.tests);
-          result = S.result || null;
           if (S.ai) ai = S.ai;
         }
         if (prevOj && prevOj !== S.oj) aiControlsKey = null;
@@ -867,11 +735,6 @@
         renderAll();
         break;
       }
-      case 'result':
-        result = message.result;
-        if (S && !S.empty && result && result.key === S.key) activeTab = 'result';
-        renderAll();
-        break;
       case 'tests':
         tests = cloneTests(message.tests);
         renderHeader();

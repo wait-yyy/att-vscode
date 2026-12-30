@@ -52,6 +52,14 @@ class TestsSidebarProvider {
     if (this.view) this.update(this.ctx.buildTestsViewState());
   }
 
+  /** 展开侧边栏「测试」视图显示最新结果（preserveFocus 时不抢编辑器焦点）。 */
+  reveal(preserveFocus = true) {
+    if (!this.view || typeof this.view.show !== 'function') return;
+    try {
+      this.view.show(preserveFocus);
+    } catch (_) {}
+  }
+
   post(message) {
     if (!this.view) return;
     this.view.webview.postMessage(message).then(undefined, () => {});

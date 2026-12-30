@@ -1,4 +1,4 @@
-/* ATT 侧边栏「测试」视图前端：编辑 / 增删 / 运行当前题目的测试用例。 */
+/* ATT 侧边栏「测试」视图前端：编辑 / 增删 / 运行测试用例，展示完整运行结果与 OJ 提交结果。 */
 (function () {
   'use strict';
 
@@ -16,6 +16,39 @@
     refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
     upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1 1"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1-1"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    alert: '<path d="M10.3 3.9 2.1 18a2 2 0 0 0 1.7 3h16.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/>',
+    minus: '<path d="M5 12h14"/>',
+    send: '<path d="M21.5 2.5 10.8 13.2"/><path d="M21.5 2.5 14.8 21.5l-4-8.3-8.3-4z"/>',
+    external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    activity: '<path d="M22 12h-4l-3 8-6-16-3 8H2"/>',
+    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
+  };
+
+  const LANG_NAMES = { cpp: 'C++', c: 'C', python: 'Python', java: 'Java' };
+
+  const RUN_VERDICTS = {
+    AC: { label: 'AC', text: '全部通过', cls: 'ok', icon: 'check' },
+    WA: { label: 'WA', text: '答案错误', cls: 'bad', icon: 'x' },
+    TLE: { label: 'TLE', text: '超出时限', cls: 'warn', icon: 'clock' },
+    RE: { label: 'RE', text: '运行错误', cls: 'warn', icon: 'alert' },
+    CE: { label: 'CE', text: '编译错误', cls: 'bad', icon: 'x' },
+    SKIPPED: { label: '—', text: '没有测试', cls: 'muted', icon: 'minus' },
+  };
+
+  const OJ_VERDICTS = {
+    AC: { label: 'AC', text: 'Accepted（通过）', cls: 'ok', icon: 'check' },
+    WA: { label: 'WA', text: 'Wrong Answer', cls: 'bad', icon: 'x' },
+    TLE: { label: 'TLE', text: 'Time Limit Exceeded', cls: 'warn', icon: 'clock' },
+    MLE: { label: 'MLE', text: 'Memory Limit Exceeded', cls: 'warn', icon: 'chip' },
+    RE: { label: 'RE', text: 'Runtime Error', cls: 'warn', icon: 'alert' },
+    CE: { label: 'CE', text: 'Compile Error', cls: 'bad', icon: 'x' },
+    OLE: { label: 'OLE', text: 'Output Limit Exceeded', cls: 'warn', icon: 'alert' },
+    PE: { label: 'PE', text: 'Presentation Error', cls: 'warn', icon: 'alert' },
+    OTHERS: { label: 'OTHER', text: '其他错误', cls: 'warn', icon: 'alert' },
+    PENDING: { label: '…', text: '等待评测', cls: 'muted', icon: 'clock' },
   };
 
   function icon(name, size) {
@@ -27,6 +60,7 @@
   let tests = [];
   let dirty = false;
   let saveTimer = 0;
+  let seenWaTs = null;
 
   function cloneTests(list) {
     return (Array.isArray(list) ? list : []).map((item) => ({
@@ -64,6 +98,17 @@
     hint.className = `tv-hint ${dirty ? 'dirty' : ''}`;
   }
 
+  function formatTime(ts) {
+    const d = new Date(Number(ts) || 0);
+    if (!Number(ts) || Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function metricBlock(key, value) {
+    return `<div class="metric"><span class="metric-k">${esc(key)}</span><span class="metric-v">${esc(value)}</span></div>`;
+  }
+
   function caseFor(index) {
     if (!S || !S.result || !Array.isArray(S.result.cases)) return null;
     return S.result.cases.find((item) => item.index === index) || null;
@@ -77,14 +122,191 @@
     return `<span class="chip bad">WA</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
   }
 
-  function renderSummary() {
-    if (!S || S.empty) return '';
-    const r = S.result;
+  function submitSummaryHtml() {
+    const sub = S && S.submission;
+    if (!sub || !sub.verdict) return '';
+    if (sub.phase === 'submitting' || sub.phase === 'polling') {
+      return `<span class="tv-summary"><span class="chip muted">OJ</span><span class="tv-summary-text">提交中…</span></span>`;
+    }
+    if (sub.phase === 'error') {
+      return `<span class="tv-summary"><span class="chip bad">ERR</span><span class="tv-summary-text">提交失败</span></span>`;
+    }
+    if (sub.timeout || (!sub.done && sub.verdict === 'PENDING')) {
+      return `<span class="tv-summary"><span class="chip warn">待评测</span><span class="tv-summary-text">等待结果超时</span></span>`;
+    }
+    if (sub.verdict === 'WA') {
+      return `<span class="tv-summary"><span class="chip bad">WA</span><span class="tv-summary-text">OJ 答案错误</span></span>`;
+    }
+    const meta = OJ_VERDICTS[sub.verdict] || OJ_VERDICTS.OTHERS;
+    return `<span class="tv-summary"><span class="chip ${meta.cls}">${esc(meta.label)}</span><span class="tv-summary-text">OJ ${esc(sub.resultName || meta.text)}</span></span>`;
+  }
+
+  // ===== 完整运行结果 =====
+
+  function shorten(text, max) {
+    const value = String(text == null ? '' : text);
+    return value.length > max ? value.slice(0, max - 1) + '…' : value;
+  }
+
+  function diffHint(expected, actual) {
+    const exp = String(expected == null ? '' : expected);
+    const act = String(actual == null ? '' : actual);
+    if (exp === act) return '';
+    const e = exp.split('\n');
+    const a = act.split('\n');
+    const n = Math.max(e.length, a.length);
+    for (let i = 0; i < n; i++) {
+      if (e[i] === a[i]) continue;
+      if (e[i] === undefined) return `多输出了第 ${i + 1} 行`;
+      if (a[i] === undefined) return `缺少第 ${i + 1} 行输出`;
+      return `第 ${i + 1} 行不同：期望「${shorten(e[i], 18)}」实际「${shorten(a[i], 18)}」`;
+    }
+    return '输出不同';
+  }
+
+  function caseFailureHtml(status, limitMs) {
+    if (!status || status.pass) return '';
+    const parts = [];
+    if (status.timeOut) {
+      parts.push(`<div class="note warn">超出时限（限时 ${esc(limitMs)} ms）${status.exitCode !== 0 ? ` · 退出码 ${esc(status.exitCode)}` : ''}</div>`);
+    } else if (status.exitCode !== 0) {
+      parts.push(`<div class="note bad">程序退出码 ${esc(status.exitCode)}${status.signal ? `（信号 ${esc(status.signal)}）` : ''}</div>`);
+    }
+    const hint = diffHint(status.expected, status.actual);
+    if (hint) parts.push(`<div class="tv-diff-hint">${icon('alert', 12)}<span>${esc(hint)}</span></div>`);
+    const actual = String(status.actual == null ? '' : status.actual);
+    const actualBody = actual === '' ? '<span class="empty-output">（空）</span>' : esc(actual);
+    parts.push(`<div class="tv-actual"><div class="tv-actual-label">实际输出</div><pre class="code-block">${actualBody}</pre></div>`);
+    if (status.stderr) parts.push(`<div class="tv-actual"><div class="tv-actual-label">stderr</div><pre class="code-block">${esc(status.stderr)}</pre></div>`);
+    if (status.truncated) parts.push('<div class="note muted">输出超过 2MB，已截断</div>');
+    return `<div class="tv-card-failure">${parts.join('')}</div>`;
+  }
+
+  function renderRunResult() {
+    const r = S && S.result;
     if (!r) return '';
-    const labels = { AC: '全部通过', WA: '答案错误', TLE: '超出时限', RE: '运行错误', CE: '编译错误', SKIPPED: '未运行' };
-    const cls = r.verdict === 'AC' ? 'ok' : r.verdict === 'WA' || r.verdict === 'CE' ? 'bad' : r.verdict === 'SKIPPED' ? 'muted' : 'warn';
-    const detail = r.kind === 'compile' ? '仅编译' : r.singleIndex != null ? `单测 #${r.singleIndex + 1}` : `${r.passed}/${r.total}`;
-    return `<span class="tv-summary"><span class="chip ${cls}">${esc(r.verdict || '—')}</span><span class="tv-summary-text">${esc(labels[r.verdict] || r.verdict || '')} · ${esc(detail)}</span></span>`;
+    const info = RUN_VERDICTS[r.verdict] || { label: r.verdict || '—', text: '', cls: 'muted', icon: 'minus' };
+    const kindLabel = r.kind === 'compile' ? '编译检查' : r.singleIndex != null ? `单测 #${r.singleIndex + 1}` : '运行全部测试';
+    const isCompile = r.kind === 'compile';
+    const metrics = [];
+    if (!isCompile) {
+      metrics.push(metricBlock('通过', `${r.passed}/${r.total}`));
+      metrics.push(metricBlock('总耗时', `${r.timeMs} ms`));
+    }
+    metrics.push(metricBlock('语言', LANG_NAMES[r.language] || (S && S.languageLabel) || r.language || '—'));
+    if (Number(r.timeLimitMs) > 0) metrics.push(metricBlock('时间限制', `${r.timeLimitMs} ms`));
+    if (Number(r.memoryLimitMB) > 0) metrics.push(metricBlock('内存限制', `${r.memoryLimitMB} MB`));
+
+    const parts = [];
+    parts.push(`<div class="result-card ${info.cls}">
+      <div class="result-top">
+        <div class="result-main">
+          <span class="verdict ${info.cls}">${icon(info.icon, 14)}${esc(info.label)}</span>
+          <div class="result-text">
+            <div class="verdict-text">${esc(info.text || info.label)}</div>
+            <div class="result-kind">${esc(kindLabel)}</div>
+          </div>
+        </div>
+      </div>
+      <div class="result-metrics">${metrics.join('')}</div>
+    </div>`);
+    if (r.compileError) {
+      parts.push(`<div class="card error-card"><div class="card-title">${icon('alert', 14)}编译错误</div><pre class="code-block error-text">${esc(r.compileError)}</pre></div>`);
+    } else if (r.error) {
+      parts.push(`<div class="note warn">${esc(r.error)}</div>`);
+    } else if (!Array.isArray(r.cases) || !r.cases.length) {
+      parts.push('<div class="note muted">没有测试用例</div>');
+    }
+    const time = formatTime(r.ts);
+    return `<section class="tv-section">${sectionHead('activity', '运行结果', time)}${parts.join('')}</section>`;
+  }
+
+  function sectionHead(ico, label, time) {
+    return `<div class="tv-section-head">${icon(ico, 13)}<span>${esc(label)}</span>${time ? `<span class="tv-section-time">${esc(time)}</span>` : ''}</div>`;
+  }
+
+  // ===== OJ 提交结果 =====
+
+  function submissionLink(sub, cls) {
+    const url = sub.submissionUrl || sub.url || '';
+    if (!url) return '';
+    const text = sub.id ? `查看提交 #${sub.id}` : '查看提交页面';
+    return `<button class="btn ghost small tv-sub-link-btn ${cls || ''}" data-url="${esc(url)}" title="${esc(url)}">${icon('external', 12)}${esc(text)}</button>`;
+  }
+
+  function renderSubmission() {
+    const sub = S && S.submission;
+    if (!sub) return '';
+    const time = formatTime(sub.ts);
+    const head = sectionHead('send', 'OJ 提交结果', time);
+
+    if (sub.phase === 'submitting' || sub.phase === 'polling' || (!sub.done && !sub.timeout && sub.verdict === 'PENDING' && sub.phase !== 'done')) {
+      const title = sub.phase === 'submitting'
+        ? `正在提交到 ${sub.ojLabel || 'OJ'}…`
+        : `已提交到 ${sub.ojLabel || 'OJ'}${sub.id ? ` #${sub.id}` : ''}，等待评测…`;
+      const liveText = sub.verdictText && sub.verdictText !== '已提交，等待评测…' && sub.verdictText !== '正在提交代码…' ? sub.verdictText : '';
+      const live = liveText ? `<div class="sub-live">${esc(liveText)}</div>` : '';
+      return `<section class="tv-section">${head}<div class="sub-card pending"><span class="spinner"></span><div class="sub-card-body"><div class="sub-title">${esc(title)}</div>${live}</div></div>${submissionLink(sub)}</section>`;
+    }
+
+    if (sub.phase === 'error' || sub.verdict === 'ERROR') {
+      return `<section class="tv-section">${head}<div class="sub-card error">${icon('alert', 15)}<div class="sub-card-body"><div class="sub-title">提交失败${sub.ojLabel ? ` · ${esc(sub.ojLabel)}` : ''}</div><div class="sub-live">${esc(sub.error || sub.verdictText || '未知错误')}</div></div></div></section>`;
+    }
+
+    if (sub.verdict === 'WA' && sub.done) {
+      const fresh = sub.ts !== seenWaTs;
+      if (fresh) seenWaTs = sub.ts;
+      const bits = [];
+      if (sub.ojLabel) bits.push(sub.ojLabel);
+      if (sub.id) bits.push('#' + sub.id);
+      if (Number(sub.timeMs) > 0) bits.push(sub.timeMs + ' ms');
+      const link = submissionLink(sub, 'wa-link');
+      return `<section class="tv-section">${head}<div class="wa-card${fresh ? ' wa-fresh' : ''}">
+        <div class="wa-scan" aria-hidden="true"></div>
+        <div class="wa-stamp-wrap"><span class="wa-stamp-shadow" aria-hidden="true">WA</span><span class="wa-stamp">WA</span></div>
+        <div class="wa-body">
+          <div class="wa-title">Wrong Answer</div>
+          <div class="wa-sub">答案错误${bits.length ? ' · ' + esc(bits.join(' · ')) : ''}</div>
+          <div class="wa-tip">别急，先检查边界条件、数据范围与溢出，再试一发。</div>
+          ${link ? `<div class="wa-actions">${link}</div>` : ''}
+        </div>
+      </div></section>`;
+    }
+
+    if (sub.timeout || !sub.done) {
+      const metrics = [];
+      if (sub.id) metrics.push(metricBlock('提交', '#' + sub.id));
+      if (sub.ojLabel) metrics.push(metricBlock('平台', sub.ojLabel));
+      if (sub.languageLabel) metrics.push(metricBlock('语言', sub.languageLabel));
+      return `<section class="tv-section">${head}<div class="sub-card pending">${icon('clock', 15)}<div class="sub-card-body"><div class="sub-title">等待评测超时</div><div class="sub-live">${esc(sub.verdictText || '仍在评测中')}，可稍后到 OJ 或打开提交页面查看结果。</div>${metrics.length ? `<div class="sub-metrics">${metrics.join('')}</div>` : ''}</div></div>${submissionLink(sub)}</section>`;
+    }
+
+    const meta = OJ_VERDICTS[sub.verdict] || OJ_VERDICTS.OTHERS;
+    const metrics = [];
+    if (sub.ojLabel) metrics.push(metricBlock('平台', sub.ojLabel));
+    if (sub.id) metrics.push(metricBlock('提交', '#' + sub.id));
+    if (sub.languageLabel) metrics.push(metricBlock('语言', sub.languageLabel));
+    if (Number(sub.timeMs) > 0) metrics.push(metricBlock('耗时', `${sub.timeMs} ms`));
+    const compileErr = sub.compileError
+      ? `<div class="card error-card"><div class="card-title">${icon('alert', 14)}编译错误</div><pre class="code-block error-text">${esc(sub.compileError)}</pre></div>`
+      : '';
+    const link = submissionLink(sub);
+    return `<section class="tv-section">${head}
+      <div class="result-card ${meta.cls}">
+        <div class="result-top"><div class="result-main"><span class="verdict ${meta.cls}">${icon(meta.icon, 14)}${esc(meta.label)}</span><div class="result-text"><div class="verdict-text">${esc(meta.text)}</div><div class="result-kind">${esc(sub.resultName || '')}</div></div></div></div>
+        ${metrics.length ? `<div class="result-metrics">${metrics.join('')}</div>` : ''}
+      </div>${compileErr}${link ? `<div class="tv-sub-link">${link}</div>` : ''}
+    </section>`;
+  }
+
+  function renderResults() {
+    const blocks = [];
+    const r = S && S.result;
+    const sub = S && S.submission;
+    if (r) blocks.push({ ts: Number(r.ts) || 0, html: renderRunResult() });
+    if (sub) blocks.push({ ts: Number(sub.ts) || 0, html: renderSubmission() });
+    blocks.sort((a, b) => b.ts - a.ts);
+    return blocks.map((item) => item.html).join('');
   }
 
   function render() {
@@ -97,7 +319,7 @@
       app.innerHTML = `<div class="tv">
         <div class="placeholder tv-empty">
           <div class="placeholder-title">还没有打开题目</div>
-          <div class="placeholder-sub">从「题库」打开一道题后，可在这里编辑并运行它的测试用例；也可以用爬题或 Companion 拉取题目与样例。</div>
+          <div class="placeholder-sub">从「题库」打开一道题后，可在这里编辑并运行它的测试用例；运行结果与 OJ 提交结果都会显示在这里。</div>
           <div class="tv-empty-actions">
             <button class="btn tonal small" data-cmd="att.openProblem">${icon('book', 13)}打开题目</button>
             <button class="btn small" data-cmd="att.crawl">${icon('plus', 13)}爬取题目</button>
@@ -106,6 +328,12 @@
       </div>`;
       return;
     }
+
+    const active = document.activeElement;
+    const focusInfo =
+      active && active.tagName === 'TEXTAREA' && active.dataset && active.dataset.index != null
+        ? { index: active.dataset.index, field: active.dataset.field, start: active.selectionStart, end: active.selectionEnd }
+        : null;
 
     const cards = tests
       .map((test, index) => {
@@ -122,6 +350,7 @@
           </div>
           <label class="io"><span class="io-name">输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="2">${esc(test.input)}</textarea></label>
           <label class="io"><span class="io-name">期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="2">${esc(test.output)}</textarea></label>
+          ${caseFailureHtml(status, S.result && S.result.timeLimitMs)}
         </div>`;
       })
       .join('');
@@ -129,7 +358,7 @@
     const submitLabel = S.submitBusy ? '提交中…' : S.autoSubmit ? '提交代码' : '浏览器提交';
     const submitIcon = S.submitBusy ? '<span class="spinner"></span>' : icon(S.autoSubmit ? 'upload' : 'link', 12);
     const submitTitle = S.autoSubmit
-      ? `自动提交到 ${S.ojLabel || 'OJ'} 并等待判题结果（无 Cookie 会引导登录）`
+      ? `自动提交到 ${S.ojLabel || 'OJ'} 并等待判题结果（结果会显示在这里）`
       : `复制当前代码并打开 ${S.ojLabel || 'OJ'} 的提交页手动提交`;
     const submitBtn = S.canSubmit
       ? `<button class="btn tonal small tv-submit${S.autoSubmit ? ' auto' : ''}" id="tv-submit" ${S.busy ? 'disabled' : ''} title="${esc(submitTitle)}">${submitIcon}${submitLabel}</button>`
@@ -140,7 +369,7 @@
         <div class="tv-meta">
           <span class="meta-chip">${esc(S.languageLabel || '')}</span>
           ${S.ojLabel ? `<span class="meta-chip">${esc(S.ojLabel)}</span>` : ''}
-          ${renderSummary()}
+          ${submitSummaryHtml()}
         </div>
       </div>
       <div class="toolbar tv-toolbar">
@@ -148,21 +377,19 @@
         ${submitBtn}
         <button class="btn tonal small" id="tv-add">${icon('plus', 13)}添加</button>
         <span class="toolbar-spacer"></span>
-        <button class="btn ghost small icon-only" id="tv-open" title="在面板中查看题面">${icon('book', 14)}</button>
+        <button class="btn ghost small icon-only" id="tv-open" title="在题目面板中查看题面">${icon('book', 14)}</button>
       </div>
       <div class="tv-hint" id="tv-hint"></div>
+      ${renderResults()}
       ${
         tests.length
           ? `<div class="test-list tv-list">${cards}</div>`
           : `<div class="placeholder tv-empty">
               <div class="placeholder-title">还没有测试用例</div>
-              <div class="placeholder-sub">点下方按钮手动添加，或用 Companion / 爬题补充样例；也可以在面板「AI 助手」里让 AI 造测试数据。</div>
+              <div class="placeholder-sub">点下方按钮手动添加，或用 Companion / 爬题补充样例；也可以在题目面板「AI 助手」里让 AI 造测试数据。</div>
               <button class="btn tonal small" id="tv-add-empty">${icon('plus', 13)}添加第一组测试</button>
             </div>`
       }
-      <div class="tv-more">
-        <button class="btn ghost small" id="tv-run-all-panel" title="在面板中运行并查看完整结果">${icon('refresh', 12)}查看完整结果与输出</button>
-      </div>
     </div>`;
 
     app.querySelectorAll('textarea').forEach((textarea) => {
@@ -171,6 +398,15 @@
     });
     updateHint();
     if (S.busy) appendBusy();
+    if (focusInfo) {
+      const el = app.querySelector(`textarea[data-index="${focusInfo.index}"][data-field="${focusInfo.field}"]`);
+      if (el) {
+        el.focus({ preventScroll: true });
+        try {
+          el.setSelectionRange(focusInfo.start, focusInfo.end);
+        } catch (_) {}
+      }
+    }
   }
 
   function appendBusy() {
@@ -209,6 +445,11 @@
   }
 
   document.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-url]');
+    if (link) {
+      post({ type: 'openExternal', url: link.dataset.url });
+      return;
+    }
     const cmd = event.target.closest('[data-cmd]');
     if (cmd) {
       post({ type: 'command', name: cmd.dataset.cmd });
@@ -225,7 +466,6 @@
     }
     if (btn.id === 'tv-add' || btn.id === 'tv-add-empty') return addTest();
     if (btn.id === 'tv-open') return post({ type: 'openPanel' });
-    if (btn.id === 'tv-run-all-panel') return post({ type: 'openPanel', tab: 'result' });
     const action = btn.dataset.action;
     const index = Number(btn.dataset.index);
     if (action === 'run' && tests[index]) {
@@ -268,6 +508,7 @@
         saveTimer = 0;
         dirty = false;
         tests = cloneTests(S.tests);
+        if (newKey === '__empty__') seenWaTs = null;
       } else if (!dirty) {
         tests = cloneTests(S.tests);
       }
