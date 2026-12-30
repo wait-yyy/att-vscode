@@ -772,7 +772,8 @@
     "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/nowcoder-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
     "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/nowcoder-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
     "package": "node scripts/package.js",
-    "release:bump": "node scripts/version.js"
+    "release:bump": "node scripts/version.js",
+    "publish:marketplace": "node scripts/publish-marketplace.js"
   },
   "devDependencies": {
     "@vscode/vsce": "^3.2.0",
