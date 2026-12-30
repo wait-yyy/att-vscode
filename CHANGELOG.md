@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.7] — 2026-12-30
+
+- 修复牛客「找到 Cookie 但提交无任何报错、单纯交不上去」的根因：之前提交走的是已不适用的旧判题服务 `victorinox.nowcoder.com/api/service/judge/submit`（JSON + 判题 token），该接口已不再适用于当前牛客 ACM 提交，请求返回看似正常却未落库。现在改用牛客当前真实的 ACM 提交链路：
+  - 提交：`POST https://ac.nowcoder.com/nccommon/submit_cd`，表单字段 `questionId`（真实 qid）、`tagId=4`、`subTagId`（单题 0 / 比赛题 1）、`doneQuestionId`、`content`、`language`、`languageName`；
+  - 轮询：`GET https://ac.nowcoder.com/nccommon/status?submissionId={id}&tagId=4&subTagId={0|1}`（字段在顶层，非 data 包裹）；
+  - 登录态校验改用 `gw-c.nowcoder.com/api/sparta/user/info/global/pc`（code 0 且含 userId 即已登录），失败时回退首页 `window.isLogin` 判断。
+- 提交请求与轮询请求均携带完整登录 Cookie，确保判题服务能识别提交者身份并落库。
+
 ## [1.3.6] — 2026-12-30
 
 - 修复牛客「找到 Cookie 但点提交没真正提交上去」：判题接口 `victorinox.nowcoder.com/api/service/judge/submit` 与 `submit-status` 的请求此前只带了 `token` 字段、未携带登录 Cookie（`NOWCODERUID` 等），牛客判题服务无法识别提交者身份，导致提交静默失败。现在提交与轮询请求都带上完整 Cookie，提交能真正落库并轮询到判题结果。

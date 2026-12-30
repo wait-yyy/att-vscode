@@ -416,6 +416,10 @@ test('牛客解析：提交响应与状态查询', () => {
   assert.equal(byData.id, '8551234');
   const byTop = submit.parseNowcoderSubmitResponse({ code: 0, submissionId: '8559999' });
   assert.equal(byTop.id, '8559999');
+  const byDataStr = submit.parseNowcoderSubmitResponse({ code: 0, data: '85571289' });
+  assert.equal(byDataStr.id, '85571289');
+  const byMsgOnly = submit.parseNowcoderSubmitResponse({ code: 0, msg: '提交成功', data: 85571290 });
+  assert.equal(byMsgOnly.id, '85571290');
   const fail = submit.parseNowcoderSubmitResponse({ code: -1, msg: '请先登录' });
   assert.match(fail.error, /请先登录/);
   assert.equal(submit.parseNowcoderSubmitResponse('<html>').error.length > 0, true);
