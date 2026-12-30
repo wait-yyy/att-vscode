@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.6] — 2026-12-30
+
+- 修复牛客「找到 Cookie 但点提交没真正提交上去」：判题接口 `victorinox.nowcoder.com/api/service/judge/submit` 与 `submit-status` 的请求此前只带了 `token` 字段、未携带登录 Cookie（`NOWCODERUID` 等），牛客判题服务无法识别提交者身份，导致提交静默失败。现在提交与轮询请求都带上完整 Cookie，提交能真正落库并轮询到判题结果。
+
+## [1.3.5] — 2026-12-30
+
 ## [1.3.5] — 2026-12-30
 
 - 修复牛客登录判定错误：之前把「缺 csrf_token」当成「未登录」，但 csrf_token 是登录 ACM 竞赛域（ac.nowcoder.com）之后才下发的 HttpOnly Cookie；用户常在 www 主站登录，导致登录成功却永远等不到 csrf_token、一直卡在等待。现在登录判定改为以登录态为准（`window.isLogin=true` / `ownerId`），csrf_token 缺失仅作提交时的警告。

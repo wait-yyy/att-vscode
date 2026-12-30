@@ -863,6 +863,7 @@ async function submitNowcoder({ ref, language, code, cookie }) {
   const res = await smartFetch(`${NOWCODER_JUDGE_BASE}/submit`, {
     method: 'POST',
     json: payload,
+    cookies,
     headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://ac.nowcoder.com', Referer: 'https://ac.nowcoder.com/' },
     accept: 'application/json',
     timeoutMs: 30000,
@@ -875,7 +876,7 @@ async function submitNowcoder({ ref, language, code, cookie }) {
   return {
     id: submitted.jobId,
     url: `https://ac.nowcoder.com/acm/contest/view-submission?submissionId=${encodeURIComponent(submitted.submissionId)}`,
-    info: { nowcoder: { pollParams, submissionId: submitted.submissionId } },
+    info: { nowcoder: { pollParams, submissionId: submitted.submissionId, cookies } },
   };
 }
 
@@ -890,6 +891,7 @@ async function pollNowcoder({ id, extra }) {
     }
     if (!params.get('id') && id) params.set('id', String(id));
     const res = await smartFetch(`${NOWCODER_JUDGE_BASE}/submit-status?${params.toString()}`, {
+      cookies: nc.cookies,
       headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://ac.nowcoder.com', Referer: 'https://ac.nowcoder.com/' },
       accept: 'application/json',
       timeoutMs: 15000,
