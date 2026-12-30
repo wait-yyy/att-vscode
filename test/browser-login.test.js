@@ -467,3 +467,22 @@ test('waitForLogin：CDP 持续不可用且启动器已退出时判定窗口关�
   assert.equal(res.ok, false);
   assert.equal(res.closed, true);
 });
+
+test('commandUsesProfile：盘符大小写与斜杠风格不一致也能正确匹配', () => {
+  // 用户配置目录用大写盘符 C:，进程命令行用小写 c:（实际残留进程就是这么写死的），必须能匹配
+  const dirUpper = 'C://Users//12980//AppData//Roaming//Code//User//globalStorage//waityyy.att-vscode//browser-login-profile';
+  const cmdLower = '"C://Program Files (x86)//Microsoft//Edge//Application//msedge.exe" --remote-debugging-port=0 --user-data-dir="c://Users//12980//AppData//Roaming//Code//User//globalStorage//waityyy.att-vscode//browser-login-profile" --no-first-run';
+  assert.equal(browserLogin.commandUsesProfile(cmdLower, dirUpper), true);
+
+  // 正斜杠风格的命令行（部分浏览器 / 工具输出）也应匹配
+  const cmdFwd = 'msedge.exe --user-data-dir=C:/Users/12980/AppData/Roaming/Code/User/globalStorage/waityyy.att-vscode/browser-login-profile --no-first-run';
+  assert.equal(browserLogin.commandUsesProfile(cmdFwd, dirUpper), true);
+
+  // 尾部斜杠差异也应匹配
+  const cmdTrail = 'msedge.exe --user-data-dir="C://Users//12980//AppData//Roaming//Code//User//globalStorage//waityyy.att-vscode//browser-login-profile//"';
+  assert.equal(browserLogin.commandUsesProfile(cmdTrail, dirUpper), true);
+
+  // 其他 profile 不匹配
+  const cmdOther = 'msedge.exe --user-data-dir="C://Users//12980//AppData//Roaming//Code//User//globalStorage//waityyy.att-vscode//other-profile"';
+  assert.equal(browserLogin.commandUsesProfile(cmdOther, dirUpper), false);
+});

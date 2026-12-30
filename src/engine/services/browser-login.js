@@ -254,9 +254,17 @@ function commandUsesProfile(command, profileDir) {
   const dir = String(m[1] || m[2] || m[3] || '');
   if (!dir) return false;
   const norm = (value) => {
-    const s = String(value || '').replace(/\\/g, '/');
-    const resolved = path.resolve(s);
-    return /^[A-Za-z]:\//.test(resolved) ? resolved[0].toLowerCase() + resolved.slice(1) : resolved;
+    let s = String(value || '').replace(/\\/g, '/');
+    // Windows 盘符统一小写（path.resolve 在 win 上会把 / 变回 \，需在替换前先归一化盘符）
+    if (/^[A-Za-z]:\//.test(s)) s = s[0].toLowerCase() + s.slice(1);
+    let resolved;
+    try {
+      resolved = path.resolve(s);
+    } catch (_) {
+      resolved = s;
+    }
+    // 统一分隔符为 /，并去掉末尾分隔符，便于跨大小写、跨斜杠比较
+    return String(resolved).replace(/\\/g, '/').replace(/\/+$/, '');
   };
   try {
     return norm(dir) === norm(profileDir);
