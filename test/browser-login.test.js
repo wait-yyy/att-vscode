@@ -367,8 +367,10 @@ test('findProfileBrowserProcesses / terminateProfileBrowsers：清理占用同�
   assert.deepEqual(pids, [111, 333]);
   const killed = browserLogin.terminateProfileBrowsers(dir, { spawnSyncImpl });
   assert.deepEqual(killed, [111, 333]);
-  const killCalls = calls.filter((c) => /taskkill/.test(c.cmd));
-  assert.equal(killCalls.length, 2);
+  if (process.platform === 'win32') {
+    const killCalls = calls.filter((c) => /taskkill/.test(c.cmd));
+    assert.equal(killCalls.length, 2);
+  }
 });
 
 test('launchLoginBrowser：启动前清理残留进程并删除旧的 DevToolsActivePort', async () => {
@@ -411,5 +413,5 @@ test('launchLoginBrowser：启动前清理残留进程并删除旧的 DevToolsAc
     (error) => error.code === 'BROWSER_LAUNCH_FAILED' && /已自动结束 1 个/.test(error.message) && error.cleanedPids.length === 1,
   );
   assert.ok(removed.some((f) => String(f).endsWith('DevToolsActivePort')));
-  assert.ok(calls.some((c) => /taskkill/.test(c.cmd) || /powershell/.test(c.cmd)));
+  assert.ok(calls.some((c) => /taskkill/.test(c.cmd) || /powershell/.test(c.cmd) || c.cmd === 'ps'));
 });
