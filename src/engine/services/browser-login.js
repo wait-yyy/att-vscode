@@ -253,8 +253,13 @@ function commandUsesProfile(command, profileDir) {
   if (!m) return false;
   const dir = String(m[1] || m[2] || m[3] || '');
   if (!dir) return false;
+  const norm = (value) => {
+    const s = String(value || '').replace(/\\/g, '/');
+    const resolved = path.resolve(s);
+    return /^[A-Za-z]:\//.test(resolved) ? resolved[0].toLowerCase() + resolved.slice(1) : resolved;
+  };
   try {
-    return path.resolve(dir).toLowerCase() === path.resolve(profileDir).toLowerCase();
+    return norm(dir) === norm(profileDir);
   } catch (_) {
     return false;
   }

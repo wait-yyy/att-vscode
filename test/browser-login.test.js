@@ -329,10 +329,11 @@ test('launchLoginBrowser：缺少浏览器或等待调试端口超时给出明�
 });
 
 test('commandUsesProfile：只匹配同一 user-data-dir，不误伤其他浏览器窗口', () => {
-  const dir = path.resolve('C:/Users/me/att-login-profile');
+  const dir = path.resolve('att-login-profile');
+  const other = path.resolve('other-profile');
   assert.equal(browserLogin.commandUsesProfile(`"C:/Program Files/Edge/msedge.exe" --user-data-dir="${dir}" --remote-debugging-port=0`, dir), true);
-  assert.equal(browserLogin.commandUsesProfile('msedge.exe --user-data-dir=C:\\Users\\me\\att-login-profile\\ --no-first-run', dir), true);
-  assert.equal(browserLogin.commandUsesProfile('msedge.exe --user-data-dir=C:\\Users\\me\\other-profile', dir), false);
+  assert.equal(browserLogin.commandUsesProfile(`msedge.exe --user-data-dir=${dir.replace(/\//g, '\\')}\\ --no-first-run`, dir), true);
+  assert.equal(browserLogin.commandUsesProfile(`msedge.exe --user-data-dir="${other}"`, dir), false);
   assert.equal(browserLogin.commandUsesProfile('msedge.exe', dir), false);
 });
 
