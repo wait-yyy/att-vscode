@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.9] — 2026-12-30
+
+- 新增主动登录命令 `ATT: 打开牛客登录页（保持登录态以便提交）`（命令 ID `att.login.nowcoder`）：随时一键打开牛客登录窗口，登录成功后 Cookie 持久保存在 VS Code 安全存储，之后爬题与提交自动复用，不必每次提交都重新登录。
+- 新增设置 `att.login.useDefaultProfile`（设置面板「复用日常浏览器登录态」）：开启后浏览器登录使用日常 Edge / Chrome 的用户配置，直接沿用你已登录的牛客账号，不必在独立窗口重复登录。若日常浏览器正在运行，会提示先关闭，**绝不强杀现有浏览器进程**；专用登录窗口仍保持原有自动清理残留进程的逻辑。
+- 补充日常浏览器配置目录推断与 `preserveExisting` 保护逻辑的单元测试，全量 155/155 通过。
+
+## [1.3.8] — 2026-12-30
+
 ## [1.3.8] — 2026-12-30
 
 - 修复牛客「Cookie 找到了、提交却始终没反应」的真正根因：浏览器登录流程此前对牛客启用了「离开登录页即推断登录成功」的兜底判断（`urlCheck`）。牛客登录页会自动跳回首页 `ac.nowcoder.com/`（URL 不含 `/login`），此时其实仍是**访客态**，却被误判为登录成功并保存了访客 Cookie（只有 `NOWCODERUID`、`NOWCODERCLINETID`、`csrfToken` 等，没有登录态与 `csrf_token`）。实测访客 Cookie 请求 `gw-c.nowcoder.com/api/sparta/user/info/global/pc` 返回 `code:999 / need login`，`submit_cd` 返回 `code:999 / 请登录`。

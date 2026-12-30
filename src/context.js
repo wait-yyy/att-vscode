@@ -1023,6 +1023,7 @@ class Context {
             'att.setCookies',
             'att.accounts',
             'att.account.login',
+            'att.login.nowcoder',
             'att.refetchStatement',
             'att.tests.open',
             'att.kouhu.open',
@@ -1361,13 +1362,46 @@ class Context {
       } catch (_) {}
       this._loginBrowser = null;
     }
-    const profileDir = path.join(this.ext.globalStorageUri.fsPath, 'browser-login-profile');
+    let profileDir = path.join(this.ext.globalStorageUri.fsPath, 'browser-login-profile');
+    let preserveExisting = false;
+    if (settings.useDefaultProfile) {
+      const defaultDir = browserLogin.defaultProfileDirFor(executablePath);
+      if (defaultDir && fs.existsSync(defaultDir)) {
+        // 绝不自动结束日常浏览器进程：占用时先提示用户自己关闭，避免丢失标签页
+        const busy = browserLogin.findProfileBrowserProcesses(defaultDir);
+        if (busy.length) {
+          if (silent) {
+            this.log('日常浏览器正在运行，跳过复用日常配置');
+          } else {
+            const pick = await vscode.window.showWarningMessage(
+              '检测到日常浏览器正在运行。为避免影响你当前的标签页，扩展不会自动关闭它；请先关闭浏览器后再继续，或改用扩展专用登录窗口。',
+              '我已关闭，继续',
+              '改用专用窗口',
+            );
+            if (!pick) return false;
+            if (pick === '我已关闭，继续') {
+              if (browserLogin.findProfileBrowserProcesses(defaultDir).length) {
+                vscode.window.showWarningMessage('仍检测到日常浏览器进程，请先完全关闭浏览器再试。');
+                return false;
+              }
+              profileDir = defaultDir;
+              preserveExisting = true;
+            }
+          }
+        } else {
+          profileDir = defaultDir;
+          preserveExisting = true;
+        }
+      } else {
+        this.log(`未找到日常浏览器配置目录（${defaultDir || '未知'}），改用扩展专用登录窗口`);
+      }
+    }
     const loginUrl = options.url || meta.browserUrl || meta.loginUrl;
     const timeoutMs = Math.max(30, Number(settings.timeoutSec) || 300) * 1000;
-    this.log(`打开浏览器登录 ${label}：${loginUrl}`);
+    this.log(`打开浏览器登录 ${label}：${loginUrl}（${preserveExisting ? '复用日常浏览器配置' : '扩展专用登录窗口'}）`);
     let session = null;
     try {
-      session = await browserLogin.launchLoginBrowser({ executablePath, profileDir, url: loginUrl, waitMs: 20000 });
+      session = await browserLogin.launchLoginBrowser({ executablePath, profileDir, url: loginUrl, waitMs: 20000, preserveExisting });
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       this.log(`启动登录浏览器失败：${message}`);

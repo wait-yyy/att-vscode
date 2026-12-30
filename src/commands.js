@@ -94,6 +94,9 @@ function registerCommands(ctx) {
 
   reg('att.login.browser', (arg) => ctx.browserLoginCommand(typeof arg === 'string' ? arg : ''));
 
+  // 主动打开牛客登录页：登录后 Cookie 持久保存，提交时自动复用，不必每次提交重新登录
+  reg('att.login.nowcoder', () => ctx.browserLoginCommand('nowcoder'));
+
   reg('att.ai.hint', async (arg) => {
     if (targetUri(arg)) ctx.ensureTargetFor(arg);
     if (!ctx.currentTarget) {

@@ -336,9 +336,34 @@ function terminateProfileBrowsers(profileDir, options = {}) {
   return pids;
 }
 
+/** 根据浏览器可执行文件路径推断其日常用户配置目录（Windows/macOS/Linux）。 */
+function defaultProfileDirFor(executablePath) {
+  const exe = String(executablePath || '').toLowerCase();
+  if (!exe) return '';
+  const home = process.env.LOCALAPPDATA || process.env.USERPROFILE || process.env.HOME || '';
+  if (!home) return '';
+  if (process.platform === 'win32') {
+    if (/msedge\.exe/i.test(exe)) return path.join(home, 'Microsoft', 'Edge', 'User Data');
+    if (/chrome\.exe/i.test(exe)) return path.join(home, 'Google', 'Chrome', 'User Data');
+    if (/chromium\.exe/i.test(exe)) return path.join(home, 'Chromium', 'User Data');
+  } else if (process.platform === 'darwin') {
+    const app = path.join(process.env.HOME || '', 'Library', 'Application Support');
+    if (/microsoft edge/i.test(exe)) return path.join(app, 'Microsoft Edge');
+    if (/google chrome/i.test(exe)) return path.join(app, 'Google', 'Chrome');
+    if (/chromium/i.test(exe)) return path.join(app, 'Chromium');
+  } else {
+    const cfg = process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config');
+    if (/chrome/i.test(exe)) return path.join(cfg, 'google-chrome');
+    if (/chromium/i.test(exe)) return path.join(cfg, 'chromium');
+    if (/microsoft-edge|msedge/i.test(exe)) return path.join(cfg, 'microsoft-edge');
+  }
+  return '';
+}
+
 /**
  * 启动带远程调试端口的浏览器窗口。
- * @param {object} options { executablePath?, profileDir, url, waitMs?, headless?, spawnImpl?, fsImpl?, extraArgs? }
+ * @param {object} options { executablePath?, profileDir, url, waitMs?, headless?, spawnImpl?, fsImpl?, extraArgs?, preserveExisting? }
+ *   preserveExisting=true 用于复用日常浏览器配置：不结束已有进程、不删除锁文件（占用检测由调用方负责）。
  */
 async function launchLoginBrowser(options = {}) {
   const executablePath = options.executablePath || findBrowserExecutable(options);
@@ -352,14 +377,21 @@ async function launchLoginBrowser(options = {}) {
   const fsImpl = options.fsImpl || fs;
   const spawnImpl = options.spawnImpl || spawn;
   const spawnSyncImpl = options.spawnSyncImpl || spawnSync;
-  // 先结束占用同一登录配置的残留浏览器进程，否则 Windows 上新进程会把 URL 转交给旧实例后立即退出
-  const cleanedPids = terminateProfileBrowsers(profileDir, { spawnSyncImpl });
+  const preserveExisting = !!options.preserveExisting;
+  // 专用登录配置：先结束占用同一配置的残留浏览器进程，否则 Windows 上新进程会把 URL 转交给旧实例后立即退出
+  const cleanedPids = preserveExisting ? [] : terminateProfileBrowsers(profileDir, { spawnSyncImpl });
   fsImpl.mkdirSync(profileDir, { recursive: true });
   const portFile = path.join(profileDir, 'DevToolsActivePort');
-  for (const name of ['DevToolsActivePort', 'SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
-    try {
-      fsImpl.rmSync(path.join(profileDir, name), { force: true });
-    } catch (_) {}
+  // 复用日常配置时只清掉陈旧的调试端口文件（避免读到旧端口），不碰 Singleton* 锁、不杀进程
+  try {
+    fsImpl.rmSync(portFile, { force: true });
+  } catch (_) {}
+  if (!preserveExisting) {
+    for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+      try {
+        fsImpl.rmSync(path.join(profileDir, name), { force: true });
+      } catch (_) {}
+    }
   }
 
   const args = [
@@ -433,7 +465,7 @@ async function launchLoginBrowser(options = {}) {
     try {
       child.kill();
     } catch (_) {}
-    terminateProfileBrowsers(profileDir, { spawnSyncImpl });
+    if (!preserveExisting) terminateProfileBrowsers(profileDir, { spawnSyncImpl });
     throw error;
   }
 
@@ -494,6 +526,10 @@ async function launchLoginBrowser(options = {}) {
       } catch (_) {}
       if (killed) return;
       killed = true;
+      if (preserveExisting) {
+        // 复用日常浏览器：绝不结束整个进程树（会杀掉用户所有标签页），只断开 CDP 连接
+        return;
+      }
       try {
         if (!exited) child.kill();
       } catch (_) {}
@@ -618,6 +654,7 @@ module.exports = {
   withTimeout,
   browserCandidates,
   findBrowserExecutable,
+  defaultProfileDirFor,
   commandUsesProfile,
   findProfileBrowserProcesses,
   terminateProfileBrowsers,

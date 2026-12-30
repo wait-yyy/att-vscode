@@ -228,6 +228,7 @@ const SETTINGS_SCHEMA = [
       { key: 'account.rememberPassword', label: '在安全存储中保存密码', type: 'boolean', hint: '关闭后只保存 Cookie，重新登录时需要再次输入密码' },
       { key: 'login.timeoutSec', label: '浏览器登录等待超时 (秒)', type: 'number', min: 30, max: 1800, step: 30, hint: '点「浏览器登录」后等待你在独立浏览器窗口完成登录的最长时间' },
       { key: 'login.browserPath', label: '浏览器路径（可选）', type: 'text', placeholder: '留空自动查找 Edge / Chrome / Chromium', hint: '浏览器自动登录使用的可执行文件路径；留空自动查找系统已安装的 Edge / Chrome / Chromium' },
+      { key: 'login.useDefaultProfile', label: '复用日常浏览器登录态', type: 'boolean', hint: '开启后浏览器登录使用日常 Edge / Chrome 配置，直接沿用已登录的牛客等账号；若日常浏览器正在运行会提示先关闭，绝不强杀进程' },
       { key: 'cphSubmit.languageId', label: 'CPH 提交语言 ID', type: 'number', min: 1, max: 200, step: 1, hint: '54 = GNU G++17 64-bit，89 = GNU G++20 64-bit' },
       { key: '__action:accounts', label: 'OJ 账号', type: 'action', action: 'att.accounts', button: '账号与登录管理', hint: '多账号本地保存并可选；支持「浏览器登录」自动获取 Cookie、账号密码登录与粘贴 Cookie' },
       { key: '__action:cookies', label: '登录状态', type: 'action', action: 'att.setCookies', button: '快速设置 / 查看 Cookie', hint: '也可从面板右上角菜单或侧边栏提交按钮直接触发登录' },
@@ -298,6 +299,7 @@ const SETTING_DEFAULTS = {
   'account.rememberPassword': true,
   'login.timeoutSec': 300,
   'login.browserPath': '',
+  'login.useDefaultProfile': false,
   'cphSubmit.languageId': 54,
   'statusBar.show': true,
 };

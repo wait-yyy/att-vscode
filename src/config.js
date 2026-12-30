@@ -148,6 +148,7 @@ function loginSettings() {
   const timeout = Number(c.get('login.timeoutSec', 300));
   return {
     browserPath: String(c.get('login.browserPath', '') || '').trim(),
+    useDefaultProfile: !!c.get('login.useDefaultProfile', false),
     timeoutSec: Number.isFinite(timeout) && timeout > 0 ? Math.max(30, Math.round(timeout)) : 300,
   };
 }

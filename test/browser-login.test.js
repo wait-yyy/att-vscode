@@ -486,3 +486,53 @@ test('commandUsesProfile：盘符大小写与斜杠风格不一致也能正确�
   const cmdOther = 'msedge.exe --user-data-dir="C://Users//12980//AppData//Roaming//Code//User//globalStorage//waityyy.att-vscode//other-profile"';
   assert.equal(browserLogin.commandUsesProfile(cmdOther, dirUpper), false);
 });
+
+test('defaultProfileDirFor：根据浏览器路径推断日常用户配置目录', () => {
+  if (process.platform === 'win32') {
+    const edge = browserLogin.defaultProfileDirFor('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe');
+    assert.match(edge, /Microsoft[\\/]Edge[\\/]User Data$/);
+    const chrome = browserLogin.defaultProfileDirFor('C:/Program Files/Google/Chrome/Application/chrome.exe');
+    assert.match(chrome, /Google[\\/]Chrome[\\/]User Data$/);
+  }
+  assert.equal(browserLogin.defaultProfileDirFor(''), '');
+  assert.equal(browserLogin.defaultProfileDirFor('/unknown/browser'), '');
+});
+
+test('launchLoginBrowser：preserveExisting 复用日常配置时不杀进程、不删 Singleton 锁', async () => {
+  const dir = path.resolve('C:/Users/me/Edge/User Data');
+  const calls = [];
+  const spawnSyncImpl = (cmd, args) => {
+    calls.push({ cmd, args });
+    return { stdout: '' };
+  };
+  const removed = [];
+  const fakeFs = {
+    mkdirSync() {},
+    rmSync(file) { removed.push(file); },
+    existsSync: () => false,
+    readFileSync: () => '',
+  };
+  const dyingSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 99;
+    child.kill = () => {};
+    setImmediate(() => child.emit('exit', 21));
+    return child;
+  };
+  await assert.rejects(
+    () =>
+      browserLogin.launchLoginBrowser({
+        executablePath: 'C:/msedge.exe',
+        profileDir: dir,
+        waitMs: 60,
+        preserveExisting: true,
+        spawnImpl: dyingSpawn,
+        spawnSyncImpl,
+        fsImpl: fakeFs,
+      }),
+    (error) => error.code === 'BROWSER_LAUNCH_FAILED',
+  );
+  assert.ok(removed.some((f) => String(f).endsWith('DevToolsActivePort')));
+  assert.ok(!removed.some((f) => String(f).includes('Singleton')));
+  assert.ok(!calls.some((c) => /taskkill|Stop-Process|kill/i.test(c.cmd + ' ' + (c.args || []).join(' '))));
+});
