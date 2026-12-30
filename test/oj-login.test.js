@@ -248,7 +248,28 @@ test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺�
   });
   assert.equal(nowcoder.ok, null); // 无法识别登录态（而不是「未登录」）
   assert.deepEqual(nowcoder.missing, ['csrf_token']);
-  assert.equal(requested, 1);
+  assert.equal(requested, 2); // 先查 gw-c 用户信息接口，再回退首页
+
+  // 牛客：gw-c 明确 code 999（仅访客 Cookie）→ 判未登录，不再请求首页
+  let guestRequests = 0;
+  const guest = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1; csrfToken=guest', {
+    requestImpl: async (url) => {
+      guestRequests++;
+      return /gw-c\.nowcoder\.com/.test(url)
+        ? { status: 200, data: '{"success":false,"code":999,"msg":"need login","data":null}' }
+        : { status: 200, data: 'window.isLogin = false' };
+    },
+  });
+  assert.equal(guest.ok, false);
+  assert.match(guest.message, /访客/);
+  assert.equal(guestRequests, 1);
+
+  // 牛客：gw-c 返回 code 0 且有 userId → 判已登录
+  const byGw = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+    requestImpl: async () => ({ status: 200, data: '{"success":true,"code":0,"data":{"userId":98765}}' }),
+  });
+  assert.equal(byGw.ok, true);
+  assert.equal(byGw.ownerId, '98765');
 
   // 牛客：登录态为 true 时，即使缺 csrf_token 也判定已登录，并把 csrf_token 记入 missing 警告
   const loggedIn = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {

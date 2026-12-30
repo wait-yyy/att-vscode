@@ -554,6 +554,22 @@ async function verifyLoginOnce(oj, cookie, options = {}) {
   try {
     switch (oj) {
       case 'nowcoder': {
+        // 优先用 gw-c 用户信息接口判定（未登录明确返回 code 999 / need login，不受首页 URL 跳转影响）
+        try {
+          const gw = await get('https://gw-c.nowcoder.com/api/sparta/user/info/global/pc', {
+            accept: 'application/json, text/plain, */*',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          });
+          const gj = (() => { try { return JSON.parse(String(gw.data || '')); } catch (_) { return null; } })();
+          if (gj && Number(gj.code) === 0 && gj.data && (gj.data.userId || gj.data.id || gj.data.uid)) {
+            return { ok: true, ownerId: String(gj.data.userId || gj.data.id || gj.data.uid), username: '', message: '牛客已登录' };
+          }
+          if (gj && Number(gj.code) === 999) {
+            return { ok: false, message: '牛客未登录或登录已过期（仅获取到访客 Cookie）' };
+          }
+        } catch (_) {
+          // 接口不可用时回退首页判断
+        }
         const res = await get('https://ac.nowcoder.com/');
         if (isBlockedResponse(res)) return { ok: null, message: '牛客风控拦截，暂时无法校验登录状态' };
         if (res.status !== 200) return { ok: false, message: `HTTP ${res.status}` };

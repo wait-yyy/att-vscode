@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.3.8] — 2026-12-30
+
+- 修复牛客「Cookie 找到了、提交却始终没反应」的真正根因：浏览器登录流程此前对牛客启用了「离开登录页即推断登录成功」的兜底判断（`urlCheck`）。牛客登录页会自动跳回首页 `ac.nowcoder.com/`（URL 不含 `/login`），此时其实仍是**访客态**，却被误判为登录成功并保存了访客 Cookie（只有 `NOWCODERUID`、`NOWCODERCLINETID`、`csrfToken` 等，没有登录态与 `csrf_token`）。实测访客 Cookie 请求 `gw-c.nowcoder.com/api/sparta/user/info/global/pc` 返回 `code:999 / need login`，`submit_cd` 返回 `code:999 / 请登录`。
+- 对牛客禁用 URL 推断登录成功，必须经服务端登录态校验；`verifyLogin` 牛客分支优先查 `gw-c` 用户信息接口（code 0 + userId 为已登录，code 999 明确判未登录），失败再回退首页 `window.isLogin`；保存账号前再做一次最终强校验，拒绝保存访客 Cookie。
+- 提交链路增加分步诊断日志（输出到「ATT 算法训练」面板），便于定位后续问题。
+- 新增访客态 / gw-c 已登录态的单元测试，全量 153/153 通过。
+
+## [1.3.7] — 2026-12-30
+
 ## [1.3.7] — 2026-12-30
 
 - 修复牛客「找到 Cookie 但提交无任何报错、单纯交不上去」的根因：之前提交走的是已不适用的旧判题服务 `victorinox.nowcoder.com/api/service/judge/submit`（JSON + 判题 token），该接口已不再适用于当前牛客 ACM 提交，请求返回看似正常却未落库。现在改用牛客当前真实的 ACM 提交链路：

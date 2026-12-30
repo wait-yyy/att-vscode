@@ -1396,7 +1396,9 @@ class Context {
               intervalMs: 1200,
               verifyEveryMs: 2400,
               isCancelled: () => token.isCancellationRequested,
-              urlCheck: (active) => this.browserLoginUrlLooksDone(active, meta),
+              // 牛客登录页常自动跳回首页（URL 不含 /login），此时可能仍是访客态：
+              // 禁用「离开登录页即推断成功」，必须经服务端登录态校验。
+              urlCheck: oj === 'nowcoder' ? null : (active) => this.browserLoginUrlLooksDone(active, meta),
               verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
               onTick: (tick) => {
                 if (token.isCancellationRequested) return;
@@ -1457,6 +1459,23 @@ class Context {
         return false;
       }
       return false;
+    }
+    // 牛客最终强校验：登录页跳回首页时可能仍是访客态，绝不能保存访客 Cookie
+    if (oj === 'nowcoder') {
+      const finalCheck = await engine.ojLogin.verifyLogin(oj, result.cookie, { timeoutMs: 12000 });
+      if (finalCheck.ok !== true) {
+        this.log(`牛客登录保存前校验未通过，拒绝保存访客 Cookie：${finalCheck.message || '未登录'}`);
+        if (silent) return false;
+        const pick = await vscode.window.showWarningMessage(
+          `牛客尚未真正登录（${finalCheck.message || '仍是访客态'}），未保存 Cookie。请在浏览器窗口完成登录后重试。`,
+          '再试一次',
+          '粘贴 Cookie',
+        );
+        if (pick === '再试一次') return this.browserLoginInteractive(oj, options);
+        if (pick === '粘贴 Cookie') return this.pasteCookieInteractive(oj);
+        return false;
+      }
+      result.verify = finalCheck;
     }
     const verify = result.verify || {};
     const active = await config.getActiveAccount(this.ext, oj);
@@ -1982,6 +2001,8 @@ class Context {
       this.testsView.update(this.buildTestsViewState());
       this.panel.post({ type: 'busy', busy: this._busyLabel });
       this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
+      this.log(`[debug] ref=${JSON.stringify(ref)} language=${t.language} cookie长度=${activeCookie ? String(activeCookie).length : 0}`);
+      globalThis.__attDebug = (...args) => this.log('[oj-submit]', ...args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))));
       this.panel.ensure(true);
       this.panel.post({ type: 'showTab', tab: 'result' });
       try {

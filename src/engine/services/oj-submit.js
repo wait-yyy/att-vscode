@@ -792,12 +792,20 @@ function parseNowcoderStatus(input) {
 }
 
 async function submitNowcoder({ ref, language, code, cookie }) {
+  const log = (...args) => {
+    try {
+      if (typeof globalThis.__attDebug === 'function') globalThis.__attDebug(...args);
+    } catch (_) {}
+  };
+  log('[nc-submit] 开始提交，ref=', JSON.stringify(ref), 'language=', language, 'cookie长度=', cookie ? String(cookie).length : 0);
   const spec = oj.languageSpecFor('nowcoder', language);
   if (!spec) throw new Error('牛客暂不支持当前语言（支持 C++ / C / Python / Java）');
   const cookies = parseCookieInput(cookie);
+  log('[nc-submit] cookies keys=', Object.keys(cookies).join(','));
   const page = await smartFetch(ref.url, { cookies, accept: 'text/html', timeoutMs: 20000 });
   if (page.status !== 200) throw new Error(`牛客题目页获取失败（HTTP ${page.status}）`);
   const info = crawlers.parseNowcoderPageInfo(page.data);
+  log('[nc-submit] pageInfo=', JSON.stringify(info));
   // questionId 即真实题目 qid（非 problemId）；缺它无法提交
   if (!info.questionId) throw new Error('未能在牛客题目页解析到 questionId（可能需要登录或页面结构变化）');
 
@@ -813,15 +821,17 @@ async function submitNowcoder({ ref, language, code, cookie }) {
     const uj = parseJsonSafe(user.data);
     const code = uj && uj.code !== undefined ? Number(uj.code) : NaN;
     loggedIn = code === 0 && !!(uj.data && (uj.data.userId || uj.data.id || uj.data.uid || uj.data.userId === 0));
+    log('[nc-submit] gw-c 校验 status=', user.status, 'code=', code, 'loggedIn=', loggedIn, 'resp=', String(user.data).slice(0, 200));
     if (!loggedIn && user.status !== 200) throw authError(`牛客登录校验失败（HTTP ${user.status}），请重新登录`);
   } catch (error) {
     if (error && error.auth) throw error;
-    // 该接口不可用时回退到首页登录标记判断
+    log('[nc-submit] gw-c 接口异常，回退首页判断：', error && error.message);
   }
   if (!loggedIn) {
     const home = await smartFetch('https://ac.nowcoder.com/', { cookies, accept: 'text/html', timeoutMs: 15000 });
     const isLogin = parseNowcoderLoginFlag(home.data);
     const ownerId = parseNowcoderOwnerId(home.data);
+    log('[nc-submit] 首页判断 isLogin=', isLogin, 'ownerId=', ownerId, 'status=', home.status);
     if (isLogin === false) throw authError('牛客登录已失效，请重新登录后重试');
     if (isLogin !== true && !ownerId) throw authError('无法确认牛客登录状态（Cookie 可能不完整或已失效），请重新登录');
   }
@@ -839,6 +849,7 @@ async function submitNowcoder({ ref, language, code, cookie }) {
     language: String(spec.id),
     languageName: spec.name || NOWCODER_LANG_NAMES[spec.id] || 'C++',
   };
+  log('[nc-submit] 提交字段 tagId=', tagId, 'subTagId=', subTagId, 'doneQuestionId=', doneQuestionId, 'lang=', form.language, '/', form.languageName, 'codeLen=', code.length);
 
   const res = await smartFetch('https://ac.nowcoder.com/nccommon/submit_cd', {
     method: 'POST',
@@ -848,8 +859,10 @@ async function submitNowcoder({ ref, language, code, cookie }) {
     accept: 'application/json',
     timeoutMs: 30000,
   });
+  log('[nc-submit] submit_cd 响应 status=', res.status, 'data=', String(res.data).slice(0, 300));
   if (res.status === 401 || res.status === 403) throw authError(`牛客提交被拒绝（HTTP ${res.status}），登录可能已失效`);
   const submitted = parseNowcoderSubmitResponse(res.data);
+  log('[nc-submit] parse 结果=', JSON.stringify(submitted));
   if (submitted.error) {
     if (/登录|login|need login|请先登录/i.test(submitted.error)) throw authError('牛客登录已失效：' + submitted.error);
     throw new Error('牛客提交失败：' + submitted.error);
@@ -863,6 +876,11 @@ async function submitNowcoder({ ref, language, code, cookie }) {
 }
 
 async function pollNowcoder({ id, extra }) {
+  const dbg = (...args) => {
+    try {
+      if (typeof globalThis.__attDebug === 'function') globalThis.__attDebug(...args);
+    } catch (_) {}
+  };
   const info = extra || {};
   const nc = info.nowcoder || info;
   const cookies = nc.cookies;
@@ -870,12 +888,14 @@ async function pollNowcoder({ id, extra }) {
   const tagId = nc.tagId != null && nc.tagId !== '' ? String(nc.tagId) : (info.tagId != null ? info.tagId : '4');
   const subTagId = nc.subTagId != null && nc.subTagId !== '' ? String(nc.subTagId) : (info.subTagId != null ? info.subTagId : '0');
   const sid = nc.submissionId != null && nc.submissionId !== '' ? String(nc.submissionId) : String(id);
+  dbg('[pollNowcoder] sid=', sid, 'tagId=', tagId, 'subTagId=', subTagId);
   const res = await smartFetch(`https://ac.nowcoder.com/nccommon/status?submissionId=${encodeURIComponent(sid)}&tagId=${encodeURIComponent(tagId)}&subTagId=${encodeURIComponent(subTagId)}`, {
     cookies,
     headers: { 'x-requested-with': 'XMLHttpRequest', Accept: 'application/json, text/javascript, */*; q=0.01' },
     accept: 'application/json, text/javascript, */*; q=0.01',
     timeoutMs: 15000,
   });
+  dbg('[pollNowcoder] 响应 status=', res.status, 'data=', String(res.data).slice(0, 200));
   if (res.status === 401 || res.status === 403) throw authError('牛客登录已失效，请重新登录');
   if (res.status !== 200) return { done: false, verdict: '', text: `HTTP ${res.status}` };
   const json = parseJsonSafe(res.data);
@@ -1142,7 +1162,13 @@ async function pollOj(params) {
  * @param {object} params { ref, language, code, cookie, options, pollIntervalMs, pollTimeoutMs, onUpdate, sleepFn }
  */
 async function submitAndPoll(params) {
+  const dbg = (...args) => {
+    try {
+      if (typeof globalThis.__attDebug === 'function') globalThis.__attDebug(...args);
+    } catch (_) {}
+  };
   const submit = await submitToOj(params);
+  dbg('[submitAndPoll] 提交返回 id=', submit.id, 'info=', JSON.stringify(submit.info));
   if (params.onUpdate) params.onUpdate({ phase: 'submitted', id: submit.id, url: submit.url });
   const started = Date.now();
   const timeoutMs = Number(params.pollTimeoutMs) > 0 ? Number(params.pollTimeoutMs) : 120000;
@@ -1150,19 +1176,24 @@ async function submitAndPoll(params) {
   const wait = typeof params.sleepFn === 'function' ? params.sleepFn : sleep;
   let last = null;
   let lastError = '';
+  let polls = 0;
   while (Date.now() - started < timeoutMs) {
     await wait(intervalMs);
     try {
       last = await pollOj({ ...params, id: submit.id, extra: submit.info });
+      polls++;
       lastError = '';
+      dbg('[submitAndPoll] 第', polls, '次轮询：', JSON.stringify(last));
       if (params.onUpdate) params.onUpdate({ phase: 'polling', status: last });
       if (last && last.done) return { ...submit, ...last };
     } catch (error) {
       if (error && error.auth) throw error;
       lastError = error && error.message ? error.message : String(error);
+      dbg('[submitAndPoll] 轮询异常：', lastError);
       if (params.onUpdate) params.onUpdate({ phase: 'polling', error: lastError });
     }
   }
+  dbg('[submitAndPoll] 轮询超时，last=', JSON.stringify(last), 'lastError=', lastError);
   return {
     ...submit,
     done: false,
