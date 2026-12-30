@@ -415,3 +415,55 @@ test('launchLoginBrowser：启动前清理残留进程并删除旧的 DevToolsAc
   assert.ok(removed.some((f) => String(f).endsWith('DevToolsActivePort')));
   assert.ok(calls.some((c) => /taskkill/.test(c.cmd) || /powershell/.test(c.cmd) || c.cmd === 'ps'));
 });
+
+test('waitForLogin：启动器进程退出但 CDP 存活时不误判窗口关闭', async () => {
+  // 模拟 Windows 上 Chromium 启动器把任务转交给主进程后自行退出（exited=true），
+  // 但 CDP 仍可读到页面（isAlive=true），此时不应立即返回 closed。
+  let tick = 0;
+  const session = {
+    exited: () => true, // 启动器已退出
+    async isAlive() {
+      return true; // 但浏览器窗口仍存活
+    },
+    async fetchCookies() {
+      tick += 1;
+      // 前几次未登录，最后「登录完成」带 csrf_token
+      if (tick < 4) return [{ name: 'NOWCODERUID', value: 'u1', domain: '.nowcoder.com' }];
+      return [
+        { name: 'NOWCODERUID', value: 'u1', domain: '.nowcoder.com' },
+        { name: 'csrf_token', value: 'tok', domain: '.nowcoder.com' },
+      ];
+    },
+  };
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'nowcoder.com',
+    intervalMs: 20,
+    verifyEveryMs: 100,
+    timeoutMs: 2000,
+    sleepFn: (ms) => sleep(ms),
+    verify: async (cookie) => (cookie.includes('csrf_token=tok') ? { ok: true } : { ok: false }),
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.cookie.includes('csrf_token=tok'));
+});
+
+test('waitForLogin：CDP 持续不可用且启动器已退出时判定窗口关闭', async () => {
+  const session = {
+    exited: () => true,
+    async isAlive() {
+      return false; // CDP 读不到页面
+    },
+    async fetchCookies() {
+      throw new Error('浏览器窗口已关闭');
+    },
+  };
+  const res = await browserLogin.waitForLogin(session, {
+    domain: 'nowcoder.com',
+    intervalMs: 5,
+    timeoutMs: 400,
+    sleepFn: (ms) => sleep(ms),
+    verify: async () => ({ ok: false }),
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.closed, true);
+});

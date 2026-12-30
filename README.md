@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.3.2**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+当前版本 **v1.3.3**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -376,7 +376,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（150 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（152 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

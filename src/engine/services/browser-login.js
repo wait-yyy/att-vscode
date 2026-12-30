@@ -436,10 +436,23 @@ async function launchLoginBrowser(options = {}) {
     pid: child.pid,
     child,
     cdp,
+    // 启动器进程是否已退出。注意：Windows 上 Chromium 启动器常把任务转交给主进程后自行退出，
+    // 此时浏览器窗口仍然打开，不能据此判定「窗口已关闭」——请改用 isAlive()。
     exited: () => exited,
     exitCode: () => exitCode,
+    /**
+     * 浏览器窗口是否真正存活：通过 CDP 是否能读到页面列表来判断。
+     * 启动器进程退出（exited）不影响此判定，只有 CDP 连接断开 / 读不到页面才算关闭。
+     */
+    async isAlive() {
+      try {
+        const pages = await this.listPageUrls();
+        return Array.isArray(pages) && pages.length > 0;
+      } catch (_) {
+        return false;
+      }
+    },
     async fetchCookies() {
-      if (exited) throw new Error('浏览器窗口已关闭');
       const result = await cdp.send('Storage.getCookies', {});
       return result && Array.isArray(result.cookies) ? result.cookies : [];
     },
@@ -492,10 +505,32 @@ async function waitForLogin(session, options = {}) {
   let firstCookie = '';
   let lastVerifyAt = 0;
   let lastVerify = null;
+  let aliveFailures = 0;
+
+  // 判定窗口是否还开着：优先用 CDP 存活探测（启动器进程退出不代表窗口关闭）。
+  const windowClosed = async () => {
+    if (typeof session.isAlive === 'function') {
+      try {
+        const alive = await withTimeout(Promise.resolve().then(() => session.isAlive()), 4000, false);
+        if (alive === true) return false;
+      } catch (_) {
+        // 落到下面的进程状态判断
+      }
+    }
+    // 兜底：CDP 不可用且启动器也已退出，视为窗口关闭
+    return !!(session.exited && session.exited());
+  };
 
   while (Date.now() - started < timeoutMs) {
     if (isCancelled()) return { ok: false, cancelled: true, message: '已取消登录' };
-    if (session.exited && session.exited()) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+    if (await windowClosed()) {
+      aliveFailures += 1;
+      // 给浏览器一个短暂的宽限（可能只是 CDP 短暂不可用），连续多次仍不可用才判定关闭
+      if (aliveFailures >= 3) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+      await wait(intervalMs);
+      continue;
+    }
+    aliveFailures = 0;
 
     let cookies = [];
     try {
@@ -503,7 +538,10 @@ async function waitForLogin(session, options = {}) {
       if (!Array.isArray(fetched)) throw new Error('读取浏览器 Cookie 超时');
       cookies = fetched;
     } catch (error) {
-      if (session.exited && session.exited()) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+      if (await windowClosed()) {
+        aliveFailures += 1;
+        if (aliveFailures >= 3) return { ok: false, closed: true, message: '浏览器窗口已关闭，未检测到登录完成' };
+      }
       try {
         onTick({ phase: 'waiting', message: '等待浏览器就绪…', elapsedMs: Date.now() - started });
       } catch (_) {}
