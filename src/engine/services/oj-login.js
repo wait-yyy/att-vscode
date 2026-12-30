@@ -49,7 +49,7 @@ const LOGIN_META = {
     loginUrl: 'https://ac.nowcoder.com/login?callBack=/',
     browserUrl: 'https://ac.nowcoder.com/login?callBack=/',
     cookieDomain: 'nowcoder.com',
-    hint: '牛客登录有验证码 / 单点登录：用「浏览器登录」在独立窗口扫码或验证码登录，自动获取含 csrf_token 的完整 Cookie',
+    hint: '牛客登录有验证码 / 单点登录：用「浏览器登录」在独立窗口扫码或验证码登录，自动获取完整的登录态 Cookie',
   },
   vjudge: {
     label: 'VJudge',
@@ -301,7 +301,7 @@ const LOGIN_HANDLERS = {
 // ===== 各平台需要的 Cookie 与获取说明（与提交 / 校验逻辑实际依赖一致） =====
 
 const BROWSER_LOGIN_NOTE =
-  '推荐用「浏览器登录」：打开独立浏览器窗口完成登录后自动抓取全部 Cookie（包括 HttpOnly，例如牛客的 csrf_token），无需手动复制';
+  '推荐用「浏览器登录」：打开独立浏览器窗口完成登录后自动抓取全部 Cookie（包括 HttpOnly 会话 Cookie），无需手动复制';
 
 /**
  * 每个平台：Cookie 域名、必需 Cookie 名、可选 Cookie 名、手动获取步骤、注意事项。
@@ -345,15 +345,15 @@ const COOKIE_GUIDE = {
   },
   nowcoder: {
     domain: 'nowcoder.com',
-    required: ['csrf_token'],
-    optional: ['NOWCODERUID', 'NOWCODERCLINETID', 'acw_tc', 'acw_sc__v2'],
+    required: [],
+    optional: ['NOWCODERUID', 'NOWCODERCLINETID', 'csrfToken', 'csrf_token', 'acw_tc', 'acw_sc__v2'],
     steps: [
       '打开 https://ac.nowcoder.com/login，用密码 / 验证码 / 扫码 / 第三方登录任选一种完成登录；',
-      '按 F12 → Application（应用）→ Storage → Cookies → https://ac.nowcoder.com；',
-      '复制整行（必须含 csrf_token，以及 NOWCODER 开头的登录 Cookie，如 NOWCODERUID、NOWCODERCLINETID）；',
-      '或在 Network 中点任意 ac.nowcoder.com 请求 → Request Headers → 复制完整 Cookie 行。',
+      '按 F12 → Network → 点任意 ac.nowcoder.com 请求 → Request Headers → 复制完整 Cookie 行；',
+      '或在 Application（应用）→ Storage → Cookies → nowcoder.com 复制全部 Cookie；',
+      '粘贴到「粘贴浏览器 Cookie」，或直接使用「浏览器登录」自动获取。',
     ],
-    note: '自动提交硬性依赖 csrf_token（HttpOnly，document.cookie 读不到）；缺少它只能抓题、无法交题。浏览器登录会自动保存全部 Cookie。',
+    note: '提交接口 /nccommon/submit_cd 依赖完整登录态 Cookie，不要求 csrf_token（那是旧判题接口换取 token 才需要的）。是否有登录态会用 gw-c.nowcoder.com 的用户信息接口实际校验；只有 NOWCODERUID / csrfToken 的访客 Cookie 会被判为未登录。',
   },
   qoj: {
     domain: 'qoj.ac',
@@ -540,14 +540,6 @@ async function verifyLoginOnce(oj, cookie, options = {}) {
       missing,
       message: `洛谷 Cookie 缺少 ${missing.join('、')}，登录未完成或 Cookie 不完整，请重新登录（推荐浏览器登录）`,
     };
-  }
-  // 牛客：csrf_token 只在访问 ACM 竞赛系统 ac.nowcoder.com 后才下发；用户从 login 进入常被带到
-  // www.nowcoder.com 主站登录，此时登录态 Cookie 已就绪但 csrf_token 尚未出现。因此这里不能把
-  // 「缺 csrf_token」当成「未登录」，否则登录成功后永远等不到判定、直到超时。
-  // 改为以登录态为准：csrf_token 缺失只作为 warning 附加信息（提交时再提示）。
-  if (oj === 'nowcoder' && missing.includes('csrf_token')) {
-    // 继续走下面的在线校验：若登录态确认为 true，则返回 ok:true 并附带 missing 警告；
-    // 若在线校验也无法判定，才返回「未识别」而非「未登录」。
   }
   const get = (url, extra = {}) =>
     requestImpl(url, { cookies: Object.assign({}, cookies), accept: 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs: 12000, ...extra });

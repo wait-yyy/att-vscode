@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10] — 2026-12-30
+
+- 核实并清理牛客 `csrf_token` 的历史遗留要求：实测当前登录态 Cookie（17 个字段，含 `csrfToken` 但**无 `csrf_token`**）经 `gw-c.nowcoder.com/api/sparta/user/info/global/pc` 校验返回 `code:0 / userId:133756719`，可正常登录与提交。`csrf_token` 仅旧 `victorinox` + `gw-c` 换判题 token 流程需要，现行 `submit_cd` 表单提交不依赖它。
+- 移除牛客 `COOKIE_GUIDE` 的 `required: ['csrf_token']` 与登录成功后的「补触发 ac.nowcoder.com 下发 csrf_token」额外导航（省去 6 秒等待）；`isAuthFailure` 不再把 `csrf_token` 当登录失效关键字。
+- 同步更新登录提示、账号管理说明、README 及相关单元测试；旧 victorinox 常量与解析函数保留为兼容导出并标注为历史遗留。全量 155/155 通过。
+
+## [1.3.9] — 2026-12-30
+
 ## [1.3.9] — 2026-12-30
 
 - 新增主动登录命令 `ATT: 打开牛客登录页（保持登录态以便提交）`（命令 ID `att.login.nowcoder`）：随时一键打开牛客登录窗口，登录成功后 Cookie 持久保存在 VS Code 安全存储，之后爬题与提交自动复用，不必每次提交都重新登录。

@@ -41,7 +41,7 @@ const HINT_LEVEL_LABELS = ['方向', '步骤', '伪代码'];
 /** 判断一次提交失败是否属于「登录失效 / 未登录」，需要走重新登录并重试的恢复流程。 */
 function isAuthFailure(error, message) {
   if (error && error.auth) return true;
-  return /登录已失效|未登录|请先登录|请登录|需要登录|登录状态|csrf_token|not\s+logged\s*in|login\s+required|session\s+(?:expired|invalid)/i.test(
+  return /登录已失效|未登录|请先登录|请登录|需要登录|登录状态|not\s+logged\s*in|login\s+required|session\s+(?:expired|invalid)/i.test(
     String(message || ''),
   );
 }
@@ -1449,26 +1449,6 @@ class Context {
     } finally {
       this._loginBrowser = null;
       if (session) {
-        try {
-          // 登录成功后，对牛客补触发一次 ac.nowcoder.com 下发 csrf_token（HttpOnly，提交必需）。
-          // 用户常被牛客带到 www.nowcoder.com 主站登录，此时 ACM 域的 csrf_token 尚未下发，
-          // 需在窗口关闭前导航到 ACM 域触发，再重新抓一次 Cookie。
-          if (result && result.ok && oj === 'nowcoder') {
-            const needsCsrf = !/csrf_token\s*=/.test(String(result.cookie || ''));
-            if (needsCsrf) {
-              try {
-                await session.navigateTo('https://ac.nowcoder.com/', 6000);
-                const refreshed = await session.fetchCookies();
-                const refreshedHeader = browserLogin.formatCookieHeader(refreshed, 'nowcoder.com');
-                if (/csrf_token\s*=/.test(refreshedHeader)) {
-                  result.cookie = refreshedHeader;
-                  if (result.verify) result.verify.missing = (result.verify.missing || []).filter((name) => name !== 'csrf_token');
-                  this.log('已触发牛客 ac.nowcoder.com 下发 csrf_token 并重新抓取 Cookie');
-                }
-              } catch (_) {}
-            }
-          }
-        } catch (_) {}
         try {
           await session.close();
         } catch (_) {}

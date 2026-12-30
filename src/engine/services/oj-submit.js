@@ -597,12 +597,12 @@ async function pollAtCoder({ ref, cookie }) {
 
 // ===== 牛客 =====
 
-// 牛客现行判题接口（2025+）：
-//   1. 题目页 window.pageInfo 提供 questionId / contestId / teamId；
-//   2. 首页 window.isLogin / window.globalInfo.ownerId 确认登录态与用户 ID；
-//   3. gw-c.nowcoder.com 用 csrf_token 换判题 access token；
-//   4. victorinox.nowcoder.com/api/service/judge/submit 提交、submit-status 轮询。
-// 旧的 /nccommon/status 仍保留为轮询旧提交记录的回退。
+// 牛客现行 ACM 提交链路（validateVia gw-c + submit_cd + /nccommon/status）：
+//   1. 题目页 window.pageInfo 提供 questionId（qid）、tagId、subTagId、doneQuestionId；
+//   2. gw-c.nowcoder.com/api/sparta/user/info/global/pc 确认登录态与 userId；
+//   3. POST ac.nowcoder.com/nccommon/submit_cd 表单提交（依赖完整登录态 Cookie，不需要 csrf_token）；
+//   4. GET ac.nowcoder.com/nccommon/status 轮询判题结果。
+// 以下常量与解析函数为早期 victorinox 判题接口的历史遗留，仅保留供兼容，主流程已不再使用。
 const NOWCODER_JUDGE_BASE = 'https://victorinox.nowcoder.com/api/service/judge';
 const NOWCODER_TOKEN_URL = 'https://gw-c.nowcoder.com/api/sparta/base-oauth/access-token';
 const NOWCODER_QUESTION_URL = 'https://questionbank.nowcoder.com/api/qmp/question/detail';
@@ -641,7 +641,7 @@ function parseNowcoderOwnerId(html) {
   return m ? m[1] : '';
 }
 
-/** 换判题令牌时只带 csrf_token 与 NOWCODER* Cookie（与牛客前端一致）。 */
+/** 历史遗留：旧 victorinox 接口换判题令牌时只带 csrf_token 与 NOWCODER* Cookie；主流程已不使用。 */
 function nowcoderTokenCookies(cookies) {
   const picked = {};
   for (const [name, value] of Object.entries(cookies || {})) {

@@ -237,8 +237,7 @@ test('verifyLogin：牛客 登录成功 / 未登录 / 风控', async () => {
 });
 
 test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺失项', async () => {
-  // 牛客：csrf_token 只在访问 ACM 竞赛系统后才下发，不能据此判未登录；缺它时仍走在线校验，
-  // 以登录态为准，仅把 csrf_token 记入 missing 供后续警告。
+  // 牛客：提交不再依赖 csrf_token，登录态以 gw-c / 首页在线校验为准；无硬性名称要求
   let requested = 0;
   const nowcoder = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
     requestImpl: async () => {
@@ -247,7 +246,7 @@ test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺�
     },
   });
   assert.equal(nowcoder.ok, null); // 无法识别登录态（而不是「未登录」）
-  assert.deepEqual(nowcoder.missing, ['csrf_token']);
+  assert.deepEqual(nowcoder.missing, []);
   assert.equal(requested, 2); // 先查 gw-c 用户信息接口，再回退首页
 
   // 牛客：gw-c 明确 code 999（仅访客 Cookie）→ 判未登录，不再请求首页
@@ -264,20 +263,20 @@ test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺�
   assert.match(guest.message, /访客/);
   assert.equal(guestRequests, 1);
 
-  // 牛客：gw-c 返回 code 0 且有 userId → 判已登录
-  const byGw = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
+  // 牛客：gw-c 返回 code 0 且有 userId → 判已登录，缺 csrf_token 不算缺失（实测无 csrf_token 也能提交）
+  const byGw = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1; csrfToken=main', {
     requestImpl: async () => ({ status: 200, data: '{"success":true,"code":0,"data":{"userId":98765}}' }),
   });
   assert.equal(byGw.ok, true);
   assert.equal(byGw.ownerId, '98765');
+  assert.deepEqual(byGw.missing, []);
 
-  // 牛客：登录态为 true 时，即使缺 csrf_token 也判定已登录，并把 csrf_token 记入 missing 警告
+  // 牛客：首页登录态为 true 时同样判已登录，无 csrf_token 警告
   const loggedIn = await ojLogin.verifyLogin('nowcoder', 'NOWCODERUID=1', {
     requestImpl: async () => ({ status: 200, data: 'window.isLogin = true; window.globalInfo.ownerId = "12345"' }),
   });
   assert.equal(loggedIn.ok, true);
-  assert.deepEqual(loggedIn.missing, ['csrf_token']);
-  assert.match(loggedIn.message, /csrf_token/);
+  assert.deepEqual(loggedIn.missing, []);
 
   const luogu = await ojLogin.verifyLogin('luogu', '_uid=1', { requestImpl: async () => ({ status: 200, data: '' }) });
   assert.equal(luogu.ok, false);
@@ -302,15 +301,17 @@ test('cookieGuide / missingCookies / describeCookieCoverage / formatCookieGuide'
   for (const oj of ['codeforces', 'luogu', 'atcoder', 'nowcoder', 'qoj', 'hdu', 'vjudge']) {
     const guide = ojLogin.cookieGuide(oj);
     assert.ok(guide.domain, `${oj} 应有 Cookie 域名`);
-    assert.ok(Array.isArray(guide.required) && guide.required.length > 0, `${oj} 应列出必需 Cookie`);
+    assert.ok(Array.isArray(guide.required), `${oj} 应列出必需 Cookie 数组`);
     assert.ok(Array.isArray(guide.steps) && guide.steps.length >= 2, `${oj} 应给出手动获取步骤`);
     assert.ok(guide.note.length > 0);
     const text = ojLogin.formatCookieGuide(oj);
     for (const name of guide.required) assert.ok(text.includes(name), `${oj} 说明应包含必需 Cookie ${name}`);
     assert.match(text, /F12|Network|Application/);
   }
-  assert.deepEqual(ojLogin.missingCookies('nowcoder', 'NOWCODERUID=1'), ['csrf_token']);
+  // 牛客提交不依赖 csrf_token 等特定名称，登录态由服务端校验
+  assert.deepEqual(ojLogin.missingCookies('nowcoder', 'NOWCODERUID=1'), []);
   assert.deepEqual(ojLogin.missingCookies('nowcoder', 'csrf_token=t; NOWCODERUID=1'), []);
+  assert.match(ojLogin.cookieGuide('nowcoder').note, /不要求 csrf_token/);
   assert.deepEqual(ojLogin.missingCookies('luogu', '_uid=1; __client_id=x'), []);
   const cover = ojLogin.describeCookieCoverage('luogu', '_uid=1; __client_id=x; C3VK=y');
   assert.equal(cover.total, 3);

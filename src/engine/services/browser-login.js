@@ -2,7 +2,7 @@
 
 // 浏览器登录「通解」：用本机 Edge / Chrome / Chromium 打开独立登录窗口（专用配置目录），
 // 由用户手动完成密码 / 验证码 / 扫码 / SSO 登录；再通过 Chrome DevTools Protocol 读取该窗口的
-// 全部 Cookie（包括 HttpOnly 的会话与 csrf_token），交给各 OJ 的校验函数确认后保存。
+// 全部 Cookie（包括 HttpOnly 的会话 Cookie），交给各 OJ 的校验函数确认后保存。
 // 纯 Node，不依赖 vscode；仅使用本机已安装的浏览器，不破解验证码、不绕过站点验证。
 
 const fs = require('node:fs');
@@ -507,7 +507,7 @@ async function launchLoginBrowser(options = {}) {
     },
     /**
      * 在浏览器里打开一个新标签页访问指定 URL，并等待其加载完成。
-     * 用于登录成功后导航到目标域，触发该域下发 HttpOnly 会话 Cookie（例如牛客的 csrf_token）。
+     * 用于登录成功后导航到目标域，触发该域下发 HttpOnly 会话 Cookie。
      * 返回新标签页的 targetId，失败返回 ''。
      */
     async navigateTo(url, waitMs = 5000) {
