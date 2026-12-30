@@ -1371,6 +1371,10 @@ class Context {
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       this.log(`启动登录浏览器失败：${message}`);
+      if (error && error.code === 'BROWSER_LAUNCH_FAILED' && !options._cleanupRetried) {
+        this.log('已清理残留浏览器进程，自动重试一次打开登录窗口…');
+        return this.browserLoginInteractive(oj, Object.assign({}, options, { _cleanupRetried: true }));
+      }
       if (silent) return false;
       const pick = await vscode.window.showErrorMessage(`无法启动浏览器登录：${message}`, '重试', '粘贴 Cookie');
       if (pick === '重试') return this.browserLoginInteractive(oj, options);
@@ -1756,6 +1760,12 @@ class Context {
     const items = [];
     const guide = engine.ojLogin.cookieGuide(oj);
     const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
+    const coverage = active && active.cookie ? engine.ojLogin.describeCookieCoverage(oj, active.cookie) : null;
+    const cookieStatus = coverage
+      ? coverage.missing.length
+        ? `已保存 ${coverage.total} 个 Cookie，但缺少关键项：${coverage.missing.join('、')}`
+        : `已保存 ${coverage.total} 个 Cookie（关键项齐全：${coverage.present.join('、') || '完整 Cookie'}）`
+      : '当前账号无 Cookie';
     items.push({ label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: `打开本机浏览器登录 ${label}，自动抓取全部 Cookie（含 HttpOnly），无需手动复制`, action: 'browserLogin' });
     if (engine.ojLogin.supportsPasswordLogin(oj)) {
       items.push({ label: '$(sign-in) 账号密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'login' });
@@ -1764,7 +1774,7 @@ class Context {
     }
     items.push({
       label: '$(key) 粘贴浏览器 Cookie',
-      description: `必需：${requiredText}${active && active.cookie ? `；当前账号「${active.username || active.id}」已保存 Cookie（可替换或清除）` : '；从浏览器复制 Cookie 保存为本地账号'}`,
+      description: `必需：${requiredText}；当前账号「${active ? active.username || active.id : '无'}」${cookieStatus}（可替换或清除）`,
       action: 'paste',
     });
     items.push({
@@ -1851,10 +1861,16 @@ class Context {
     for (const id of ojCore.OJ_ORDER) {
       const list = accounts[id] || [];
       const active = list.length ? await config.getActiveAccount(this.ext, id) : null;
+      const activeCoverage = active && active.cookie ? engine.ojLogin.describeCookieCoverage(id, active.cookie) : null;
+      const activeNote = activeCoverage
+        ? activeCoverage.missing.length
+          ? `当前 Cookie 缺少 ${activeCoverage.missing.join('、')}`
+          : '当前 Cookie 有效'
+        : '当前账号无 Cookie';
       items.push({
         label: `${ojCore.ojLabel(id)}${active ? ` · ${active.username || active.id}` : ''}`,
         description: list.length
-          ? `${list.length} 个账号${active && active.cookie ? ' · 当前已保存 Cookie' : ' · 当前账号无 Cookie'}`
+          ? `${list.length} 个账号 · ${activeNote}`
           : engine.ojLogin.supportsPasswordLogin(id)
             ? '未保存账号 · 可用浏览器登录 / 账号密码 / 粘贴 Cookie'
             : '未保存账号 · 用浏览器登录自动获取 Cookie，或粘贴 Cookie',

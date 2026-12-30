@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.3.1**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+当前版本 **v1.3.2**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -75,6 +75,14 @@
 3. 打开题目后按 `Ctrl+Alt+Enter`（或点面板上的「提交判题」/ 测试侧边栏「提交代码」），扩展会自动提交并轮询判题结果；最终结果（Accepted / Wrong Answer / TLE / RE / CE…）弹窗提示并写入「输出」面板的 ATT 日志，CE 时编译信息也在日志中。
 4. 保存的账号与密码存在 VS Code 安全存储（SecretStorage）中：`att.submit.autoLogin`（默认开启）表示没有 Cookie 时用当前账号自动登录后提交；`att.account.rememberPassword`（默认开启）表示记住密码用于自动重新登录，关闭后仅保存 Cookie。设置面板「提交与账号」分区可查看每个 OJ 已保存的账号、当前账号与是否有 Cookie。
 5. **任何等待都有上限、不会卡住**：浏览器登录最多等待 `att.login.timeoutSec`（默认 300 秒，设置面板可调，范围 30–1800），超时自动关闭登录窗口并提示「再试一次 / 粘贴 Cookie / 浏览器提交」；账号校验硬超时 12–15 秒；启动浏览器 20 秒、CDP 请求 8 秒；提交轮询受 `att.submit.pollTimeoutSec` 限制。关闭浏览器窗口或点「取消」会立即结束并回到可用状态。
+
+#### 登录排障（登不上去时按这个顺序查）
+
+1. **推荐入口**：命令面板「ATT: 浏览器登录 OJ（自动获取 Cookie）」→ 选平台 → 在弹出的独立 Edge/Chrome 窗口里**真正登录成功**（看到已登录的头像/用户名再关窗口或等自动完成）。**不要用「账号密码登录」去登 Codeforces / QOJ**（会被 Cloudflare 403 拦截）；牛客 / 洛谷有验证码与 SSO，只走浏览器登录或粘贴 Cookie。
+2. **提示「浏览器启动后立即退出」**：这是上次登录窗口的残留浏览器进程占着专用配置目录 `browser-login-profile` 导致新窗口秒退。v1.3.2 起扩展会在启动前自动结束占用该目录的进程、删除旧的调试端口文件并自动重试一次；若仍失败，先确认没有残留的 Edge 登录窗口，再点「重试」，或改用「粘贴 Cookie」。
+3. **提示「缺少 csrf_token / _uid / __client_id」**：说明只复制到了访客 Cookie（未真正登录）。牛客访客态常见 `NOWCODERUID`、`NOWCODERCLINETID` 但没有 `csrf_token`；必须在浏览器里完成登录后再复制，或直接用「浏览器登录」自动抓取。
+4. **看当前账号状态**：命令「ATT: 账号与登录管理」→ 选平台，描述里会显示「已保存 N 个 Cookie（关键项齐全）」或「缺少关键项：…」；账号管理首项永远可重新「浏览器登录」覆盖保存。
+5. **浏览器登录一直转圈**：在独立窗口完成登录后等 3–6 秒让扩展校验；Codeforces / QOJ 被风控时扩展会结合页面是否已离开登录页做兜底判断；到 `att.login.timeoutSec` 会自动退出并给出「再试一次 / 粘贴 Cookie / 浏览器提交」。所有日志在「输出」面板的 **ATT 算法训练** 中。
 
 ### 2. 界面布局
 
@@ -353,7 +361,7 @@
 - 题单爬取边界：Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）只支持单题、暂不支持整场爬取；洛谷训练 / 题单、VJudge 比赛需要登录后才能读取题目列表（未登录会提示先「浏览器登录」或粘贴 Cookie）；HDU 题单 Vol 每题单默认取前 30 题并提示总题数；牛客比赛走 `problem-list` 接口逐题抓取，部分无权限题目可能失败；题单内个别题目抓取失败不会阻断其他题目。
 - 题面自动翻译优先调用 AI，未配置 AI 或 AI 失败时走免费翻译；免费引擎可能因 OJ / 翻译服务限流或改版失效，此时在面板「AI 助手」中翻译题面或配置 AI Key 即可。
 - 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时优先用「浏览器登录」重新获取完整 Cookie 并重试，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
-- 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口。
+- 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口；启动前会自动清理占用同一登录配置的残留浏览器进程与旧调试端口，避免登录窗口秒退。
 - 自动提交缺少 Cookie 时会统一弹出登录方式选择（浏览器登录 / 账号密码 / 粘贴 Cookie / 查看需要哪些 Cookie / 浏览器提交）；提交或轮询中遇到登录失效会提示「重新登录并重试」，其它失败可「重试 / 重新登录 / 浏览器提交」。测试侧边栏工具栏也有「提交代码」按钮。`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录（浏览器登录 / 校验成功时会自动填入）。
 - 各平台必需 Cookie 与手动获取方法见上文「各平台需要的 Cookie」表；若缺少必需 Cookie（如牛客缺 `csrf_token`、洛谷缺 `_uid` / `__client_id`），粘贴时会直接判无效并提示缺失项，不会保存后才在提交时才发现。
 - 登录 / 校验的所有等待都有硬上限：浏览器登录按 `att.login.timeoutSec`（默认 300 秒，范围 30–1800）超时自动关闭窗口并返回，账号校验 12–15 秒超时返回「无法判定」，启动浏览器 20 秒、CDP 调用 8 秒超时；取消或关闭窗口立即返回。不会出现流程一直卡住的情况。
@@ -368,7 +376,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（147 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（150 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

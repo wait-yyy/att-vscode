@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const WebSocket = require('ws');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -247,6 +247,82 @@ class CdpConnection {
 
 // ===== 启动 / 关闭登录浏览器 =====
 
+/** 命令行是否指向同一个 user-data-dir（忽略引号与斜杠差异）。 */
+function commandUsesProfile(command, profileDir) {
+  const m = /--user-data-dir\s*=\s*(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(String(command || ''));
+  if (!m) return false;
+  const dir = String(m[1] || m[2] || m[3] || '');
+  if (!dir) return false;
+  try {
+    return path.resolve(dir).toLowerCase() === path.resolve(profileDir).toLowerCase();
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * 找出仍在使用同一登录配置目录的浏览器进程。
+ * Windows 上 Chromium 系浏览器的启动器会把 URL 转交给已有实例后立刻退出，
+ * 若旧实例没被彻底结束，后续每次启动都会「立即退出」，必须按命令行精确清理。
+ */
+function findProfileBrowserProcesses(profileDir, options = {}) {
+  const spawnSyncImpl = options.spawnSyncImpl || spawnSync;
+  const target = String(profileDir || '');
+  if (!target) return [];
+  try {
+    if (process.platform === 'win32') {
+      const ps = spawnSyncImpl(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(msedge|chrome|chromium|brave)\\.exe$' -and $_.CommandLine } | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
+        ],
+        { encoding: 'utf8', timeout: 10000, windowsHide: true },
+      );
+      let rows = [];
+      try {
+        rows = JSON.parse(String((ps && ps.stdout) || ''));
+      } catch (_) {
+        rows = [];
+      }
+      if (!Array.isArray(rows)) rows = rows ? [rows] : [];
+      return rows
+        .filter((row) => row && commandUsesProfile(row.CommandLine, target))
+        .map((row) => Number(row.ProcessId))
+        .filter((pid) => Number.isInteger(pid) && pid > 0);
+    }
+    const ps = spawnSyncImpl('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
+    return String((ps && ps.stdout) || '')
+      .split(/\r?\n/)
+      .map((line) => {
+        const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+        return m ? { pid: Number(m[1]), command: m[2] } : null;
+      })
+      .filter((row) => row && commandUsesProfile(row.command, target))
+      .map((row) => row.pid);
+  } catch (_) {
+    return [];
+  }
+}
+
+/** 结束占用同一登录配置目录的残留浏览器进程树，并同步等待结束。返回被结束的 PID 列表。 */
+function terminateProfileBrowsers(profileDir, options = {}) {
+  const spawnSyncImpl = options.spawnSyncImpl || spawnSync;
+  const pids = findProfileBrowserProcesses(profileDir, options);
+  for (const pid of pids) {
+    try {
+      if (process.platform === 'win32') {
+        spawnSyncImpl('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 8000, windowsHide: true });
+      } else {
+        process.kill(pid, 'SIGKILL');
+      }
+    } catch (_) {}
+  }
+  return pids;
+}
+
 /**
  * 启动带远程调试端口的浏览器窗口。
  * @param {object} options { executablePath?, profileDir, url, waitMs?, headless?, spawnImpl?, fsImpl?, extraArgs? }
@@ -262,11 +338,16 @@ async function launchLoginBrowser(options = {}) {
   if (!profileDir) throw new Error('缺少浏览器登录配置目录');
   const fsImpl = options.fsImpl || fs;
   const spawnImpl = options.spawnImpl || spawn;
+  const spawnSyncImpl = options.spawnSyncImpl || spawnSync;
+  // 先结束占用同一登录配置的残留浏览器进程，否则 Windows 上新进程会把 URL 转交给旧实例后立即退出
+  const cleanedPids = terminateProfileBrowsers(profileDir, { spawnSyncImpl });
   fsImpl.mkdirSync(profileDir, { recursive: true });
   const portFile = path.join(profileDir, 'DevToolsActivePort');
-  try {
-    fsImpl.rmSync(portFile, { force: true });
-  } catch (_) {}
+  for (const name of ['DevToolsActivePort', 'SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try {
+      fsImpl.rmSync(path.join(profileDir, name), { force: true });
+    } catch (_) {}
+  }
 
   const args = [
     '--remote-debugging-port=0',
@@ -299,6 +380,7 @@ async function launchLoginBrowser(options = {}) {
   const waitMs = Number(options.waitMs) > 0 ? Number(options.waitMs) : 20000;
   const started = Date.now();
   let portInfo = null;
+  let exitedAt = 0;
   while (Date.now() - started < waitMs) {
     try {
       if (fsImpl.existsSync(portFile)) {
@@ -306,7 +388,11 @@ async function launchLoginBrowser(options = {}) {
         if (portInfo) break;
       }
     } catch (_) {}
-    if (exited) break;
+    if (exited) {
+      // 启动器可能先退出、浏览器进程稍后才写 DevToolsActivePort，给一小段宽限避免误判
+      if (!exitedAt) exitedAt = Date.now();
+      if (Date.now() - exitedAt >= 700) break;
+    }
     await sleep(120);
   }
   if (!portInfo) {
@@ -315,10 +401,13 @@ async function launchLoginBrowser(options = {}) {
     } catch (_) {}
     const error = new Error(
       exited
-        ? '浏览器启动后立即退出（可能已有使用同一登录配置的浏览器窗口未关闭，请关闭后重试）'
+        ? cleanedPids.length
+          ? `浏览器启动后立即退出：已自动结束 ${cleanedPids.length} 个占用同一登录配置的残留进程，请重试或改用粘贴 Cookie`
+          : '浏览器启动后立即退出（已有使用同一登录配置的浏览器窗口未关闭，请关闭后重试或改用粘贴 Cookie）'
         : '等待浏览器调试端口超时，请重试或改用粘贴 Cookie',
     );
     error.code = 'BROWSER_LAUNCH_FAILED';
+    error.cleanedPids = cleanedPids;
     throw error;
   }
 
@@ -331,6 +420,7 @@ async function launchLoginBrowser(options = {}) {
     try {
       child.kill();
     } catch (_) {}
+    terminateProfileBrowsers(profileDir, { spawnSyncImpl });
     throw error;
   }
 
@@ -366,12 +456,8 @@ async function launchLoginBrowser(options = {}) {
       try {
         if (!exited) child.kill();
       } catch (_) {}
-      if (process.platform === 'win32' && child.pid) {
-        try {
-          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-          killer.once('error', () => {});
-        } catch (_) {}
-      }
+      // 同步结束整个进程树，避免残留进程占用 profile 导致下次登录秒退
+      terminateProfileBrowsers(profileDir, { spawnSyncImpl });
     },
   };
 }
@@ -466,6 +552,9 @@ module.exports = {
   withTimeout,
   browserCandidates,
   findBrowserExecutable,
+  commandUsesProfile,
+  findProfileBrowserProcesses,
+  terminateProfileBrowsers,
   parseDevToolsActivePort,
   normalizeDomain,
   domainMatches,

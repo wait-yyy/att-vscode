@@ -324,6 +324,91 @@ test('launchLoginBrowser：缺少浏览器或等待调试端口超时给出明�
         spawnImpl: dyingSpawn,
         fsImpl: fakeFs,
       }),
-    (error) => error.code === 'BROWSER_LAUNCH_FAILED' && /同一登录配置/.test(error.message),
+      (error) => error.code === 'BROWSER_LAUNCH_FAILED' && /同一登录配置/.test(error.message),
   );
+});
+
+test('commandUsesProfile：只匹配同一 user-data-dir，不误伤其他浏览器窗口', () => {
+  const dir = path.resolve('C:/Users/me/att-login-profile');
+  assert.equal(browserLogin.commandUsesProfile(`"C:/Program Files/Edge/msedge.exe" --user-data-dir="${dir}" --remote-debugging-port=0`, dir), true);
+  assert.equal(browserLogin.commandUsesProfile('msedge.exe --user-data-dir=C:\\Users\\me\\att-login-profile\\ --no-first-run', dir), true);
+  assert.equal(browserLogin.commandUsesProfile('msedge.exe --user-data-dir=C:\\Users\\me\\other-profile', dir), false);
+  assert.equal(browserLogin.commandUsesProfile('msedge.exe', dir), false);
+});
+
+test('findProfileBrowserProcesses / terminateProfileBrowsers：清理占用同一配置的残留进程', () => {
+  const dir = path.resolve('C:/Users/me/att-login-profile');
+  const calls = [];
+  const isWin = process.platform === 'win32';
+  const spawnSyncImpl = (cmd, args) => {
+    calls.push({ cmd, args });
+    if (isWin && cmd === 'powershell.exe') {
+      return {
+        stdout: JSON.stringify([
+          { ProcessId: 111, CommandLine: `"C:/Edge/msedge.exe" --user-data-dir="${dir}"` },
+          { ProcessId: 222, CommandLine: 'msedge.exe --user-data-dir=C:\\Users\\me\\normal-edge' },
+          { ProcessId: 333, CommandLine: `msedge.exe --user-data-dir="${dir}" --type=renderer` },
+        ]),
+      };
+    }
+    if (!isWin && cmd === 'ps') {
+      return {
+        stdout: [
+          `111 "C:/Edge/msedge.exe" --user-data-dir="${dir}"`,
+          '222 msedge.exe --user-data-dir=/Users/me/normal-edge',
+          `333 msedge.exe --user-data-dir="${dir}" --type=renderer`,
+        ].join('\n'),
+      };
+    }
+    return { stdout: '' };
+  };
+  const pids = browserLogin.findProfileBrowserProcesses(dir, { spawnSyncImpl });
+  assert.deepEqual(pids, [111, 333]);
+  const killed = browserLogin.terminateProfileBrowsers(dir, { spawnSyncImpl });
+  assert.deepEqual(killed, [111, 333]);
+  const killCalls = calls.filter((c) => /taskkill/.test(c.cmd));
+  assert.equal(killCalls.length, 2);
+});
+
+test('launchLoginBrowser：启动前清理残留进程并删除旧的 DevToolsActivePort', async () => {
+  const dir = path.resolve('C:/Users/me/att-login-profile');
+  const calls = [];
+  const spawnSyncImpl = (cmd, args) => {
+    calls.push({ cmd, args });
+    if (process.platform === 'win32' && cmd === 'powershell.exe') {
+      return { stdout: JSON.stringify([{ ProcessId: 777, CommandLine: `msedge.exe --user-data-dir="${dir}"` }]) };
+    }
+    if (process.platform !== 'win32' && cmd === 'ps') {
+      return { stdout: `777 msedge.exe --user-data-dir="${dir}"` };
+    }
+    return { stdout: '' };
+  };
+  const removed = [];
+  const fakeFs = {
+    mkdirSync() {},
+    rmSync(file) { removed.push(file); },
+    existsSync: () => false,
+    readFileSync: () => '',
+  };
+  const dyingSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 99;
+    child.kill = () => {};
+    setImmediate(() => child.emit('exit', 21));
+    return child;
+  };
+  await assert.rejects(
+    () =>
+      browserLogin.launchLoginBrowser({
+        executablePath: 'C:/chrome.exe',
+        profileDir: dir,
+        waitMs: 60,
+        spawnImpl: dyingSpawn,
+        spawnSyncImpl,
+        fsImpl: fakeFs,
+      }),
+    (error) => error.code === 'BROWSER_LAUNCH_FAILED' && /已自动结束 1 个/.test(error.message) && error.cleanedPids.length === 1,
+  );
+  assert.ok(removed.some((f) => String(f).endsWith('DevToolsActivePort')));
+  assert.ok(calls.some((c) => /taskkill/.test(c.cmd) || /powershell/.test(c.cmd)));
 });
