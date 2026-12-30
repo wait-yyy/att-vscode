@@ -3,6 +3,7 @@
 // 题面与输出处理的纯函数（不依赖 vscode，可单测）。
 
 const { normalizeMarkdown } = require('../engine/utils/rich-text-source');
+const { reformatNowcoderSections } = require('../engine/utils/nowcoder-format');
 
 const DIFFICULTY_LABELS = {
   easy: '简单',
@@ -89,10 +90,19 @@ function problemToMarkdown(problem, options = {}) {
     lines.push(text);
   };
 
-  section('题目描述', p.description || '（暂无题目描述，可点击「重新抓取题面」或在浏览器打开原题链接）');
-  section('输入格式', p.input_format);
-  section('输出格式', p.output_format);
-  section('数据范围与提示', p.constraints);
+  // 旧版已保存的牛客题目同样享受爬后重排（幂等：新爬题目已清理过横幅与数据范围）
+  const nc = p.source === 'nowcoder'
+    ? reformatNowcoderSections({
+        description: p.description,
+        input_format: p.input_format,
+        output_format: p.output_format,
+        hint: p.constraints,
+      })
+    : null;
+  section('题目描述', (nc ? nc.description : p.description) || '（暂无题目描述，可点击「重新抓取题面」或在浏览器打开原题链接）');
+  section('输入格式', nc ? nc.input_format : p.input_format);
+  section('输出格式', nc ? nc.output_format : p.output_format);
+  section('数据范围与提示', nc ? nc.hint : p.constraints);
 
   const tests = Array.isArray(p.tests) ? p.tests : [];
   if (tests.length && options.includeSamples !== false) {

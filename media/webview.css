@@ -2219,6 +2219,11 @@ body.sidebar-body {
   color: color-mix(in srgb, var(--att-accent) 70%, var(--att-fg));
 }
 
+#tab-statement .stmt-badge-data {
+  background: color-mix(in srgb, var(--att-warn) 18%, transparent);
+  color: var(--att-warn);
+}
+
 #tab-statement .stmt-io {
   border-left: 3px solid var(--att-border);
 }

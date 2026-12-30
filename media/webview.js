@@ -349,6 +349,7 @@
     if (/^输入/.test(title)) return '<span class="stmt-badge stmt-badge-in">输入</span>';
     if (/^输出/.test(title)) return '<span class="stmt-badge stmt-badge-out">输出</span>';
     if (/^题目描述|^题面/.test(title)) return '<span class="stmt-badge stmt-badge-desc">题面</span>';
+    if (/^数据范围与提示|^数据范围|^限制/.test(title)) return '<span class="stmt-badge stmt-badge-data">数据</span>';
     if (/样例/.test(title)) return '<span class="stmt-badge stmt-badge-sample">样例</span>';
     return '';
   }

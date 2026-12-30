@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.3.0**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+当前版本 **v1.3.1**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
@@ -34,6 +34,8 @@
 - 题单爬取完成后登记到 `.att/lists.json`，每道题写入来源题单字段（`listKey / listName / listKind / listUrl / listFolder`），工作目录自动放在 **`.att/work/<题单文件夹>/<id>_<slug>/`**（如 `.att/work/cf-contest-2278/2278A_.../`、`.att/work/lg-training-12/...`、`.att/work/hdu-vol-1/...`），每道题各自生成模板源文件、`statement.md`、`tests.json` 与 `.cph` 缓存。可用 `att.crawl.createListFolder` 关闭自动生成（默认开启）。爬取完成后的弹窗可直接「打开题单文件夹」或选择题目打开。
 - **题目保存到别的题单**：右键题目（或命令「ATT: 保存到题单…」）可勾选 / 取消任意题单，也可现场新建题单（如「DP 专项」「补题」）；题目原有来源题单保留，额外归属存在 `collections` 中。按题单分组时，一道题会同时出现在多个题单下，没有任何归属的题目归入「未归类」。侧边栏题单分组右键「打开题单文件夹」可直达对应工作目录。
 - 洛谷题单、VJudge 比赛需要登录：未登录时会明确提示先用「浏览器登录」或粘贴 Cookie；HDU 每题单默认爬取前 30 题（提示会注明题单总题数）；Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）目前只提示不支持整场爬取。
+
+**牛客题面爬后重排**：牛客单题与整场比赛爬取时会自动重排题面——清理标题中的比赛名后缀、去掉「打开以下链接可以查看正确的代码」等广告横幅、把混在题目描述末尾的「数据范围：…」移入「数据范围与提示」卡片、修正公式里的中文标点与正文里漏包 `$` 的裸 TeX（如 `\texttt{...}`）、将单独成行的复杂公式升级为块级公式、补齐 `1.第一段` 这类有序列表空格。已保存的旧牛客题目也会在展示时自动应用同一套幂等重排，无需重新爬取即可获得整洁版式。
 
 **爬取（含 Companion 补全）后的行为**（设置 `att.crawl.openAfterCrawl`，默认开启）：抓取完成后自动在 `.att/work/<id>_<slug>/` 生成当前语言的模板源文件并打开编辑器，同时在侧边打开题目面板展示题面；一次新增多道题时弹出快速选择列表。样例解析覆盖多组样例、换行与缩进保留、HTML 实体解码（QOJ 新旧排版、Codeforces 逐行 `div`、HDU 多面板、牛客多 `textarea`、洛谷数组/对象结构、AtCoder 无编号标题）。`att.crawl.translate` 可关闭自动翻译，`att.crawl.useAI` 控制是否优先用 AI 翻译。
 
@@ -366,7 +368,7 @@
 ```bash
 npm install          # 安装 esbuild 与 @vscode/vsce
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（139 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # node --test（147 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
 npm run verify       # build + test
 npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）

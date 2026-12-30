@@ -11,6 +11,7 @@ const {
 } = require('../utils/rich-text-source');
 const { smartRequest, requestJson, parseCookieString } = require('../utils/http-request');
 const codeforces = require('./codeforces');
+const { cleanNowcoderTitle, reformatNowcoderSections } = require('../utils/nowcoder-format');
 
 const UA_HOSTS = {
   atcoder: 'https://atcoder.jp',
@@ -394,16 +395,19 @@ function parseNowcoderProblem(html) {
   }
 
   const tests = extractNowcoderSamples(source);
-
-  return {
-    pageInfo,
-    title,
-    time_limit: timeSec ? Math.round(timeSec * 1000) : 2000,
-    memory_limit: memoryMb,
+  const formatted = reformatNowcoderSections({
     description: nowcoderMarkdown(descHtml),
     input_format: nowcoderMarkdown(inputHtml),
     output_format: nowcoderMarkdown(outputHtml),
     hint: nowcoderMarkdown(hintHtml),
+  });
+
+  return {
+    pageInfo,
+    title: cleanNowcoderTitle(title),
+    time_limit: timeSec ? Math.round(timeSec * 1000) : 2000,
+    memory_limit: memoryMb,
+    ...formatted,
     tests,
   };
 }
