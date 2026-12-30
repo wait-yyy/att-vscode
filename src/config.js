@@ -116,10 +116,10 @@ function standaloneSettings() {
 /** 题库侧边栏的分类 / 排序设置。 */
 function problemsSettings() {
   const c = cfg();
-  const groupBy = String(c.get('problems.groupBy', 'source') || 'source');
+  const groupBy = String(c.get('problems.groupBy', 'origin') || 'origin');
   const sortBy = String(c.get('problems.sortBy', 'recent') || 'recent');
   return {
-    groupBy: ['source', 'list', 'origin', 'category', 'status', 'difficulty', 'tag', 'none'].includes(groupBy) ? groupBy : 'source',
+    groupBy: ['origin', 'source', 'list', 'folder', 'category', 'status', 'difficulty', 'tag', 'none'].includes(groupBy) ? groupBy : 'origin',
     sortBy: ['recent', 'id', 'title', 'difficulty', 'tests'].includes(sortBy) ? sortBy : 'recent',
     hideSolved: c.get('problems.hideSolved', false) === true,
   };

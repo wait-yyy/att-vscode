@@ -109,6 +109,66 @@
         "icon": "$(folder-opened)"
       },
       {
+        "command": "att.newFolder",
+        "title": "新建文件夹",
+        "category": "ATT",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "att.newRootFolder",
+        "title": "新建顶层文件夹…",
+        "category": "ATT",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "att.newSiteFolder",
+        "title": "新建文件夹（此来源下）…",
+        "category": "ATT",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "att.newSubfolder",
+        "title": "新建子文件夹",
+        "category": "ATT",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "att.renameFolder",
+        "title": "重命名文件夹",
+        "category": "ATT",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "att.deleteFolder",
+        "title": "删除文件夹",
+        "category": "ATT",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "att.openFolderDisk",
+        "title": "打开文件夹（磁盘目录）",
+        "category": "ATT",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "att.moveProblemToFolder",
+        "title": "移动到文件夹…",
+        "category": "ATT",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "att.renameProblem",
+        "title": "重命名题目…",
+        "category": "ATT",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "att.renameList",
+        "title": "重命名比赛 / 题单…",
+        "category": "ATT",
+        "icon": "$(edit)"
+      },
+      {
         "command": "att.panel.cycleLayout",
         "title": "切换题面与代码布局（右 / 左 / 同标签组）",
         "category": "ATT",
@@ -348,6 +408,11 @@
           "command": "att.accounts",
           "when": "view == att.problems",
           "group": "navigation@5"
+        },
+        {
+          "command": "att.newFolder",
+          "when": "view == att.problems",
+          "group": "navigation@6"
         }
       ],
       "view/item/context": [
@@ -362,9 +427,34 @@
           "group": "inline@3"
         },
         {
-          "command": "att.saveProblemToList",
+          "command": "att.renameProblem",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "inline@4"
+        },
+        {
+          "command": "att.renameList",
+          "when": "view == att.problems && viewItem =~ /^att\\.group\\.(list|contest)$/",
+          "group": "inline@0"
+        },
+        {
+          "command": "att.moveProblemToFolder",
           "when": "view == att.problems && viewItem =~ /^att\\.problem/",
           "group": "1_modification@0"
+        },
+        {
+          "command": "att.renameProblem",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "att.saveProblemToList",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem/",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "att.deleteProblem",
+          "when": "view == att.problems && viewItem =~ /^att\\.problem\\.user/",
+          "group": "1_modification@3"
         },
         {
           "command": "att.openListFolder",
@@ -372,14 +462,49 @@
           "group": "1_modification@0"
         },
         {
+          "command": "att.renameList",
+          "when": "view == att.problems && viewItem =~ /^att\\.group\\.(list|contest)$/",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "att.newSiteFolder",
+          "when": "view == att.problems && viewItem == att.group.site",
+          "group": "1_modification@0"
+        },
+        {
+          "command": "att.newRootFolder",
+          "when": "view == att.problems && viewItem =~ /^att\\.(problem|group)/",
+          "group": "1_modification@9"
+        },
+        {
+          "command": "att.newSubfolder",
+          "when": "view == att.problems && viewItem == att.group.folder",
+          "group": "1_modification@0"
+        },
+        {
+          "command": "att.renameFolder",
+          "when": "view == att.problems && viewItem == att.group.folder",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "att.renameFolder",
+          "when": "view == att.problems && viewItem == att.group.folder",
+          "group": "inline@0"
+        },
+        {
+          "command": "att.openFolderDisk",
+          "when": "view == att.problems && viewItem == att.group.folder",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "att.deleteFolder",
+          "when": "view == att.problems && viewItem == att.group.folder",
+          "group": "1_modification@3"
+        },
+        {
           "command": "att.openProblemById",
           "when": "view == att.problems && viewItem =~ /^att\\.problem/",
           "group": "inline@1"
-        },
-        {
-          "command": "att.deleteProblem",
-          "when": "view == att.problems && viewItem =~ /^att\\.problem\\.user/",
-          "group": "1_modification@1"
         }
       ],
       "commandPalette": [
@@ -389,6 +514,38 @@
         },
         {
           "command": "att.setProblemCategory",
+          "when": "false"
+        },
+        {
+          "command": "att.newSubfolder",
+          "when": "false"
+        },
+        {
+          "command": "att.newSiteFolder",
+          "when": "false"
+        },
+        {
+          "command": "att.renameFolder",
+          "when": "false"
+        },
+        {
+          "command": "att.deleteFolder",
+          "when": "false"
+        },
+        {
+          "command": "att.openFolderDisk",
+          "when": "false"
+        },
+        {
+          "command": "att.moveProblemToFolder",
+          "when": "false"
+        },
+        {
+          "command": "att.renameProblem",
+          "when": "false"
+        },
+        {
+          "command": "att.renameList",
           "when": "false"
         },
         {
@@ -638,6 +795,7 @@
           "enum": [
             "source",
             "list",
+            "folder",
             "origin",
             "category",
             "status",
@@ -646,16 +804,17 @@
             "none"
           ],
           "enumDescriptions": [
-            "按来源平台分组（默认）",
+            "按来源平台分组（只按平台，不细分比赛）",
             "按题单分组（比赛 / 训练题单 / 自定义题单，一道题可保存到多个题单）",
-            "按网址分类（网站 › 比赛 / 题单 › 题目）",
+            "按自定义文件夹分组（全部文件夹 / 未归档）",
+            "按网站来源分类（网站 › 比赛 / 题单 › 题目，默认；可在来源下或最外层新建文件夹存题目）",
             "按自定义分类分组（右键题目设置分类）",
             "按完成状态分组（未通过 / 已通过）",
             "按难度分组（简单 / 中等 / 困难）",
             "按算法标签分组（取第一个标签）",
             "不分组（按排序平铺）"
           ],
-          "default": "source",
+          "default": "origin",
           "description": "侧边栏「题库」的分类方式"
         },
         "att.problems.sortBy": {

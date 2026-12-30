@@ -30,13 +30,36 @@ const SOURCE_TO_SITE = {
   hdu: 'hdu',
 };
 
+/** 网站 id → 展示名（含 Companion / 导入 / 其他 等非 OJ 来源）。 */
+function siteLabelOf(site) {
+  const id = String(site == null ? '' : site).trim();
+  if (SITE_INFO[id]) return SITE_INFO[id].label;
+  if (id === 'companion') return 'Companion';
+  if (id === 'import') return '导入';
+  return '其他';
+}
+
+/** 网站来源专属文件夹在 .att/work 下的顶层目录名（例：nowcoder → 牛客）。 */
+function siteScopeDirName(scope) {
+  return safeDirName(siteLabelOf(scope), 'other');
+}
+
+/** lists 注册表 → key → 记录 的 Map。 */
+function listRegistry(lists) {
+  const map = new Map();
+  for (const item of Array.isArray(lists) ? lists : []) {
+    if (item && item.key) map.set(String(item.key), item);
+  }
+  return map;
+}
+
 /**
- * 题单 key → 安全的文件夹名（保留中文，去掉路径非法字符，最长 60 字符）。
- * 例：cf:contest:2278 → cf-contest-2278；lg:training:12 → lg-training-12；custom:DP 专项 → custom-DP-专项
+ * 名称 → 安全的文件夹名（保留中文，去掉路径非法字符，最长 60 字符）。
+ * 例：cf:contest:2278 → cf-contest-2278；DP 专项 → DP-专项
  */
-function listFolderForKey(key) {
-  const raw = String(key == null ? '' : key).trim();
-  if (!raw) return '';
+function safeDirName(name, fallback = 'list') {
+  const raw = String(name == null ? '' : name).trim();
+  if (!raw) return fallback;
   const cleaned = raw
     .normalize('NFKC')
     .replace(/[\\/:*?"<>|]+/g, '-')
@@ -44,7 +67,17 @@ function listFolderForKey(key) {
     .replace(/[^\p{L}\p{N}_-]+/gu, '')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return cleaned.slice(0, 60).replace(/-+$/g, '') || 'list';
+  return cleaned.slice(0, 60).replace(/-+$/g, '') || fallback;
+}
+
+/**
+ * 题单 key → 安全的文件夹名（保留中文，去掉路径非法字符，最长 60 字符）。
+ * 例：cf:contest:2278 → cf-contest-2278；lg:training:12 → lg-training-12；custom:DP 专项 → custom-DP-专项
+ */
+function listFolderForKey(key) {
+  const raw = String(key == null ? '' : key).trim();
+  if (!raw) return '';
+  return safeDirName(raw, 'list');
 }
 
 /**
@@ -343,19 +376,24 @@ function listInfoForPlan(plan, extra = {}) {
 /**
  * 题目 → 网址分类（网站 / 比赛题单 / 题目）。
  * 优先使用爬取时写入的题单字段（listKey / listName）；否则从 source_url 前缀推导。
+ * 传入 lists 注册表时，注册表里的名称（例如用户重命名过的比赛 / 题单）优先。
  */
-function originOf(problem) {
+function originOf(problem, lists) {
   const p = problem || {};
+  const registry = listRegistry(lists);
   const derived = classifyUrl(p.source_url) || {};
-  const site = derived.site || SOURCE_TO_SITE[p.source] || String(p.source || '') || '';
-  const siteLabel = (SITE_INFO[site] && SITE_INFO[site].label) || (p.source === 'companion' ? 'Companion' : p.source === 'import' ? '导入' : site || '其他');
+  let site = derived.site || SOURCE_TO_SITE[p.source] || '';
+  if (!site) site = p.source === 'companion' ? 'companion' : p.source === 'import' ? 'import' : 'other';
+  if (!SITE_INFO[site] && site !== 'companion' && site !== 'import') site = 'other';
+  const siteLabel = siteLabelOf(site);
 
+  const explicitReg = p.listKey ? registry.get(String(p.listKey)) : null;
   const explicitList = p.listKey
     ? {
         key: p.listKey,
-        name: p.listName || derived.listName || p.listKey,
-        kind: p.listKind || derived.kind || 'list',
-        folder: p.listFolder || listFolderForKey(p.listKey),
+        name: (explicitReg && explicitReg.name) || p.listName || derived.listName || p.listKey,
+        kind: p.listKind || (explicitReg && explicitReg.kind) || derived.kind || 'list',
+        folder: p.listFolder || (explicitReg && explicitReg.folder) || listFolderForKey(p.listKey),
       }
     : null;
 
@@ -365,8 +403,9 @@ function originOf(problem) {
     contestKey = explicitList.key;
     contestLabel = explicitList.name;
   } else if (derived.listKey) {
+    const derivedReg = registry.get(derived.listKey);
     contestKey = derived.listKey;
-    contestLabel = derived.listName || derived.listKey;
+    contestLabel = (derivedReg && derivedReg.name) || derived.listName || derived.listKey;
   }
 
   if (!contestKey) {
@@ -405,7 +444,7 @@ function listMemberships(problem, lists) {
     const reg = registry.get(k);
     out.push({
       key: k,
-      name: String(name || (reg && reg.name) || k),
+      name: String((reg && reg.name) || name || k),
       kind: String((reg && reg.kind) || (primary ? p.listKind : 'custom') || 'list'),
       primary: !!primary,
       folder: String((reg && reg.folder) || (primary && p.listFolder) || listFolderForKey(k)),
@@ -420,6 +459,9 @@ module.exports = {
   SITE_INFO,
   SITE_ORDER,
   SOURCE_TO_SITE,
+  siteLabelOf,
+  siteScopeDirName,
+  safeDirName,
   listFolderForKey,
   classifyUrl,
   listInfoForPlan,

@@ -105,6 +105,8 @@ function activate(extContext) {
   const treeView = vscode.window.createTreeView('att.problems', {
     treeDataProvider: ctx.treeProvider,
     showCollapseAll: true,
+    canSelectMany: true,
+    dragAndDropController: ctx.treeProvider,
   });
   ctx.treeView = treeView;
   extContext.subscriptions.push(treeView);

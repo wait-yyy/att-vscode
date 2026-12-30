@@ -36,6 +36,28 @@ function registerCommands(ctx) {
 
   reg('att.openListFolder', (arg) => ctx.openListFolder(arg));
 
+  // 标题栏「新建文件夹」按钮固定在最外层新建；来源下 / 子文件夹 / 顶层另有右键菜单入口
+  reg('att.newFolder', () => ctx.createFolderInteractive('', { topLevel: true }));
+
+  // 右键菜单：在任意节点上都能新建顶层文件夹；在网站来源节点（如「牛客」）上新建该来源下的文件夹
+  reg('att.newRootFolder', () => ctx.createFolderInteractive('', { topLevel: true }));
+
+  reg('att.newSiteFolder', (arg) => ctx.createFolderInteractive(arg));
+
+  reg('att.newSubfolder', (arg) => ctx.createFolderInteractive(arg));
+
+  reg('att.renameFolder', (arg) => ctx.renameFolder(arg));
+
+  reg('att.deleteFolder', (arg) => ctx.deleteFolder(arg));
+
+  reg('att.openFolderDisk', (arg) => ctx.openFolderDisk(arg));
+
+  reg('att.moveProblemToFolder', (arg) => ctx.moveProblemToFolderInteractive(arg));
+
+  reg('att.renameProblem', (arg) => ctx.renameProblem(arg));
+
+  reg('att.renameList', (arg) => ctx.renameList(arg));
+
   reg('att.panel.cycleLayout', () => ctx.cyclePanelLayout());
 
   reg('att.template.manage', () => ctx.manageTemplates());

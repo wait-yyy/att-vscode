@@ -129,6 +129,21 @@ test('problem-origin：originOf 优先题单字段，其次按 URL 前缀推导'
   assert.ok(custom.siteLabel);
 });
 
+test('problem-origin：lists 注册表改名覆盖比赛 / 题单显示名，无来源归入「其他」', () => {
+  const lists = [{ key: 'nc:145137', name: '牛客周赛 Round 100', kind: 'contest', site: 'nowcoder', folder: '牛客周赛-Round-100' }];
+  const derived = origin.originOf({ source_url: 'https://ac.nowcoder.com/acm/contest/145137/A' }, lists);
+  assert.equal(derived.contestKey, 'nc:145137');
+  assert.equal(derived.contestLabel, '牛客周赛 Round 100');
+  const explicit = origin.originOf({ source_url: 'https://ac.nowcoder.com/acm/contest/145137/A', listKey: 'nc:145137', listName: '牛客比赛 145137' }, lists);
+  assert.equal(explicit.contestLabel, '牛客周赛 Round 100');
+  assert.equal(explicit.list.folder, '牛客周赛-Round-100');
+  const members = origin.listMemberships({ listKey: 'nc:145137', listName: '牛客比赛 145137' }, lists);
+  assert.equal(members[0].name, '牛客周赛 Round 100');
+  assert.equal(origin.originOf({ title: 'x', source: 'user' }).siteLabel, '其他');
+  assert.equal(origin.originOf({ title: 'x', source: 'companion' }).siteLabel, 'Companion');
+  assert.equal(origin.siteScopeDirName('nowcoder'), '牛客');
+});
+
 test('problem-origin：listMemberships 主题单 + 额外保存的题单（多归属）', () => {
   const lists = [
     { key: 'cf:contest:2278', name: 'Codeforces 2278', kind: 'contest', site: 'codeforces', folder: 'cf-contest-2278' },

@@ -1,5 +1,17 @@
 # Changelog
 
+## [未发布] — 2026-12-31
+
+- 默认分类改为「按网站来源分类」（`att.problems.groupBy = origin`：网站 › 比赛 / 题单 › 题目），网站来源节点配上各 OJ 原站图标（`resources/icons/sites/`：Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge，其中 QOJ 为手绘 SVG 占位标识，找不到图标时回退到原 codicon）；`origin` 模式下没有网址的自定义 / Companion 题目统一归入「其他」。
+- 自定义文件夹与网站来源树并存：右键网站来源节点（如「牛客」）→「新建文件夹（此来源下）…」（`att.newSiteFolder`，`folders.json` 新增 `scope` 字段，磁盘目录 `.att/work/<来源名>/<文件夹...>/<id>_<slug>/`）；任意节点右键「新建顶层文件夹…」（`att.newRootFolder`）或标题栏「新建文件夹」按钮在最外层新建（不再强制切换分组，也不会因选中了来源而建到来源下）；文件夹节点右键「新建子文件夹」。放进文件夹的题目只显示在文件夹中（不重复出现在网站 / 比赛下），拖到网站来源节点或「未归档」可移出；大分组计数包含来源文件夹里的题目。
+- 支持重命名比赛 / 题单编号：右键或行内铅笔对「牛客比赛 145137」这类比赛节点「重命名比赛 / 题单…」（`att.renameList`），新名字写入 `lists.json` 注册表并覆盖网站来源树 / 题单视图 / 悬停提示中的显示名（由网址推导、尚未登记的比赛会先按当前名登记再改名），同时把 `.att/work/<题单文件夹>` 与其中题目的工作目录同步改名；`renameProblem` 增加行内铅笔入口。
+- 移动 / 重命名工作目录后自动向上清理 `.att/work` 内变空的旧父目录（只删空目录，不动任何文件）。
+- 题库新增「按自定义文件夹分组」（`att.problems.groupBy = folder`）：多级文件夹树（空文件夹可见），没有归属的题目归入「未归档」；`Store` 新增 `.att/folders.json` 注册表（`folders / saveFolders / getFolder / validateFolderName / createFolder / renameFolder / setFolderParent / removeFolder / folderChain / folderSegments / folderDiskDir / folderLabel / folderIdOf / setProblemFolder`），`cleanProblem` 透传 `folderId`，`problem-origin.safeDirName` 统一安全目录名清洗。
+- 新建文件夹与放入题目：题库标题栏新增「新建文件夹」（`att.newFolder`），文件夹节点右键「新建子文件夹」（`att.newSubfolder`）；题目支持拖拽到文件夹 / 未归档（`TreeDragAndDropController`，侧边栏 `canSelectMany` 支持多选拖拽），也支持右键「移动到文件夹…」（`att.moveProblemToFolder`，批量、可现场新建文件夹或移出）；文件夹也可拖到另一个文件夹上调整层级（防环、防重名）。
+- 各层级重命名并同步磁盘：自定义文件夹任意层级（`att.renameFolder`）、题目（`att.renameProblem`）、题单（`att.renameList`）重命名时，同步改名 `.att/work` 下的目录、`<id>_<slug>` 工作目录 / 题单文件夹与题目面板，并重建受影响的 `.cph` 缓存；路径移动优先走 `WorkspaceEdit.renameFile` 同步已打开的编辑器标签。
+- 删除文件夹（`att.deleteFolder`）只移除整理结构（子文件夹一并移除、题目回到未归档；空磁盘目录清理、代码文件保留）；文件夹右键「打开文件夹」（`att.openFolderDisk`）直达 `.att/work` 下的磁盘目录。
+- 工作目录支持任意层级：`Store.workDirFor` 优先按自定义文件夹路径 `.att/work/<各层级>/<id>_<slug>/` 计算，`findWorkDir` 改为广度优先递归查找；`node --test` 新增用例覆盖来源文件夹 / 比赛改名（全量 162/162 通过），同步更新设置 schema、`package.json` 命令 / 菜单、README。
+
 ## [1.3.10] — 2026-12-30
 
 - 核实并清理牛客 `csrf_token` 的历史遗留要求：实测当前登录态 Cookie（17 个字段，含 `csrfToken` 但**无 `csrf_token`**）经 `gw-c.nowcoder.com/api/sparta/user/info/global/pc` 校验返回 `code:0 / userId:133756719`，可正常登录与提交。`csrf_token` 仅旧 `victorinox` + `gw-c` 换判题 token 流程需要，现行 `submit_cd` 表单提交不依赖它。

@@ -46,6 +46,32 @@ function isAuthFailure(error, message) {
   );
 }
 
+function dirHasEntries(dir) {
+  try {
+    return fs.readdirSync(dir).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** 自底向上删除空目录（含空子目录）；只要目录里有任何文件就保留，不碰用户代码。 */
+function removeEmptyDirTree(dir) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) removeEmptyDirTree(path.join(dir, entry.name));
+  }
+  try {
+    if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+  } catch {
+    /* 忽略：目录可能已不存在或无权限 */
+  }
+}
+
 class Context {
   /** @param {vscode.ExtensionContext} extContext */
   constructor(extContext) {
@@ -712,6 +738,591 @@ class Context {
     const dir = path.join(this.store.workRoot, list.folder || problemOrigin.listFolderForKey(list.key));
     fs.mkdirSync(dir, { recursive: true });
     await vscode.env.openExternal(vscode.Uri.file(dir));
+  }
+
+  // ===== 自定义文件夹（题库侧边栏「按文件夹」分组） =====
+  // 文件夹记录存在 .att/folders.json；磁盘目录镜像为 .att/work/<一级>/<二级>/.../<题目工作目录>/。
+  // 新建 / 重命名 / 拖拽移动都会同步磁盘目录名与其中题目的工作路径；重命名题目与题单同理。
+
+  /** 题库当前选中的题目 id（多选时取整组选中项，否则取右键的那一道）。 */
+  selectedProblemIds(arg) {
+    const ids = [];
+    const push = (value) => {
+      const id = Number(value);
+      if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+    };
+    const isProblemNode = (node) => !!node && node.kind === 'problem' && !!node.problem;
+    if (isProblemNode(arg)) {
+      const selection = (this.treeView && Array.isArray(this.treeView.selection) ? this.treeView.selection : []).filter(isProblemNode);
+      const inSelection = selection.some((node) => node.problem.id === arg.problem.id);
+      if (inSelection && selection.length > 1) selection.forEach((node) => push(node.problem.id));
+      else push(arg.problem.id);
+    } else if (arg && typeof arg === 'object' && arg.problemId !== undefined) {
+      push(arg.problemId);
+    } else if (typeof arg === 'number') {
+      push(arg);
+    }
+    return ids;
+  }
+
+  /** 把路径移动到新位置：优先用 WorkspaceEdit（VS Code 会同步更新已打开的编辑器标签），失败回退到 fs.renameSync。 */
+  async movePathOnDisk(oldPath, newPath) {
+    if (!oldPath || !newPath || path.resolve(oldPath) === path.resolve(newPath)) return;
+    fs.mkdirSync(path.dirname(newPath), { recursive: true });
+    try {
+      const edit = new vscode.WorkspaceEdit();
+      edit.renameFile(vscode.Uri.file(oldPath), vscode.Uri.file(newPath));
+      const applied = await vscode.workspace.applyEdit(edit);
+      if (!applied) throw new Error('applyEdit 返回 false');
+    } catch (error) {
+      if (fs.existsSync(oldPath)) fs.renameSync(oldPath, newPath);
+      else throw error;
+    }
+  }
+
+  /** 工作目录移走后，向上清理 .att/work 内变空的旧父目录（只删空目录，不碰任何文件与 workRoot 本身）。 */
+  cleanupEmptyParents(oldPath, newPath) {
+    if (!oldPath || !newPath) return;
+    const workRoot = path.resolve(this.store.workRoot);
+    const newParent = path.resolve(path.dirname(newPath));
+    let dir = path.resolve(path.dirname(oldPath));
+    while (dir !== workRoot && dir.startsWith(workRoot + path.sep) && dir !== newParent) {
+      try {
+        if (fs.readdirSync(dir).length > 0) break;
+        fs.rmdirSync(dir);
+      } catch {
+        break;
+      }
+      dir = path.dirname(dir);
+    }
+  }
+
+  /** 工作目录移动 / 改名后刷新内容与 .cph 缓存（缓存文件名带源文件绝对路径的 md5，路径变了需要重建）。 */
+  refreshWorkdirCaches(workDir, problem) {
+    if (!workDir || !fs.existsSync(workDir)) return;
+    try {
+      fs.rmSync(path.join(workDir, '.cph'), { recursive: true, force: true });
+    } catch {
+      /* 忽略 */
+    }
+    workspaceCore.updateWorkdir(workDir, problem);
+  }
+
+  /** 某个父文件夹下（或某个网站来源 / 顶层下）、使用指定名称时对应的磁盘目录（不保证存在）。 */
+  folderDiskDirFor(parentId, name, scope = '') {
+    const parent = String(parentId || '').trim();
+    const parts = parent ? this.store.folderSegments(parent) : scope ? [problemOrigin.siteScopeDirName(scope)] : [];
+    return path.join(this.store.workRoot, ...parts, problemOrigin.safeDirName(name, 'folder'));
+  }
+
+  folderAndDescendantIds(folderId) {
+    const ids = new Set([folderId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const folder of this.store.folders()) {
+        if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
+          ids.add(folder.id);
+          changed = true;
+        }
+      }
+    }
+    return [...ids];
+  }
+
+  /** 文件夹重命名 / 移动后，刷新归属其中题目的 .cph 缓存（路径变了）。 */
+  refreshFolderWorkdirCaches(folderIds) {
+    const ids = new Set(Array.isArray(folderIds) ? folderIds : [folderIds]);
+    if (!ids.size) return;
+    for (const problem of this.store.problems()) {
+      if (!problem.folderId) continue;
+      if (!this.store.folderChain(problem.folderId).some((folder) => ids.has(folder.id))) continue;
+      const saved = this.store.getProblem(problem.id);
+      if (!saved) continue;
+      const workDir = this.store.findWorkDir(saved.id) || this.store.workDirFor(saved);
+      this.refreshWorkdirCaches(workDir, saved);
+    }
+  }
+
+  /**
+   * 新建文件夹。
+   * arg 为文件夹节点 / folderId 字符串时在其下建子文件夹；
+   * arg 为网站来源节点（如「牛客」）时在该来源下建专属文件夹；
+   * 不传（或 options.topLevel）则在最外层建顶层文件夹。
+   * 新建不会改变当前的分类方式（默认仍按网站来源分类）。
+   */
+  async createFolderInteractive(arg, options = {}) {
+    let parentId = '';
+    let scope = '';
+    let siteLabel = '';
+    if (!options.topLevel) {
+      if (typeof arg === 'string') parentId = arg;
+      else if (arg && typeof arg === 'object') {
+        if (arg.folderId) parentId = arg.folderId;
+        else if (arg.mode === 'origin' && arg.site && !arg.contestKey) {
+          scope = String(arg.site);
+          siteLabel = arg.group || problemOrigin.siteLabelOf(scope);
+        }
+      }
+    }
+    const parent = parentId ? this.store.getFolder(parentId) : null;
+    if (parentId && !parent) {
+      vscode.window.showWarningMessage('父文件夹不存在（可能已被删除）');
+      return null;
+    }
+    if (parent) scope = String(parent.scope || '');
+    const scopeLabel = scope ? siteLabel || problemOrigin.siteLabelOf(scope) : '';
+    const title = parent ? `新建子文件夹 · ${this.store.folderLabel(parent.id)}` : scope ? `新建文件夹 · ${scopeLabel}` : '新建文件夹';
+    const prompt = parent
+      ? '子文件夹名称（同步在 .att/work 下创建同名目录，可随时重命名）'
+      : scope
+        ? `文件夹名称（显示在「${scopeLabel}」下来存题目，同步在 .att/work/${problemOrigin.siteScopeDirName(scope)}/ 下创建目录）`
+        : '文件夹名称（显示在题库最外层，同步在 .att/work 下创建同名目录，可随时重命名）';
+    const name = await vscode.window.showInputBox({
+      title,
+      prompt,
+      placeHolder: scope ? '例如：面试高频 / 补题' : '例如：DP 专项 / 图论 / 补题',
+      validateInput: (value) => {
+        const base = this.store.validateFolderName(value, { parentId, scope });
+        if (base) return base;
+        const diskDir = this.folderDiskDirFor(parentId, value, scope);
+        if (fs.existsSync(diskDir) && dirHasEntries(diskDir)) return '.att/work 下已存在同名非空文件夹';
+        return '';
+      },
+      ignoreFocusOut: true,
+    });
+    if (name === undefined) return null;
+    const clean = name.trim();
+    const error = this.store.validateFolderName(clean, { parentId, scope });
+    if (error) {
+      vscode.window.showWarningMessage(error);
+      return null;
+    }
+    const diskDir = this.folderDiskDirFor(parentId, clean, scope);
+    if (fs.existsSync(diskDir) && dirHasEntries(diskDir)) {
+      vscode.window.showErrorMessage(`.att/work 下已存在非空文件夹「${path.relative(this.store.workRoot, diskDir)}」，请换一个名称。`);
+      return null;
+    }
+    let created;
+    try {
+      created = this.store.createFolder(clean, parentId, scope);
+    } catch (err) {
+      vscode.window.showErrorMessage(err.message || String(err));
+      return null;
+    }
+    const dir = this.store.folderDiskDir(created.id);
+    if (dir) {
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch (err) {
+        this.log(`创建文件夹目录失败（${dir}）：${err && err.message ? err.message : err}`);
+      }
+    }
+    this.refreshTree();
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(new-folder) 已新建文件夹「${this.store.folderLabel(created.id)}」`, 3000);
+    this.log(`新建文件夹：${this.store.folderLabel(created.id)}（${dir || ''}）`);
+    return created;
+  }
+
+  /** 重命名自定义文件夹（任意层级）：同步改名 .att/work 下的目录与其中题目的工作路径。 */
+  async renameFolder(arg) {
+    const folderId = typeof arg === 'string' ? arg : arg && arg.folderId;
+    const folder = folderId ? this.store.getFolder(folderId) : null;
+    if (!folder) {
+      vscode.window.showWarningMessage('没有找到该文件夹（可能已被删除）');
+      return;
+    }
+    const oldLabel = this.store.folderLabel(folder.id);
+    const oldDir = this.store.folderDiskDir(folder.id);
+    const name = await vscode.window.showInputBox({
+      title: `重命名文件夹 · ${oldLabel}`,
+      prompt: '新的文件夹名称（同步重命名 .att/work 下的目录与其中题目的工作目录）',
+      value: folder.name,
+      validateInput: (value) => {
+        const base = this.store.validateFolderName(value, { parentId: folder.parentId, excludeId: folder.id, scope: folder.scope });
+        if (base) return base;
+        if (String(value || '').trim() === folder.name) return '';
+        const diskDir = this.folderDiskDirFor(folder.parentId, value, folder.scope);
+        if (diskDir && path.resolve(diskDir) !== path.resolve(oldDir) && fs.existsSync(diskDir) && dirHasEntries(diskDir)) {
+          return '.att/work 下已存在同名非空文件夹';
+        }
+        return '';
+      },
+      ignoreFocusOut: true,
+    });
+    if (name === undefined) return;
+    const clean = name.trim();
+    const error = this.store.validateFolderName(clean, { parentId: folder.parentId, excludeId: folder.id, scope: folder.scope });
+    if (error) {
+      vscode.window.showWarningMessage(error);
+      return;
+    }
+    if (clean === folder.name) return;
+
+    const newDir = this.folderDiskDirFor(folder.parentId, clean, folder.scope);
+    const diskChanged = path.resolve(oldDir) !== path.resolve(newDir);
+    if (diskChanged && fs.existsSync(newDir)) {
+      if (dirHasEntries(newDir)) {
+        vscode.window.showErrorMessage(`.att/work 下已存在非空文件夹，无法重命名：${path.relative(this.store.workRoot, newDir)}`);
+        return;
+      }
+      try {
+        fs.rmdirSync(newDir);
+      } catch {
+        /* 忽略 */
+      }
+    }
+    try {
+      this.store.renameFolder(folder.id, clean);
+    } catch (err) {
+      vscode.window.showErrorMessage(err.message || String(err));
+      return;
+    }
+    if (diskChanged && fs.existsSync(oldDir)) {
+      try {
+        await this.movePathOnDisk(oldDir, newDir);
+      } catch (err) {
+        try {
+          this.store.renameFolder(folder.id, folder.name);
+        } catch {
+          /* 忽略回滚失败 */
+        }
+        vscode.window.showErrorMessage('重命名文件夹目录失败：' + (err && err.message ? err.message : err));
+        return;
+      }
+    }
+    this.refreshFolderWorkdirCaches(this.folderAndDescendantIds(folder.id));
+    this.refreshTree();
+    this.syncActive();
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(edit) 已重命名文件夹为「${this.store.folderLabel(folder.id)}」`, 3000);
+    this.log(`重命名文件夹：${oldLabel} → ${this.store.folderLabel(folder.id)}（${oldDir} → ${newDir}）`);
+  }
+
+  /** 删除自定义文件夹（及子文件夹）：题目回到未归档；磁盘上的代码保留，仅清理空目录。 */
+  async deleteFolder(arg) {
+    const folderId = typeof arg === 'string' ? arg : arg && arg.folderId;
+    const folder = folderId ? this.store.getFolder(folderId) : null;
+    if (!folder) {
+      vscode.window.showWarningMessage('没有找到该文件夹（可能已被删除）');
+      return;
+    }
+    const label = this.store.folderLabel(folder.id);
+    const allIds = this.folderAndDescendantIds(folder.id);
+    const problemCount = this.store.problems().filter((problem) => problem.folderId && allIds.includes(problem.folderId)).length;
+    const diskDir = this.store.folderDiskDir(folder.id);
+    const pick = await vscode.window.showWarningMessage(
+      `删除文件夹「${label}」？`,
+      {
+        modal: true,
+        detail: `将移除该文件夹及其中 ${allIds.length - 1} 个子文件夹的整理结构${problemCount ? `，${problemCount} 道题回到「未归档」` : ''}；.att/work 下的代码文件不会删除${diskDir ? '（空目录会一并清理）' : ''}。`,
+      },
+      '删除',
+    );
+    if (pick !== '删除') return;
+    const result = this.store.removeFolder(folder.id);
+    if (!result) return;
+    if (diskDir) removeEmptyDirTree(diskDir);
+    this.refreshTree();
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(trash) 已删除文件夹「${label}」${result.cleared ? `（${result.cleared} 道题回到未归档）` : ''}`, 3000);
+    this.log(`删除文件夹：${label}（子文件夹 ${result.removed.length - 1} 个，题目回到未归档 ${result.cleared} 道）`);
+  }
+
+  /** 在文件管理器中打开某个自定义文件夹对应的 .att/work 目录（不存在时创建）。 */
+  async openFolderDisk(arg) {
+    const folderId = typeof arg === 'string' ? arg : arg && arg.folderId;
+    const folder = folderId ? this.store.getFolder(folderId) : null;
+    if (!folder) {
+      vscode.window.showInformationMessage('没有找到该文件夹（可能已被删除）');
+      return;
+    }
+    const dir = this.store.folderDiskDir(folder.id);
+    if (!dir) return;
+    fs.mkdirSync(dir, { recursive: true });
+    await vscode.env.openExternal(vscode.Uri.file(dir));
+  }
+
+  /** 把题目移动到某个自定义文件夹（folderId 为空 = 移出到未归档），同步移动 .att/work 下的工作目录。 */
+  async moveProblemsToFolder(ids, folderId) {
+    const targetId = folderId && this.store.getFolder(folderId) ? folderId : '';
+    const targetLabel = targetId ? this.store.folderLabel(targetId) : '未归档';
+    const uniqueIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
+    if (!uniqueIds.length) return;
+    const moved = [];
+    const skipped = [];
+    for (const id of uniqueIds) {
+      const problem = this.store.getProblem(id);
+      if (!problem) continue;
+      if ((problem.folderId || '') === targetId) continue;
+      const oldDir = this.store.findWorkDir(problem.id);
+      const candidate = { ...problem, folderId: targetId };
+      const newDir = this.store.workDirFor(candidate);
+      const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
+      if (needsMove && fs.existsSync(newDir)) {
+        skipped.push(problem.title);
+        continue;
+      }
+      if (needsMove) {
+        try {
+          await this.movePathOnDisk(oldDir, newDir);
+        } catch (error) {
+          skipped.push(problem.title);
+          this.log(`移动工作目录失败（${problem.title}）：${error && error.message ? error.message : error}`);
+          continue;
+        }
+        this.cleanupEmptyParents(oldDir, newDir);
+      }
+      const updated = this.store.setProblemFolder(problem.id, targetId);
+      if (!updated) continue;
+      const workDir = this.store.findWorkDir(problem.id) || newDir;
+      if (needsMove) this.refreshWorkdirCaches(workDir, updated);
+      moved.push(problem.title);
+    }
+    this.refreshTree();
+    this.syncActive();
+    this.pushState();
+    if (moved.length) {
+      vscode.window.setStatusBarMessage(`$(folder) 已把 ${moved.length} 道题移动到「${targetLabel}」`, 3000);
+      this.log(`题目移动到「${targetLabel}」：${moved.length} 道${skipped.length ? `，跳过 ${skipped.length} 道` : ''}`);
+    }
+    if (skipped.length) {
+      vscode.window.showWarningMessage(
+        `有 ${skipped.length} 道题未能移动（目标文件夹里已有同名工作目录或移动失败）：${skipped.slice(0, 3).join('、')}${skipped.length > 3 ? ' 等' : ''}`,
+      );
+    }
+  }
+
+  /** 右键题目「移动到文件夹…」：选择目标文件夹（可现场新建，或移出到未归档），支持多选批量移动。 */
+  async moveProblemToFolderInteractive(arg) {
+    const ids = this.selectedProblemIds(arg);
+    if (!ids.length) {
+      vscode.window.showWarningMessage('请先在左侧「题库」中右键一道题目（可多选），再选择「移动到文件夹…」。');
+      return;
+    }
+    const folders = this.store.folders();
+    const items = [{ label: '$(new-folder) 新建文件夹并移入…', description: '输入新文件夹名称后把题目放进去', action: 'new' }];
+    const walk = (parentId, depth) => {
+      for (const folder of folders.filter((item) => (item.parentId || '') === parentId)) {
+        items.push({
+          label: `${'  '.repeat(depth)}$(folder) ${folder.name}`,
+          description: this.store.folderLabel(folder.id),
+          action: 'move',
+          folderId: folder.id,
+        });
+        walk(folder.id, depth + 1);
+      }
+    };
+    walk('', 0);
+    items.push({ label: '$(archive) 未归档', description: '移出文件夹（工作目录回到题单文件夹或 .att/work 根目录）', action: 'move', folderId: '' });
+    const pick = await vscode.window.showQuickPick(items, {
+      title: `移动到文件夹 · ${ids.length > 1 ? `${ids.length} 道题` : '题目 #' + ids[0]}`,
+      placeHolder: '选择目标文件夹（Esc 取消）',
+    });
+    if (!pick) return;
+    if (pick.action === 'new') {
+      const created = await this.createFolderInteractive('');
+      if (!created) return;
+      await this.moveProblemsToFolder(ids, created.id);
+      return;
+    }
+    await this.moveProblemsToFolder(ids, pick.folderId || '');
+  }
+
+  /** 移动文件夹到另一个文件夹下（拖拽调整层级；targetParentId 为空 = 移到顶层）。 */
+  async moveFoldersTo(folderIds, targetParentId) {
+    const ids = [...new Set((Array.isArray(folderIds) ? folderIds : [folderIds]).map(String).filter(Boolean))];
+    if (!ids.length) return;
+    const targetId = targetParentId && this.store.getFolder(targetParentId) ? targetParentId : '';
+    const movedIds = [];
+    const failed = [];
+    for (const id of ids) {
+      const folder = this.store.getFolder(id);
+      if (!folder) continue;
+      if (folder.id === targetId || (folder.parentId || '') === targetId) continue;
+      if (targetId && this.store.folderChain(targetId).some((item) => item.id === folder.id)) {
+        failed.push(`${folder.name}（不能移动到它自己或子文件夹里）`);
+        continue;
+      }
+      const oldDir = this.store.folderDiskDir(folder.id);
+      const newDir = this.folderDiskDirFor(targetId, folder.name);
+      if (fs.existsSync(newDir) && path.resolve(newDir) !== path.resolve(oldDir)) {
+        failed.push(`${folder.name}（.att/work 下已存在同名文件夹）`);
+        continue;
+      }
+      try {
+        this.store.setFolderParent(folder.id, targetId);
+      } catch (err) {
+        failed.push(`${folder.name}（${err && err.message ? err.message : err}）`);
+        continue;
+      }
+      if (oldDir && fs.existsSync(oldDir) && path.resolve(oldDir) !== path.resolve(newDir)) {
+        try {
+          await this.movePathOnDisk(oldDir, newDir);
+          this.cleanupEmptyParents(oldDir, newDir);
+        } catch (err) {
+          try {
+            this.store.setFolderParent(folder.id, folder.parentId || '');
+          } catch {
+            /* 忽略回滚失败 */
+          }
+          failed.push(`${folder.name}（移动目录失败）`);
+          continue;
+        }
+      }
+      movedIds.push(folder.id);
+    }
+    if (movedIds.length) this.refreshFolderWorkdirCaches(movedIds);
+    this.refreshTree();
+    this.syncActive();
+    this.pushState();
+    if (movedIds.length) {
+      vscode.window.setStatusBarMessage(`$(folder) 已移动 ${movedIds.length} 个文件夹`, 3000);
+      this.log(`拖拽移动文件夹：${movedIds.map((id) => this.store.folderLabel(id)).join('、')} → ${targetId ? this.store.folderLabel(targetId) : '顶层'}`);
+    }
+    if (failed.length) {
+      vscode.window.showWarningMessage(`有 ${failed.length} 个文件夹未能移动：${failed.slice(0, 3).join('；')}${failed.length > 3 ? ' 等' : ''}`);
+    }
+  }
+
+  /** 重命名题目：改标题，并同步重命名 .att/work 下的 <编号>_<标题> 工作目录。 */
+  async renameProblem(arg) {
+    const id = typeof arg === 'number' ? arg : arg && arg.problem ? arg.problem.id : arg && arg.problemId;
+    const problem = this.store.getProblem(id);
+    if (!problem) {
+      vscode.window.showWarningMessage('没有找到该题目（可能已被移除）');
+      return;
+    }
+    const title = await vscode.window.showInputBox({
+      title: '重命名题目',
+      prompt: '新的题目标题（同步更新工作目录 <编号>_<标题> 的目录名与题目面板）',
+      value: problem.title,
+      validateInput: (value) => (String(value || '').trim() ? '' : '标题不能为空'),
+      ignoreFocusOut: true,
+    });
+    if (title === undefined) return;
+    const newTitle = title.trim();
+    if (!newTitle || newTitle === problem.title) return;
+
+    const oldDir = this.store.findWorkDir(problem.id);
+    const newDir = this.store.workDirFor({ ...problem, title: newTitle });
+    const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
+    if (needsMove && fs.existsSync(newDir)) {
+      vscode.window.showErrorMessage(`无法重命名：目标工作目录已存在（${newDir}）`);
+      return;
+    }
+    const updated = this.store.upsertProblem({ ...problem, title: newTitle }).problem;
+    if (needsMove && fs.existsSync(oldDir)) {
+      try {
+        await this.movePathOnDisk(oldDir, newDir);
+        this.cleanupEmptyParents(oldDir, newDir);
+      } catch (error) {
+        this.store.upsertProblem({ ...problem });
+        vscode.window.showErrorMessage('重命名失败：' + (error && error.message ? error.message : error));
+        return;
+      }
+    }
+    const workDir = this.store.findWorkDir(updated.id) || newDir;
+    if (fs.existsSync(workDir)) this.refreshWorkdirCaches(workDir, updated);
+    this.refreshTree();
+    this.syncActive();
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(edit) 已重命名为「${newTitle}」`, 3000);
+    this.log(`重命名题目：${problem.title} → ${newTitle}${needsMove ? `（${path.basename(oldDir)} → ${path.basename(newDir)}）` : ''}`);
+  }
+
+  /** 重命名题单 / 比赛：改显示名（含「牛客比赛 145137」这类编号），并同步重命名 .att/work 下的题单文件夹与其中题目的工作路径。 */
+  async renameList(arg) {
+    const key = typeof arg === 'string' ? arg : arg && (arg.listKey || arg.contestKey || arg.id);
+    let list = key ? this.store.getList(key) : null;
+    // 由题目 URL 推导出来的比赛（例如牛客比赛 145137）可能还没登记在 lists.json：先按当前显示名登记，再改名为自定义名称。
+    if (!list && key && arg && arg.kind === 'group' && arg.mode === 'origin' && arg.contestKey) {
+      const site = String(arg.site || '');
+      list = this.store.ensureList({
+        key,
+        name: arg.group || arg.label || key,
+        kind: 'contest',
+        site: site === 'other' ? '' : site,
+        url: '',
+        folder: problemOrigin.listFolderForKey(key),
+      });
+    }
+    if (!list) {
+      vscode.window.showWarningMessage('没有找到该题单（可能尚未爬取或已删除）');
+      return;
+    }
+    const name = await vscode.window.showInputBox({
+      title: `重命名比赛 / 题单 · ${list.name}`,
+      prompt: '新的名称（可把「牛客比赛 145137」这类编号改成好记的名字；同步重命名 .att/work 下的题单文件夹与其中题目的工作目录）',
+      value: list.name,
+      validateInput: (value) => {
+        const clean = String(value || '').trim();
+        if (!clean) return '题单名称不能为空';
+        if (/[\\/:*?"<>|]/.test(clean)) return '名称不能包含 \\ / : * ? " < > | 等字符';
+        if (clean.length > 60) return '名称不能超过 60 个字符';
+        const existing = this.store.findListByName(clean);
+        if (existing && existing.key !== list.key) return '已存在同名题单';
+        return '';
+      },
+      ignoreFocusOut: true,
+    });
+    if (name === undefined) return;
+    const clean = name.trim();
+    if (!clean || clean === list.name) return;
+    const conflict = this.store.findListByName(clean);
+    if (conflict && conflict.key !== list.key) {
+      vscode.window.showWarningMessage('已存在同名题单');
+      return;
+    }
+
+    const oldFolder = list.folder || problemOrigin.listFolderForKey(list.key);
+    const oldDir = oldFolder ? path.join(this.store.workRoot, oldFolder) : '';
+    // 新文件夹名：按新名称生成安全目录名，并避开其它题单文件夹与磁盘上已有的非旧目录
+    const taken = new Set(this.store.lists().filter((item) => item.key !== list.key).map((item) => item.folder));
+    const base = problemOrigin.safeDirName(clean, 'list');
+    let newFolder = base;
+    let suffix = 2;
+    const clash = (folder) => {
+      const dir = path.join(this.store.workRoot, folder);
+      const sameAsOld = oldDir && path.resolve(dir) === path.resolve(oldDir);
+      return taken.has(folder) || (fs.existsSync(dir) && !sameAsOld);
+    };
+    while (clash(newFolder)) newFolder = `${base}-${suffix++}`;
+    const newDir = path.join(this.store.workRoot, newFolder);
+    const folderChanged = newFolder !== oldFolder;
+
+    if (folderChanged && oldDir && fs.existsSync(oldDir)) {
+      try {
+        await this.movePathOnDisk(oldDir, newDir);
+      } catch (error) {
+        vscode.window.showErrorMessage('重命名题单文件夹失败：' + (error && error.message ? error.message : error));
+        return;
+      }
+    }
+    const nextLists = this.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
+    this.store.saveLists(nextLists);
+    const affected = this.store.problems().filter((problem) => {
+      if (problem.listKey === list.key) return true;
+      if (problem.listKey) return false;
+      // 仅从 URL 推导出该比赛（未写入 listKey）的题目：显示名由注册表覆盖，工作目录已随题单文件夹一起移动
+      const origin = problemOrigin.originOf(problem);
+      return origin.hasContest && origin.contestKey === list.key;
+    });
+    for (const problem of affected) {
+      if (problem.listKey === list.key) this.store.upsertProblem({ ...problem, listName: clean, listFolder: newFolder });
+    }
+    for (const problem of affected) {
+      const saved = this.store.getProblem(problem.id);
+      if (!saved) continue;
+      const workDir = this.store.findWorkDir(saved.id) || this.store.workDirFor(saved);
+      this.refreshWorkdirCaches(workDir, saved);
+    }
+    this.refreshTree();
+    this.syncActive();
+    this.pushState();
+    vscode.window.setStatusBarMessage(`$(edit) 已重命名比赛 / 题单为「${clean}」`, 3000);
+    this.log(`重命名比赛 / 题单：${list.name} → ${clean}（${oldFolder} → ${newFolder}，影响 ${affected.length} 题）`);
   }
 
   /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */

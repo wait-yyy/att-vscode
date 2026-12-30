@@ -18,7 +18,7 @@ att-vscode/
 │  │  ├─ workspace.js           .att/work 工作目录、独立文件模式、.cph 缓存
 │  │  ├─ judge.js               语言识别、编译选项、runTests / compileOnly
 │  │  ├─ diagnostics.js         编译/运行错误 → 行列诊断
-│  │  ├─ store.js               problems.json / progress.json / 打卡统计
+│  │  ├─ store.js               problems.json / progress.json / folders.json / 打卡统计
 │  │  ├─ statement.js           题面 Markdown、输出归一化、verdict
 │  │  └─ ai.js                  AI 提示词构造与调用封装
 │  └─ engine/                   从 att-web 迁入（MIT，见 docs/LICENSE-att-web.txt）
@@ -58,7 +58,9 @@ src/context.js（Context）
 
 ## 数据格式
 
-- `problems.json`：`{ version, problems: Problem[] }`，`Problem` 含 `id/title/difficulty/tags/description/input_format/output_format/constraints/time_limit/memory_limit/source/source_url/tests`。
+- `problems.json`：`{ version, problems: Problem[] }`，`Problem` 含 `id/title/difficulty/tags/description/input_format/output_format/constraints/time_limit/memory_limit/source/source_url/tests`，以及整理字段 `category`（自定义分类）/ `listKey…listFolder`（题单）/ `collections`（额外题单）/ `folderId`（自定义文件夹归属）。
+- `folders.json`：`[{ id, name, parentId, scope, createdAt }]` 自定义文件夹树（`parentId` 为空 = 顶层；`scope` 为空 = 全局顶层，否则为网站来源 id 如 `nowcoder`，显示在「按网站来源分类」树的对应来源下）；磁盘目录镜像为 `.att/work/[来源名/]<一级>/<二级>/.../<id>_<slug>/`，由 `Store.folderSegments / folderDiskDir / workDirFor` 计算，重命名或移动时由 `Context` 同步改名磁盘目录、清理变空的旧父目录并重建 `.cph` 缓存。
+- 默认分类方式为 `origin`（网站来源 › 比赛 / 题单 › 题目），来源节点图标取自 `resources/icons/sites/<site>.png|svg`；`lists.json` 注册表中的名称覆盖比赛 / 题单显示名（`problem-origin.originOf(problem, lists)`），重命名比赛 / 题单时同步改名磁盘题单文件夹。
 - `progress.json`：`{ problems: { [id]: { solved, attempts, solvedAt, lastVerdict, lastAt, title } }, runs: [{ problemId, title, verdict, passed, total, timeMs, language, at }], activity: { 'YYYY-MM-DD': { runs, solved } } }`（详见 `src/core/store.js`）。
 - `.cph/.<base>_<md5(abs)>.prob`：与 CPH 相同的 JSON 字段；路径与哈希算法见 `src/core/workspace.js#cphCachePathFor`。
 - `<stem>.att-tests.json`：独立文件模式的测试覆盖 `{ tests: [{input, output}] }`。
