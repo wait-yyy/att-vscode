@@ -1,4 +1,4 @@
-# ATT · 算法训练助手（att-vscode）
+# ATT · 算法训练助手（algorithm-training-tool）
 
 [![Release](https://img.shields.io/github/v/release/wait-yyy/att-vscode)](https://github.com/wait-yyy/att-vscode/releases)
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
