@@ -50,3 +50,7 @@
 - 新增的侧栏初始化回归先在旧实现失败，修复后完整 `npm run verify` 通过 219 项，0 失败、0 跳过。校验了 53 个命令、51 个配置项、77 个 JS 文件、48 个本地文档路径和 3 个 JSON 示例。问题与验证清单共 22 项。宿主脚本按受测扩展路径加载 VS Code API，逐窗口检查 ATT 页面策略警告，已验证旧日志和日志缺失均会触发失败。
 - 已备份旧包并重新打包，根目录 `algorithm-training-tool-2.0.0.vsix` 共 59 个文件，SHA-256 为 `6E155F0A65313CEC7AB8CB6BCA057BC69434390A4753221B12E0E77579D2C868`。两轮成品联测均通过项目 A、项目 B、空窗口和 CPH 2077.0.0 四种场景。末轮按 CPH 上游规则独立生成样例，检查 ATT 不创建缓存目录，读取后原样例未变化。日志确认 CPH 监听 27121，ATT 让出该端口后在独立临时端口接收了测试题。默认快捷键无重合。末轮扩展宿主日志仅见空窗口内置 Git 扩展的两条配置提示。
 - 本地日志在 `.temp/final-recheck-verify-9cdf4f71.log`、`.temp/final-recheck-vsix-26120414.log` 和 `.temp/recheck-independent-cph-be84d3bb.log`。GitHub 主分支与本地 HEAD 均为 `33c9eac`，日常 VS Code 默认配置仍安装 1.6.0。当前分支有 43 个已修改文件和 14 个未跟踪文件，后者含必需源码、脚本和文档。未提交、推送、发布、覆盖日常安装或迁移用户题库。浏览器真实按钮、在线 OJ 登录交题、付费 AI、跨系统及界面逐项人工验收仍未覆盖。
+
+## 架构重构 · 独立本地分支 refactor/att-architecture
+
+起点 514ee52，原工作区干净，旧交接的未提交状态已过期。原包仅核验。基线 verify 219 通过，test:vsix 59 文件、四场景通过。审计和路线见 docs/ARCHITECTURE-AUDIT.md 与 REFACTORING-PLAN.md。日志和独立基线副本在 .temp/arch-514ee52。下一步保护 Context 和数据契约。
