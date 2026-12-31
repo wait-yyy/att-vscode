@@ -1,0 +1,429 @@
+'use strict';
+
+// VS Code 边界替身。真实宿主启动、命令与 CodeLens 另见 npm run test:host。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const Module = require('node:module');
+const { Store, readJson, writeJson } = require('../src/core/store');
+const workspace = require('../src/core/workspace');
+const { CompanionServer } = require('../src/companion-server');
+const { companionToProblem } = require('../src/core/companion');
+const engine = require('../src/engine');
+
+const messages = [];
+const notify = async (text) => { messages.push(text); };
+const settings = new Map();
+const vscode = {
+  window: {
+    showWarningMessage: notify, showErrorMessage: notify, showInformationMessage: notify,
+    withProgress: async (_, cb) => cb({ report() {} }),
+    showOpenDialog: async () => [], showQuickPick: async () => undefined, showInputBox: async () => undefined,
+    setStatusBarMessage() {},
+  },
+  workspace: { getConfiguration: () => ({ get: (name, fallback) => settings.get(name) ?? fallback }), textDocuments: [] },
+  extensions: { getExtension: () => undefined },
+  Uri: { file: (fsPath) => ({ scheme: 'file', fsPath }), joinPath: path.join },
+  commands: { executeCommand() {} },
+  ProgressLocation: { Notification: 1 },
+  TreeItemCollapsibleState: { None: 0 },
+  TreeItem: class { constructor(label) { this.label = label; } },
+  ThemeIcon: class {},
+};
+const original = Module._load;
+let Context, ProblemTreeProvider, KouhuPanel;
+try {
+  Module._load = function (id, ...args) {
+    if (id === 'vscode') return vscode;
+    return original.call(this, id, ...args);
+  };
+  ({ Context } = require('../src/context'));
+  ({ ProblemTreeProvider } = require('../src/tree'));
+  ({ KouhuPanel } = require('../src/kouhu-panel'));
+} finally {
+  Module._load = original;
+}
+
+function makeContext(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'att-ctx-'));
+  const ctx = Object.assign(Object.create(Context.prototype), {
+    store: new Store({ root }), storageRoot: root, _recentTargets: new Map(), _failedTestSaves: new Map(), _cphInstalled: false,
+    settingsPanel: { exists: false }, panel: { post() {}, ensure() {} }, testsView: { post() {}, update() {}, reveal() {} }, lensesChanged: { fire() {} },
+    refreshTree() {}, updateStatusBar() {}, pushState() {}, log() {},
+    companion: new CompanionServer({ getPort: () => 0 }),
+  });
+  t.after(() => {
+    ctx.companion.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+    settings.clear();
+    messages.length = 0;
+  });
+  for (const id of [1, 2]) {
+    const { problem } = ctx.store.upsertProblem({
+      id, title: 'A' + id, source_url: 'https://codeforces.com/problemset/problem/' + id + '/A', tests: [{ input: '' + id, output: '42' }],
+    });
+    workspace.scaffoldWorkdir(ctx.store.workDirFor(problem), problem, { language: 'python', templateText: 'print(42)' });
+  }
+  ctx.target = (id) => ctx.resolveTarget(vscode.Uri.file(path.join(ctx.store.findWorkDir(id), 'main.py')));
+  ctx.currentTarget = ctx.target(1);
+  return ctx;
+}
+
+test('题面、设置、口胡和测试侧栏的 HTML 含内容安全策略，脚本标记与本地资源一致', () => {
+  const { AttPanel } = require('../src/panel');
+  const { SettingsPanel } = require('../src/settings-panel');
+  const { TestsSidebarProvider } = require('../src/tests-view');
+  const webview = { cspSource: 'https://webview.example.org', asWebviewUri: (uri) => uri };
+  const media = path.resolve(__dirname, '../media');
+  for (const Panel of [AttPanel, SettingsPanel, KouhuPanel, TestsSidebarProvider]) {
+    const html = new Panel({}).buildHtml(webview, media);
+    const head = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] || '';
+    const policy = head.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1] || '';
+    assert.match(policy, /default-src 'none'/, Panel.name);
+    const nonce = policy.match(/script-src 'nonce-([^']+)'/)?.[1];
+    assert.ok(nonce, Panel.name);
+    const scripts = [...html.matchAll(/<script\b([^>]*)>/g)];
+    assert.ok(scripts.length > 0);
+    for (const [, attrs] of scripts) assert.equal(attrs.match(/nonce="([^"]+)"/)?.[1], nonce, Panel.name);
+    for (const [, file] of html.matchAll(/<(?:link|script)\b[^>]*(?:src|href)="([^"]+)"/g)) {
+      assert.ok(fs.statSync(file).isFile(), file);
+    }
+  }
+});
+
+test('测试侧栏启用脚本时的过渡页也有安全策略，正式页面可以立即发送 ready', async () => {
+  const { TestsSidebarProvider } = require('../src/tests-view');
+  const messages = [];
+  const extensionUri = path.resolve(__dirname, '..');
+  const provider = new TestsSidebarProvider({
+    extensionUri,
+    async handleTestsViewMessage(message) { messages.push(message.type); },
+  });
+  let html = '';
+  let enabled = false;
+  let receive;
+  const webview = {
+    cspSource: 'https://webview.example.org',
+    asWebviewUri: (uri) => uri,
+    onDidReceiveMessage(listener) { receive = listener; },
+    set options(value) {
+      // VS Code 设置选项时会重新加载当前内容，首次设置也不能把空白页交给它。
+      assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'">/);
+      assert.doesNotMatch(html, /<script\b/);
+      assert.deepEqual(value.localResourceRoots, [path.join(extensionUri, 'media')]);
+      enabled = value.enableScripts;
+    },
+    set html(value) {
+      html = value;
+      if (enabled && html.includes('tests-view.js')) receive({ type: 'ready' });
+    },
+  };
+  await provider.resolveWebviewView({ webview, visible: true, onDidChangeVisibility() {}, onDidDispose() {} });
+  assert.deepEqual(messages, ['ready']);
+  assert.match(html, /script-src 'nonce-/);
+});
+
+test('CPH 可用时默认端口让出，明确指定端口可共存，停用保持到手动启用', async (t) => {
+  const ctx = makeContext(t);
+  ctx._cphInstalled = true;
+  ctx.configureCompanion();
+  assert.equal(ctx.companion.running, false);
+  assert.match(ctx.companionStatusText(), /让出 27121/);
+  await ctx.cphSubmit();
+  assert.equal(ctx.companion.pendingSubmit, null);
+  settings.set('companion.port', 27122);
+  ctx.configureCompanion();
+  await ctx.companion.start();
+  assert.ok(ctx.companion.running);
+  assert.equal(ctx.canCphSubmit(), false);
+  await ctx.toggleCompanion(false);
+  ctx.configureCompanion();
+  assert.equal(ctx.companion.starting, false);
+  await ctx.toggleCompanion(true);
+  assert.ok(ctx.companion.running);
+});
+
+test('CPH 提交按 problemset 链接生成一次性标准载荷', async (t) => {
+  const ctx = makeContext(t);
+  await ctx.companion.start();
+  ctx.canCphSubmit = () => true;
+  await ctx.cphSubmit();
+  assert.equal(ctx.companion.pendingSubmit, null);
+  t.after(() => { vscode.window.showWarningMessage = notify; });
+  vscode.window.showWarningMessage = async () => '交给 cph-submit';
+  await ctx.cphSubmit();
+  assert.deepEqual(ctx.companion.pendingSubmit, {
+    empty: false, sourceCode: 'print(42)', url: 'https://codeforces.com/problemset/problem/1/A', problemName: '1A', languageId: 70,
+  });
+});
+
+test('侧栏延迟保存写回原题，旧的运行、提交消息不操作新题', async (t) => {
+  const ctx = makeContext(t);
+  const original = ctx.currentTarget;
+  const revision = ctx.buildTestsViewState().revision;
+  ctx.currentTarget = ctx.target(2);
+  await ctx.handleTestsViewMessage({ type: 'save', key: original.key, tests: [{ input: '已编辑' }], revision, seq: 1 });
+  await ctx.handleTestsViewMessage({ type: 'save', key: original.key, tests: [{ input: '最后编辑' }], revision, previous: 1, seq: 2 });
+  assert.equal(ctx.target(1).tests[0].input, '最后编辑');
+  assert.equal(ctx.target(2).tests[0].input, '2');
+  ctx.runTests = ctx.submitAuto = () => assert.fail('不能触发其他题的操作');
+  await ctx.handleTestsViewMessage({ type: 'run', key: original.key });
+  await ctx.handleWebviewMessage({ type: 'submit', key: original.key, method: 'auto' });
+});
+
+test('并发修改测试产生冲突副本，旧用例不被覆盖，停止本次运行', async (t) => {
+  const ctx = makeContext(t);
+  const old = ctx.currentTarget;
+  writeJson(old.testsPath, { tests: [{ input: '外部编辑' }] });
+  await ctx.handleTestsViewMessage({ type: 'save', key: old.key, seq: 1, tests: [{ input: '本地编辑' }] });
+  assert.equal(readJson(old.testsPath).tests[0].input, '外部编辑');
+  const conflicts = path.join(ctx.storageRoot, 'conflicts');
+  assert.equal(readJson(path.join(conflicts, fs.readdirSync(conflicts)[0])).tests[0].input, '本地编辑');
+  ctx.runTests = () => assert.fail('不应运行旧数据');
+  await ctx.handleTestsViewMessage({ type: 'run', key: old.key });
+  assert.ok(messages.some((text) => text.includes('另一个窗口')));
+  t.mock.method(vscode.window, 'showWarningMessage', async () => '读取磁盘版本');
+  await ctx.handleTestsViewMessage({ type: 'reloadTests', key: old.key, seq: 1 });
+  assert.equal(ctx.currentTarget.tests[0].input, '外部编辑');
+  await ctx.handleTestsViewMessage({ type: 'reloadApplied', key: old.key, seq: 1 });
+  let ran = false;
+  ctx.runTests = () => { ran = true; };
+  await ctx.handleTestsViewMessage({ type: 'run', key: old.key });
+  assert.ok(ran);
+  assert.equal(fs.readdirSync(conflicts).length, 1);
+});
+
+test('切题和刷新不会解除失败草稿的运行保护，重试也不能覆盖另一窗口的修改', async (t) => {
+  const ctx = makeContext(t);
+  const { key, revision } = ctx.buildTestsViewState();
+  const disk = ctx.currentTarget.testsPath;
+  const replies = [];
+  ctx.testsView.post = (message) => { if (message.type === 'saved') replies.push(message); };
+  const save = { type: 'save', key, revision, tests: [{ input: '未保存' }], seq: 1 };
+  writeJson(disk, { tests: [{ input: '外部版本' }] });
+  ctx.refreshActiveFile();
+  await ctx.handleTestsViewMessage(save);
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].revision, revision, '不能把未确认的外部版本当作重试的起点');
+  ctx.currentTarget = ctx.target(2);
+  ctx.currentTarget = ctx.target(1);
+  const read = t.mock.method(ctx, 'readSource', async () => { throw new Error('没有保存成功时不能启动评测'); });
+  await ctx.runTests();
+  assert.equal(read.mock.callCount(), 0);
+  await ctx.handleTestsViewMessage({ ...save, revision: replies[0].revision, seq: 2 });
+  assert.equal(replies[1].ok, false);
+  assert.equal(readJson(disk).tests[0].input, '外部版本');
+  t.mock.method(vscode.window, 'showWarningMessage', async () => '读取磁盘版本');
+  await ctx.handleTestsViewMessage({ type: 'reloadTests', key, seq: 2 });
+  await ctx.handleTestsViewMessage({ type: 'reloadApplied', key, seq: 1 });
+  await ctx.runTests();
+  assert.equal(read.mock.callCount(), 0);
+  await ctx.handleTestsViewMessage({ type: 'reloadApplied', key, seq: 2 });
+  await ctx.runTests();
+  assert.equal(read.mock.callCount(), 1);
+});
+
+test('AI 造测试返回期间切题，两道题的测试都不变', async (t) => {
+  const ctx = makeContext(t);
+  ctx.ensureAiReady = async () => ({ provider: 'custom' });
+  const chat = engine.llm.llmChat;
+  t.after(() => { engine.llm.llmChat = chat; });
+  engine.llm.llmChat = async () => {
+    ctx.currentTarget = ctx.target(2);
+    ctx.aiState = null;
+    return { text: '[{"input":"不应追加","output":"42"}]' };
+  };
+  await ctx.runAi('generateTests');
+  assert.equal(ctx.target(1).tests.length, 1);
+  assert.equal(ctx.target(2).tests.length, 1);
+  assert.equal(ctx.aiState, null);
+});
+
+test('OJ 登录失效与普通错误能分别恢复，提交忙状态归零', async (t) => {
+  const ctx = makeContext(t);
+  ctx.cookieForOj = async () => 'fixture';
+  const send = engine.ojSubmit.submitAndPoll;
+  t.after(() => { engine.ojSubmit.submitAndPoll = send; });
+  for (const message of ['登录已失效', '维护中']) {
+    engine.ojSubmit.submitAndPoll = async () => { throw new Error(message); };
+    await ctx.submitAuto();
+    assert.equal(ctx.lastSubmit.error, message);
+    assert.equal(ctx._submitBusy, false);
+    assert.match(messages.at(-1), message === '维护中' ? /提交到 Codeforces 失败/ : /登录已失效/);
+  }
+});
+
+test('后台题面补全不能覆盖改名、移动或恢复已移除题目', async (t) => {
+  const ctx = makeContext(t);
+  ctx.cookieForOj = async () => '';
+  ctx.crawlTranslateOptions = async () => null;
+  const fetch = engine.codeforces.crawlCodeforcesSingle;
+  t.after(() => { engine.codeforces.crawlCodeforcesSingle = fetch; });
+  engine.codeforces.crawlCodeforcesSingle = async () => {
+    ctx.store.upsertProblem({ id: 1, title: '自定义名', category: '复习' });
+    return { title: '站点标题', description: '已补全' };
+  };
+  await ctx.enrichProblem(1, { notify: false });
+  assert.equal(ctx.store.getProblem(1).title, '自定义名');
+  assert.equal(ctx.store.getProblem(1).category, '复习');
+  engine.codeforces.crawlCodeforcesSingle = async () => {
+    ctx.store.removeProblem(1);
+    return { title: '已删除' };
+  };
+  assert.equal(await ctx.enrichProblem(1, { notify: false }), false);
+  assert.equal(ctx.store.getProblem(1), null);
+});
+
+test('同题出现于不同题单，树节点 ID 唯一', (t) => {
+  const ctx = makeContext(t);
+  ctx.problemViewConfig = () => ({ groupBy: 'list' });
+  const tree = Object.assign(Object.create(ProblemTreeProvider.prototype), { ctx, tooltipFor: () => '' });
+  const nodes = ['list1', 'list2'].map((id) => tree.getChildren({ kind: 'group', mode: 'list', id, problems: [ctx.store.getProblem(1)] })[0]);
+  const items = nodes.map((n) => tree.getTreeItem(n));
+  assert.notEqual(items[0].id, items[1].id);
+  assert.deepEqual(items[0].command.arguments, items[1].command.arguments);
+});
+
+test('实际导入入口只按 URL 合并，同号手动题另存，保留原题与进度', async (t) => {
+  const ctx = makeContext(t);
+  ctx.store.recordRun({ problemId: 1, verdict: 'AC' });
+  const filename = path.join(ctx.storageRoot, 'import.json');
+  writeJson(filename, [{ id: 1, title: '同号新题' }, { id: 2, title: '同地址更新', url: ctx.store.getProblem(2).source_url }]);
+  t.mock.method(vscode.window, 'showOpenDialog', async () => [vscode.Uri.file(filename)]);
+  await ctx.importProblems();
+  assert.deepEqual(ctx.store.problems().map((p) => p.title), ['A1', '同地址更新', '同号新题']);
+  assert.equal(ctx.store.isSolved(3), false);
+  assert.equal(ctx.store.isSolved(1), true);
+});
+
+test('接收 Companion 与另一个窗口编辑题库交错时保留新字段，无链接编号冲突不串题', (t) => {
+  const ctx = makeContext(t);
+  ctx._disposed = true;
+  const other = new Store({ root: ctx.storageRoot });
+  const url = ctx.store.getProblem(1).source_url;
+  other.updateProblem(1, { title: '自定义名', category: '复习' });
+  ctx.receiveCompanion({ name: '站点名', url, tests: [{ input: '新样例' }] });
+  assert.equal(ctx.store.getProblem(1).title, '自定义名');
+  assert.equal(ctx.store.getProblem(1).category, '复习');
+  const packet = { name: '无链接', group: '练习' };
+  const { id } = companionToProblem(packet);
+  ctx.store.upsertProblem({ id, title: '手动题' });
+  assert.equal(ctx.receiveCompanion(packet).created, true);
+  assert.equal(ctx.receiveCompanion(packet).created, false);
+  assert.equal(ctx.store.getProblem(id).title, '手动题');
+  assert.equal(ctx.store.problems().length, 4);
+});
+
+test('分类和重命名弹窗期间的跨窗口变更保留，已移除的题不会复活', async (t) => {
+  const ctx = makeContext(t);
+  const other = new Store({ root: ctx.storageRoot });
+  t.mock.method(vscode.window, 'showQuickPick', async () => {
+    other.updateProblem(1, { title: '另一个窗口改名' });
+    return { action: 'set', value: '分类' };
+  });
+  await ctx.setProblemCategory(1);
+  assert.equal(ctx.store.getProblem(1).title, '另一个窗口改名');
+  assert.equal(ctx.store.getProblem(1).category, '分类');
+  t.mock.method(vscode.window, 'showInputBox', async () => {
+    other.removeProblem(1);
+    return '新名字';
+  });
+  await ctx.renameProblem(1);
+  assert.equal(ctx.store.getProblem(1), null);
+});
+
+test('口胡历史迁入全局库，多窗口追加、删除和损坏保护', async (t) => {
+  const ctx = makeContext(t);
+  ctx.ext = { globalState: { get: () => [{ id: 'old' }], update: async () => {} } };
+  const a = new KouhuPanel(ctx);
+  const b = new KouhuPanel(ctx);
+  assert.deepEqual(a.history, [{ id: 'old' }]);
+  assert.deepEqual(readJson(a.historyFile), a.history);
+  await Promise.all([a.addHistory({ id: 'a' }), b.addHistory({ id: 'b' })]);
+  await a.handleMessage({ type: 'historyDelete', id: 'a' });
+  assert.deepEqual(b.history.map((item) => item.id), ['b', 'old']);
+  writeJson(a.historyFile, { broken: true });
+  await assert.rejects(b.addHistory({ id: 'c' }), /历史格式异常/);
+  assert.deepEqual(readJson(a.historyFile), { broken: true });
+});
+
+test('CPH 外部文件可编辑为 ATT 副本、备份后恢复跟随，运行使用刚更新的样例', async (t) => {
+  const ctx = makeContext(t);
+  const source = path.join(ctx.storageRoot, 'external.py');
+  fs.writeFileSync(source, 'print(42)');
+  const cache = workspace.cphCachePathFor(source);
+  const original = { name: 'CPH', tests: [{ input: '1', output: '2', id: 90 }], customCheckerPath: 'external' };
+  writeJson(cache, original);
+  writeJson(path.join(ctx.storageRoot, 'external.json'), { title: '别的配置文件' });
+  ctx.currentTarget = ctx.resolveTarget(vscode.Uri.file(source));
+  assert.equal(ctx.buildTestsViewState().cphSource, 'linked');
+  ctx.saveTargetTests([{ input: 'ATT', output: '7' }]);
+  assert.equal(ctx.buildTestsViewState().cphSource, 'override');
+  assert.deepEqual(readJson(cache), original);
+  await ctx.followCphTests();
+  assert.equal(ctx.currentTarget.tests[0].input, 'ATT');
+  t.mock.method(vscode.window, 'showWarningMessage', async () => '备份并跟随');
+  await ctx.handleTestsViewMessage({ type: 'followCph', key: ctx.currentTarget.key });
+  const backups = path.join(ctx.storageRoot, 'standalone', 'backups');
+  assert.equal(readJson(path.join(backups, fs.readdirSync(backups)[0])).tests[0].input, 'ATT');
+  assert.equal(ctx.buildTestsViewState().cphSource, 'linked');
+  assert.equal(ctx.currentTarget.tests[0].input, '1');
+  const updated = { ...original, tests: [{ input: '3', output: '42', id: 91 }] };
+  writeJson(cache, updated);
+  const judge = require('../src/core/judge');
+  const run = t.mock.method(judge, 'runTests', async () => ({ verdict: 'AC', cases: [] }));
+  await ctx.runTests();
+  assert.deepEqual(run.mock.calls[0].arguments[0].tests, [{ input: '3', output: '42' }]);
+  ctx.saveTargetTests([]);
+  assert.deepEqual(readJson(cache), updated);
+  assert.equal(ctx.resolveTarget(vscode.Uri.file(source)).tests.length, 0);
+});
+
+test('CPH 在侧栏编辑期间更改样例，旧编辑留副本，单测不能跑错序号', async (t) => {
+  const ctx = makeContext(t);
+  const file = path.join(ctx.storageRoot, 'external.cpp');
+  const cache = workspace.cphCachePathFor(file);
+  writeJson(cache, { tests: [{ input: '1' }] });
+  ctx.currentTarget = ctx.resolveTarget(vscode.Uri.file(file));
+  writeJson(cache, { tests: [{ input: '2' }] });
+  assert.throws(() => ctx.saveTargetTests([{ input: '3' }]), /另一个窗口/);
+  assert.equal(fs.existsSync(ctx.currentTarget.testsPath), false);
+  await ctx.runTests({ singleIndex: 0 });
+  assert.equal(ctx.lastResult, null);
+  assert.equal(ctx.currentTarget.tests[0].input, '2');
+  assert.match(messages.at(-1), /重新选择/);
+});
+
+test('比赛入口保留 Gym、团队赛与平台参数，归档沿用改名后的题单，关自动打开不弹选择框', async (t) => {
+  const ctx = makeContext(t);
+  settings.set('crawl.openAfterCrawl', false);
+  settings.set('crawl.createListFolder', false);
+  ctx.cookieForOj = async (id) => id + '-fixture';
+  ctx.crawlTranslateOptions = async () => null;
+  const picker = t.mock.method(vscode.window, 'showQuickPick');
+  const list = { problems: [{ title: 'B', source_url: 'https://codeforces.com/gym/123/problem/B' }], total: 2 };
+  const cf = t.mock.method(engine.codeforces, 'crawlCodeforcesContest', async () => list);
+  ctx.store.ensureList({ key: 'cf:gym:123', name: '自己改过的名称', folder: 'MyContest' });
+  await ctx.crawl('https://codeforces.com/gym/123');
+  assert.match(messages.at(-1), /部分题面未能获取/);
+  assert.equal(ctx.store.findBySourceUrl(list.problems[0].source_url).listFolder, 'MyContest');
+  assert.equal(ctx.store.getList('cf:gym:123').name, '自己改过的名称');
+  assert.equal(cf.mock.calls[0].arguments[1].gym, true);
+  await ctx.crawl('https://codeforces.com/group/aB9/contest/456');
+  assert.equal(cf.mock.calls[1].arguments[1].groupId, 'aB9');
+  assert.equal(cf.mock.calls[1].arguments[1].cookie, 'codeforces-fixture');
+  assert.equal(ctx.store.getList('cf:group:aB9:456').url, 'https://codeforces.com/group/aB9/contest/456');
+  const at = t.mock.method(engine.ojCrawlers, 'crawlAtCoderContest', async () => list);
+  const qoj = t.mock.method(engine.ojCrawlers, 'crawlQojContest', async () => list);
+  await ctx.crawl('at:abc402');
+  await ctx.crawl('qojc:456');
+  assert.deepEqual(at.mock.calls[0].arguments, ['abc402', { cookie: 'atcoder-fixture' }]);
+  assert.deepEqual(qoj.mock.calls[0].arguments, ['456', { cookie: 'qoj-fixture' }]);
+  assert.equal(picker.mock.callCount(), 0);
+  const shared = ctx.store.findBySourceUrl(list.problems[0].source_url);
+  assert.equal(shared.listKey, 'cf:gym:123');
+  assert.ok(shared.collections.includes('cf:group:aB9:456'));
+  assert.equal(shared.collections.length, 3);
+});

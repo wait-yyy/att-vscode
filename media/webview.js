@@ -3,7 +3,7 @@
   'use strict';
 
   const vscode = acquireVsCodeApi();
-  const post = (message) => vscode.postMessage(message);
+  const post = (message) => vscode.postMessage({ ...message, key: S?.key });
 
   // 线性图标（内联 SVG，跟随主题文字色）
   const ICON_PATHS = {
@@ -87,10 +87,6 @@
 
   // ===== 头部 =====
 
-  function isCphUrl(url) {
-    return /codeforces\.(?:com|ru)\/(?:contest|gym)\/\d+\/problem\//i.test(String(url || ''));
-  }
-
   function canAutoSubmit() {
     if (S && typeof S.autoSubmit === 'boolean') return S.autoSubmit;
     return /codeforces\.(?:com|ru)|luogu\.|atcoder\.jp|nowcoder\.com|qoj\.ac|hdu\.edu\.cn/i.test(String((S && S.sourceUrl) || ''));
@@ -109,7 +105,7 @@
     const sourceUrl = String(S.sourceUrl || '');
     const hasUrl = !!sourceUrl;
     const auto = canAutoSubmit();
-    const isCph = isCphUrl(sourceUrl);
+    const isCph = S.canCphSubmit;
     const ojName = S.ojLabel || 'OJ';
     const canRun = tests.length > 0;
 
@@ -499,7 +495,7 @@
           </div>
           <div class="ai-row">
             <button class="btn small" data-ai="editorial" title="题意 / 关键观察 / 算法 / 正确性 / 复杂度 / 易错点 / 参考代码">${icon('book', 13)}AI 题解</button>
-            <button class="btn small" data-ai="generateTests" title="让 AI 追加 5 组可核对的测试到「测试」标签页">${icon('flask', 13)}AI 造测试数据</button>
+            <button class="btn small" data-ai="generateTests" title="让 AI 追加 5 组可核对的测试到侧边栏「测试」">${icon('flask', 13)}AI 造测试数据</button>
             <button class="btn small" data-ai="translate" title="把题面翻译为简体中文并写回题目">${icon('globe', 13)}AI 翻译题面</button>
           </div>
         </section>
@@ -564,11 +560,7 @@
     const s = (S && S.stats) || { solved: 0, total: 0, todayRuns: 0, streakDays: 0 };
     const comp = (S && S.companion) || { running: false, port: 27121, error: '' };
     const compClass = comp.running ? 'ok' : comp.error ? 'bad' : 'muted';
-    const compText = comp.running
-      ? `运行中 · http://127.0.0.1:${comp.port}/`
-      : comp.error
-        ? `启动失败（端口 ${comp.port}）：${comp.error}`
-        : '未启动（可在设置 att.companion.enabled 中开启）';
+    const compText = comp.status || '未启动';
 
     $('empty').innerHTML = `
       <div class="hero">

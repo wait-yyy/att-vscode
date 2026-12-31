@@ -2,7 +2,7 @@
 
 // 本地数据层：用户自己的题库（Companion / 爬取 / 导入）与做题记录。纯 Node，不依赖 vscode，可单测。
 //
-// 存储目录（扩展里默认是工作区下的 .att/，无工作区时用全局存储）：
+// 全局数据目录（默认 ~/.att/，与当前工作区无关）：
 //   problems.json        我的题目
 //   progress.json        做题记录（全部样例通过即记一次通过）
 //   work/<id>_<slug>/    每道题的工作目录（main.cpp / problem.json / tests.json / statement.md / .cph 缓存）
@@ -16,17 +16,94 @@ const MAX_RUNS = 500;
 
 function readJson(file, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback;
+    throw new Error(`无法读取 ${file}，已保留原文件。请先备份并修复：${error.message}`);
   }
 }
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    if (error.code !== 'EEXIST') {
+      try { fs.unlinkSync(tmp); } catch { /* 未写入临时文件 */ }
+    }
+    throw error;
+  }
+}
+
+// VS Code 的各窗口有独立进程。锁仅覆盖同步的读-改-写，不跨网络、UI 或 await。
+const heldLocks = new Set();
+function withLibraryLock(root, operation) {
+  const file = path.join(path.resolve(root), '.write.lock');
+  if (heldLocks.has(file)) return operation();
+  fs.mkdirSync(root, { recursive: true });
+  let fd;
+  const deadline = Date.now() + 400;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(file, 'wx');
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) throw new Error(`题库正在写入，请稍后重试。若所有窗口已关闭仍有残留锁，请检查 ${file}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  heldLocks.add(file);
+  try {
+    fs.writeFileSync(fd, String(process.pid));
+    return operation();
+  } finally {
+    heldLocks.delete(file);
+    fs.closeSync(fd);
+    fs.unlinkSync(file);
+  }
+}
+
+function revision(file) {
+  const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat ? `${stat.ino}:${stat.size}:${stat.mtimeNs}` : '';
+}
+
+// 允许用户显式选用链接作为库根，库内部不能通过目录联接把写入重定向到其他位置。
+function checkedLibraryPath(root, target) {
+  const rel = path.relative(root, target);
+  if (!rel || path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) {
+    throw new Error(`路径不在题库内：${target}`);
+  }
+  let current = root;
+  for (const segment of rel.split(path.sep)) {
+    current = path.join(current, segment);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) break;
+    if (stat.isSymbolicLink()) throw new Error(`题库路径含符号链接或目录联接，已停止写入：${current}`);
+  }
+  return target;
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validProgress(value) {
+  return ['problems', 'activity', 'migrations'].every((key) =>
+    value[key] === undefined || (isRecord(value[key]) && Object.values(value[key]).every(isRecord)))
+    && (value.runs === undefined || (Array.isArray(value.runs) && value.runs.every(isRecord)));
+}
+
+function validProblems(value) {
+  const ids = new Set();
+  for (const item of value) {
+    const id = Number(item?.id);
+    if (!isPositiveId(id) || ids.has(id)) return false;
+    ids.add(id);
+  }
+  return true;
 }
 
 function todayKey(date = new Date()) {
@@ -34,6 +111,12 @@ function todayKey(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function listFolder(value, key) {
+  const name = String(value || '').trim();
+  if (!name || name === '.' || name === '..' || /[\\/:*?"<>|]/.test(name)) return listFolderForKey(key);
+  return name;
 }
 
 function isPositiveId(value) {
@@ -79,7 +162,7 @@ function cleanProblem(problem) {
     memory_limit: Number(raw.memory_limit) > 0 ? Math.round(Number(raw.memory_limit)) : 256,
     tests: cleanTests(raw.tests),
   };
-  if (raw.source_url) record.source_url = String(raw.source_url);
+  if (raw.source_url) record.source_url = String(raw.source_url).trim();
   if (raw.source) record.source = String(raw.source);
   for (const key of ['listKey', 'listName', 'listKind', 'listUrl', 'listFolder', 'folderId']) {
     const value = String(raw[key] == null ? '' : raw[key]).trim();
@@ -135,17 +218,68 @@ class Store {
   /**
    * @param {{ root: string }} options
    */
-  constructor({ root }) {
+  constructor({ root, onReadError }) {
+    this.onReadError = onReadError;
     this.root = path.resolve(root);
     this.userFile = path.join(this.root, 'problems.json');
     this.progressFile = path.join(this.root, 'progress.json');
     this.listsFile = path.join(this.root, 'lists.json');
     this.foldersFile = path.join(this.root, 'folders.json');
     this.workRoot = path.join(this.root, 'work');
-    this._problems = null;
-    this._progress = null;
-    this._lists = null;
-    this._folders = null;
+    this._revisions = new Map();
+    this.invalidate();
+  }
+
+  _read(file, fallback, validate) {
+    const stamp = revision(file);
+    this._revisions.set(file, stamp);
+    try {
+      const value = readJson(checkedLibraryPath(this.root, file), fallback);
+      const badShape = Array.isArray(fallback) ? !Array.isArray(value) : !isRecord(value);
+      if (stamp && (badShape || (validate && !validate(value)))) {
+        throw new Error(`题库格式错误：${file}，请备份后修复，原文件已保留。`);
+      }
+      return value;
+    } catch (error) {
+      this._readErrors.set(file, error);
+      if (!this.onReadError) throw error;
+      this.onReadError(error);
+      return fallback;
+    }
+  }
+
+  _write(file, value) {
+    return withLibraryLock(this.root, () => {
+      if (this._readErrors.has(file)) throw this._readErrors.get(file);
+      if (this._revisions.has(file) && this._revisions.get(file) !== revision(file)) {
+        this.invalidate();
+        throw new Error('题库已在另一个窗口更新。请刷新后重试，未覆盖其他窗口的数据。');
+      }
+      writeJson(checkedLibraryPath(this.root, file), value);
+      this._revisions.set(file, revision(file));
+    });
+  }
+
+  refreshIfChanged() {
+    for (const [file, stamp] of this._revisions) {
+      if (revision(file) !== stamp) {
+        this.invalidate();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  transaction(operation) {
+    return withLibraryLock(this.root, () => {
+      this.refreshIfChanged();
+      try {
+        return operation();
+      } catch (error) {
+        this.invalidate();
+        throw error;
+      }
+    });
   }
 
   ensureRoot() {
@@ -154,17 +288,20 @@ class Store {
 
   // 外部改动（例如用户手动编辑 problems.json）后调用，丢弃内存缓存。
   invalidate() {
+    this._revisions.clear();
+    this._readErrors = new Map();
     this._problems = null;
     this._progress = null;
     this._lists = null;
     this._folders = null;
+    this._workIds = null;
   }
 
   // ===== 我的题目 =====
 
   problems() {
     if (this._problems) return this._problems;
-    const list = readJson(this.userFile, []);
+    const list = this._read(this.userFile, [], validProblems);
     this._problems = (Array.isArray(list) ? list : [])
       .filter((item) => item && isPositiveId(Number(item.id)))
       .map((item) => cleanProblem({ ...item, source: item.source || 'user' }));
@@ -172,10 +309,11 @@ class Store {
   }
 
   saveProblems(list) {
-    this._problems = (Array.isArray(list) ? list : []).map(cleanProblem);
-    this.ensureRoot();
-    writeJson(this.userFile, this._problems);
-    return this._problems;
+    if (!Array.isArray(list) || !validProblems(list)) throw new Error('题目编号无效或重复，原题库已保留。');
+    const cleaned = (Array.isArray(list) ? list : []).map(cleanProblem);
+    this._write(this.userFile, cleaned);
+    this._problems = cleaned;
+    return cleaned;
   }
 
   getProblem(id) {
@@ -192,51 +330,113 @@ class Store {
 
   nextProblemId() {
     let max = 0;
-    for (const problem of this.problems()) max = Math.max(max, problem.id);
-    return max + 1;
+    const ids = this.reservedProblemIds();
+    for (const problem of this.problems()) {
+      ids.add(problem.id);
+      if (problem.id < Number.MAX_SAFE_INTEGER) max = Math.max(max, problem.id);
+    }
+    let next = max + 1;
+    while (ids.has(next)) next = next === Number.MAX_SAFE_INTEGER ? 1 : next + 1;
+    return next;
   }
 
-  /**
-   * 新增或更新题目：按 id 优先匹配，其次按 source_url 匹配，否则分配新 id。
-   * @returns {{ problem: object, created: boolean }}
-   */
+  // 移除题目不会删除历史和代码。保留旧编号，避免无关新题继承旧代码或通过状态。
+  reservedProblemIds(workDirs) {
+    const progress = this.loadProgress();
+    if (this._readErrors.has(this.progressFile)) throw this._readErrors.get(this.progressFile);
+    this._workIds ??= new Set((workDirs || this.indexWorkDirs()).keys());
+    return new Set([...this._workIds, ...Object.keys(progress.problems).map(Number)]);
+  }
+
   upsertProblem(problem) {
-    const list = this.problems().slice();
-    const incoming = JSON.parse(JSON.stringify(problem || {}));
-    const incomingId = Number(incoming.id);
-    let index = -1;
+    return this.upsertProblems([problem])[0];
+  }
 
-    if (isPositiveId(incomingId)) index = list.findIndex((p) => p.id === incomingId);
-    if (index < 0 && incoming.source_url) index = list.findIndex((p) => p.source_url === incoming.source_url);
+  // 在等待选择框期间其他窗口可能已更新该题。加锁重读后只合并本次修改的字段。
+  updateProblem(id, changes) {
+    return this.transaction(() => {
+      const list = this.problems().slice();
+      const index = list.findIndex((item) => item.id === Number(id));
+      const problem = list[index];
+      if (!problem) throw new Error(`没有找到题目 #${id}，请刷新题库后重试。`);
+      const patch = typeof changes === 'function' ? changes(problem) : changes;
+      list[index] = cleanProblem({ ...problem, ...patch, id: problem.id });
+      this._write(this.userFile, list);
+      this._problems = list;
+      return list[index];
+    });
+  }
 
-    if (index < 0) {
-      if (!isPositiveId(incomingId)) incoming.id = this.nextProblemId();
-      const record = cleanProblem({ ...incoming, source: incoming.source || 'user', createdAt: incoming.createdAt || Date.now() });
-      list.push(record);
-      this.saveProblems(list);
-      return { problem: record, created: true };
-    }
-
-    const existing = list[index];
-    const merged = cleanProblem({ ...existing, ...incoming, id: existing.id, source: existing.source || incoming.source || 'user', createdAt: existing.createdAt || incoming.createdAt || Date.now() });
-    list[index] = merged;
-    this.saveProblems(list);
-    return { problem: merged, created: false };
+  // 同一个 URL 保持原编号。不同来源恰好使用相同编号时分配新号，不能串题或覆盖代码。
+  upsertProblems(problems, { matchById = true, fromCrawl = false } = {}) {
+    if (!problems.length) return [];
+    return this.transaction(() => {
+      const list = this.problems().slice();
+      const ids = new Map();
+      const urls = new Map();
+      let reserved;
+      let next = 1;
+      const indexRecord = (item, index) => {
+        ids.set(item.id, index);
+        if (item.source_url) urls.set(item.source_url, index);
+        if (item.id >= next && item.id < Number.MAX_SAFE_INTEGER) next = item.id + 1;
+      };
+      list.forEach(indexRecord);
+      const results = problems.map((raw) => {
+        const incoming = JSON.parse(JSON.stringify(raw || {}));
+        const id = Number(incoming.id);
+        const url = String(incoming.source_url || '').trim();
+        let index = url ? urls.get(url) : undefined;
+        if (matchById && index === undefined && ids.has(id)) {
+          const candidate = list[ids.get(id)];
+          if (!url || candidate.source_url === url) index = ids.get(id);
+        }
+        const existing = list[index];
+        if (existing && fromCrawl) {
+          // 一个 URL 可以出现在多份训练题单里。已有工作目录和主归属保持不变。
+          if (incoming.listKey && existing.listKey && existing.listKey !== incoming.listKey) {
+            incoming.collections = [...new Set([...(existing.collections || []), incoming.listKey])];
+            for (const key of ['listKey', 'listName', 'listFolder', 'listKind', 'listUrl']) delete incoming[key];
+          }
+          if (!incoming.tests?.length) delete incoming.tests;
+          if (existing.customTitle) delete incoming.title;
+        }
+        let assignedId = existing?.id || id;
+        if (!existing) reserved ??= this.reservedProblemIds();
+        if (!existing && (!isPositiveId(id) || ids.has(id) || reserved.has(id))) {
+          while (ids.has(next) || reserved.has(next)) next = next === Number.MAX_SAFE_INTEGER ? 1 : next + 1;
+          assignedId = next;
+        }
+        const record = cleanProblem({
+          ...existing, ...incoming, id: assignedId, source: existing?.source || incoming.source || 'user',
+          createdAt: existing?.createdAt || incoming.createdAt || Date.now(),
+        });
+        if (!existing) index = list.length;
+        list[index] = record;
+        indexRecord(record, index);
+        return { problem: record, created: !existing };
+      });
+      this._write(this.userFile, list);
+      this._problems = list;
+      return results;
+    });
   }
 
   removeProblem(id) {
-    const numeric = Number(id);
-    const list = this.problems().filter((p) => p.id !== numeric);
-    if (list.length === this.problems().length) return false;
-    this.saveProblems(list);
-    return true;
+    return this.transaction(() => {
+      const list = this.problems().filter((p) => p.id !== Number(id));
+      if (list.length === this.problems().length) return false;
+      this.saveProblems(list);
+      this._workIds = null;
+      return true;
+    });
   }
 
   // ===== 题单（比赛 / 训练 / 自定义题单） =====
 
   lists() {
     if (this._lists) return this._lists;
-    const raw = readJson(this.listsFile, []);
+    const raw = this._read(this.listsFile, []);
     const seen = new Set();
     this._lists = (Array.isArray(raw) ? raw : [])
       .filter((item) => item && typeof item === 'object' && String(item.key || '').trim())
@@ -248,7 +448,7 @@ class Store {
           kind: String(item.kind || 'list').trim() || 'list',
           site: String(item.site || '').trim(),
           url: String(item.url || '').trim(),
-          folder: String(item.folder || '').trim() || listFolderForKey(key),
+          folder: listFolder(item.folder, key),
           createdAt: Number(item.createdAt) > 0 ? Number(item.createdAt) : Date.now(),
         };
       })
@@ -261,9 +461,8 @@ class Store {
   }
 
   saveLists(list) {
+    this._write(this.listsFile, Array.isArray(list) ? list : []);
     this._lists = Array.isArray(list) ? list : [];
-    this.ensureRoot();
-    writeJson(this.listsFile, this._lists);
     return this._lists;
   }
 
@@ -292,7 +491,7 @@ class Store {
       kind: String((info && info.kind) || (existing && existing.kind) || 'list').trim() || 'list',
       site: String((info && info.site) || (existing && existing.site) || '').trim(),
       url: String((info && info.url) || (existing && existing.url) || '').trim(),
-      folder: String((info && info.folder) || (existing && existing.folder) || listFolderForKey(key)).trim() || listFolderForKey(key),
+      folder: listFolder(info?.folder || existing?.folder, key),
       createdAt: (existing && existing.createdAt) || Number(info && info.createdAt) || Date.now(),
     };
     if (index >= 0) list[index] = record;
@@ -315,28 +514,27 @@ class Store {
 
   /** 把题目额外保存到某个题单（若就是来源题单则不重复记录）。 */
   addProblemToCollection(problemId, listKey) {
-    const problem = this.getProblem(problemId);
     const key = String(listKey == null ? '' : listKey).trim();
-    if (!problem || !key) return null;
-    if (problem.listKey === key) return problem;
-    const collections = [...new Set([...(problem.collections || []), key])];
-    return this.upsertProblem({ ...problem, collections }).problem;
+    if (!key || !this.getProblem(problemId)) return null;
+    return this.updateProblem(problemId, (problem) => problem.listKey === key ? {} : {
+      collections: [...new Set([...(problem.collections || []), key])],
+    });
   }
 
   /** 把题目从某个额外题单中移出（不影响来源题单）。 */
   removeProblemFromCollection(problemId, listKey) {
-    const problem = this.getProblem(problemId);
     const key = String(listKey == null ? '' : listKey).trim();
-    if (!problem || !key) return null;
-    const collections = (problem.collections || []).filter((item) => item !== key);
-    return this.upsertProblem({ ...problem, collections }).problem;
+    if (!key || !this.getProblem(problemId)) return null;
+    return this.updateProblem(problemId, (problem) => ({
+      collections: (problem.collections || []).filter((item) => item !== key),
+    }));
   }
 
   // ===== 自定义文件夹（题库侧边栏「按文件夹」分组，可多级嵌套） =====
 
   folders() {
     if (this._folders) return this._folders;
-    const raw = readJson(this.foldersFile, []);
+    const raw = this._read(this.foldersFile, []);
     const list = [];
     const seen = new Set();
     for (const item of Array.isArray(raw) ? raw : []) {
@@ -377,8 +575,7 @@ class Store {
 
   saveFolders(list) {
     this._folders = null;
-    this.ensureRoot();
-    writeJson(this.foldersFile, Array.isArray(list) ? list : []);
+    this._write(this.foldersFile, Array.isArray(list) ? list : []);
     return this.folders();
   }
 
@@ -479,6 +676,10 @@ class Store {
 
   /** 删除文件夹及其所有子文件夹（题目回到未归档；磁盘上的代码目录保留）。 */
   removeFolder(id) {
+    return this.transaction(() => this._removeFolder(id));
+  }
+
+  _removeFolder(id) {
     const target = this.getFolder(id);
     if (!target) return null;
     const removed = new Set([target.id]);
@@ -492,7 +693,6 @@ class Store {
         }
       }
     }
-    this.saveFolders(this.folders().filter((folder) => !removed.has(folder.id)));
     let cleared = 0;
     const problems = this.problems().map((problem) => {
       if (problem.folderId && removed.has(problem.folderId)) {
@@ -502,6 +702,8 @@ class Store {
       }
       return problem;
     });
+    if (this._readErrors.has(this.userFile)) throw this._readErrors.get(this.userFile);
+    this.saveFolders(this.folders().filter((folder) => !removed.has(folder.id)));
     if (cleared) this.saveProblems(problems);
     return { removed: [...removed], cleared };
   }
@@ -533,7 +735,7 @@ class Store {
   /** 文件夹对应的磁盘目录（.att/work/<各层级目录名>）；无效 id 返回空字符串。 */
   folderDiskDir(id) {
     const segments = this.folderSegments(id);
-    return segments.length ? path.join(this.workRoot, ...segments) : '';
+    return segments.length ? checkedLibraryPath(this.root, path.join(this.workRoot, ...segments)) : '';
   }
 
   /** 文件夹的完整显示路径（网站来源 / 祖先名 / 自身名）。 */
@@ -559,11 +761,9 @@ class Store {
 
   /** 设置题目所属的自定义文件夹（folderId 为空或无效 = 移出到未归档）。 */
   setProblemFolder(problemId, folderId) {
-    const problem = this.getProblem(problemId);
-    if (!problem) return null;
+    if (!this.getProblem(problemId)) return null;
     const target = String(folderId == null ? '' : folderId).trim();
-    const valid = target && this.getFolder(target) ? target : '';
-    return this.upsertProblem({ ...problem, folderId: valid }).problem;
+    return this.updateProblem(problemId, () => ({ folderId: target && this.getFolder(target) ? target : '' }));
   }
 
   // ===== 工作目录 =====
@@ -576,60 +776,57 @@ class Store {
   workListFolder(problem) {
     const key = problem && problem.listKey ? String(problem.listKey).trim() : '';
     if (!key) return '';
-    return String((problem && problem.listFolder) || '').trim() || listFolderForKey(key);
+    return listFolder(problem.listFolder, key);
   }
 
   workDirFor(problem) {
+    if (!isPositiveId(Number(problem?.id))) throw new Error('题目编号无效，无法定位工作目录。');
     // 自定义文件夹优先：放入自定义文件夹后工作目录跟着移动到 .att/work/<文件夹路径>/ 下
     const folderSegments = problem && problem.folderId ? this.folderSegments(problem.folderId) : [];
-    if (folderSegments.length) return path.join(this.workRoot, ...folderSegments, this.workDirName(problem));
-    const folder = this.workListFolder(problem);
-    if (folder) return path.join(this.workRoot, folder, this.workDirName(problem));
-    return path.join(this.workRoot, this.workDirName(problem));
+    const parts = folderSegments.length ? folderSegments : [this.workListFolder(problem)];
+    return checkedLibraryPath(this.root, path.join(this.workRoot, ...parts, this.workDirName(problem)));
   }
 
-  findWorkDir(id) {
+  findWorkDir(id, { index, problem = this.getProblem(id) } = {}) {
     const numeric = Number(id);
     if (!isPositiveId(numeric)) return null;
-    const problem = this.getProblem(numeric);
     if (problem) {
       const exact = this.workDirFor(problem);
       if (fs.existsSync(exact)) return exact;
     }
-    const listDir = (dir) => {
-      try {
-        return fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return [];
-      }
-    };
-    const entries = listDir(this.workRoot);
-    const prefix = `${numeric}_`;
-    // 先找 .att/work/<题目目录>（未归入题单 / 文件夹）
-    const direct = entries.find((entry) => entry.isDirectory() && entry.name.startsWith(prefix));
-    if (direct) return path.join(this.workRoot, direct.name);
-    // 再广度优先遍历 .att/work 下的各层目录（题单文件夹、自定义文件夹的任意层级）
-    const queue = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => path.join(this.workRoot, entry.name));
-    let guard = 0;
-    while (queue.length && guard < 10000) {
-      const dir = queue.shift();
-      guard += 1;
-      const children = listDir(dir);
-      const hit = children.find((child) => child.isDirectory() && child.name.startsWith(prefix));
-      if (hit) return path.join(dir, hit.name);
-      for (const child of children) {
-        if (child.isDirectory() && !child.name.startsWith('.')) queue.push(path.join(dir, child.name));
+    return (index || this.indexWorkDirs(numeric)).get(numeric) || null;
+  }
+
+  // 批量迁移时一次广度优先索引，避免每道缺失工作目录的题都重复遍历整库。
+  indexWorkDirs(stopAt) {
+    const result = new Map();
+    if (!fs.existsSync(checkedLibraryPath(this.root, this.workRoot))) return result;
+    const queue = [this.workRoot];
+    for (let i = 0; i < queue.length; i++) {
+      for (const entry of fs.readdirSync(queue[i], { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const dir = path.join(queue[i], entry.name);
+        const id = Number(/^(\d+)_/.exec(entry.name)?.[1]);
+        // 名为“1_专项”的普通分类不能被当作 #1 的代码目录。
+        if (isPositiveId(id) && ['problem.json', 'tests.json', 'main.cpp', 'main.c', 'main.py', 'Main.java']
+          .some((file) => fs.existsSync(path.join(dir, file)))) {
+          if (!result.has(id)) result.set(id, dir);
+          if (id === stopAt) return result;
+        } else {
+          queue.push(dir);
+        }
       }
     }
-    return null;
+    return result;
   }
 
   // ===== 做题记录 =====
 
   loadProgress() {
     if (this._progress) return this._progress;
-    const raw = readJson(this.progressFile, null);
+    const raw = this._read(this.progressFile, null, validProgress);
     this._progress = {
+      ...(raw?.migrations ? { migrations: raw.migrations } : {}),
       problems: raw && typeof raw.problems === 'object' && raw.problems ? raw.problems : {},
       runs: Array.isArray(raw && raw.runs) ? raw.runs : [],
       activity: raw && typeof raw.activity === 'object' && raw.activity ? raw.activity : {},
@@ -638,15 +835,18 @@ class Store {
   }
 
   saveProgress(progress) {
+    this._write(this.progressFile, progress);
     this._progress = progress;
-    this.ensureRoot();
-    writeJson(this.progressFile, progress);
   }
 
   /**
    * 记录一次「运行全部测试」。全部通过（verdict === 'AC'）时标记该题为已通过。
    */
-  recordRun({ problemId, title, verdict, passed, total, timeMs, language }) {
+  recordRun(input) {
+    return this.transaction(() => this._recordRun(input));
+  }
+
+  _recordRun({ problemId, title, verdict, passed, total, timeMs, language }) {
     const progress = this.loadProgress();
     const at = new Date();
     const date = todayKey(at);
@@ -691,6 +891,10 @@ class Store {
 
   /** 记录题目最近打开时间（侧边栏「最近使用」排序使用）。 */
   recordOpened(id) {
+    return this.transaction(() => this._recordOpened(id));
+  }
+
+  _recordOpened(id) {
     const numeric = Number(id);
     if (!isPositiveId(numeric)) return;
     const progress = this.loadProgress();
@@ -737,6 +941,8 @@ module.exports = {
   Store,
   readJson,
   writeJson,
+  withLibraryLock,
+  checkedLibraryPath,
   todayKey,
   isPositiveId,
   slugify,
@@ -745,4 +951,5 @@ module.exports = {
   sourceGroupOf,
   computeStreak,
   MAX_TESTS,
+  MAX_RUNS,
 };

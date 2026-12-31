@@ -53,7 +53,7 @@ const SETTINGS_SCHEMA = [
         key: 'standalone.enabled',
         label: '独立文件模式：任意源文件（无题面）也能直接测试',
         type: 'boolean',
-        hint: '开启后打开任意 .cpp / .c / .py / .java 都会启用运行测试、仅编译与测试侧边栏；用例保存在同目录 <文件名>.att-tests.json。',
+        hint: '开启后打开任意 .cpp / .c / .py / .java 都会启用运行测试、仅编译与测试侧边栏；用例按源码绝对路径分开保存在全局目录 standalone/。',
       },
     ],
   },
@@ -111,12 +111,12 @@ const SETTINGS_SCHEMA = [
           ['java', 'Java'],
         ],
       },
-      { key: 'template.cppPath', label: 'C++ 模板文件', type: 'text', placeholder: '.att/templates/main.cpp', hint: '相对工作区根目录或绝对路径；留空使用内置 C++ 模板' },
+      { key: 'template.cppPath', label: 'C++ 模板文件', type: 'text', placeholder: '.att/templates/main.cpp', hint: '可用绝对路径或工作区相对路径，.att/templates/ 指向全局模板；留空使用内置 C++ 模板' },
       { key: 'template.cPath', label: 'C 模板文件', type: 'text', placeholder: '.att/templates/main.c', hint: '留空使用内置 C 模板' },
       { key: 'template.pythonPath', label: 'Python 模板文件', type: 'text', placeholder: '.att/templates/main.py', hint: '留空使用内置 Python 模板' },
       { key: 'template.javaPath', label: 'Java 模板文件', type: 'text', placeholder: '.att/templates/Main.java', hint: '留空使用内置 Java 模板' },
       { key: 'template.path', label: '通用模板文件（旧版兼容）', type: 'text', placeholder: '仅在对应语言未单独设置时生效', hint: '旧版单一模板路径；建议改用上面的分语言模板' },
-      { key: '__action:templates', label: '模板文件', type: 'action', action: 'att.template.manage', button: '创建 / 编辑模板文件…', hint: '选择语言后自动在 .att/templates 下生成（保留已有内容）并启用' },
+      { key: '__action:templates', label: '模板文件', type: 'action', action: 'att.template.manage', button: '创建 / 编辑模板文件…', hint: '选择语言后自动在全局数据目录的 templates/ 下生成（保留已有内容）并启用' },
       { key: '__action:templateReset', label: '恢复内置模板', type: 'action', action: 'att.template.reset', button: '恢复全部内置模板' },
     ],
   },
@@ -168,10 +168,13 @@ const SETTINGS_SCHEMA = [
   {
     id: 'companion',
     title: 'Companion 接收器',
-    desc: 'Competitive Companion / CPH 浏览器扩展通过本地端口把题目发送到 VS Code。',
+    desc: '检测到 VS Code 扩展 CPH 时，ATT 自动让出 27121 并只读 CPH 样例。自定义端口需在 Competitive Companion 的 Custom ports 追加，两个扩展可能同时收题。',
     fields: [
       { key: 'companion.enabled', label: '启动时自动开启 Companion 接收器', type: 'boolean' },
-      { key: 'companion.port', label: 'Companion 端口', type: 'number', min: 1024, max: 65535, step: 1, hint: '默认 27121（与 CPH 相同）' },
+      { key: 'companion.port', label: 'Companion 端口', type: 'number', min: 1024, max: 65535, step: 1, hint: '默认 27121。cph-submit 只轮询此端口' },
+      { key: '__action:companion', label: '当前接收器', type: 'action', action: 'att.companion', button: '查看状态与排障建议' },
+      { key: 'cph.writeCache', label: '在 ATT 工作目录生成 .prob 缓存', type: 'boolean', hint: '仅未检测到 CPH 时生效。不会覆盖外部文件或手动修改过的缓存' },
+      { key: 'editor.codeLens', label: '显示 ATT 源文件顶部操作按钮', type: 'boolean', hint: '关闭后仍可用命令、快捷键和侧边栏' },
       { key: 'companion.autoOpen', label: '收到题目后自动打开模板与题面', type: 'boolean' },
     ],
   },
@@ -230,7 +233,7 @@ const SETTINGS_SCHEMA = [
       { key: 'login.timeoutSec', label: '浏览器登录等待超时 (秒)', type: 'number', min: 30, max: 1800, step: 30, hint: '点「浏览器登录」后等待你在独立浏览器窗口完成登录的最长时间' },
       { key: 'login.browserPath', label: '浏览器路径（可选）', type: 'text', placeholder: '留空自动查找 Edge / Chrome / Chromium', hint: '浏览器自动登录使用的可执行文件路径；留空自动查找系统已安装的 Edge / Chrome / Chromium' },
       { key: 'login.useDefaultProfile', label: '复用日常浏览器登录态', type: 'boolean', hint: '开启后浏览器登录使用日常 Edge / Chrome 配置，直接沿用已登录的牛客等账号；若日常浏览器正在运行会提示先关闭，绝不强杀进程' },
-      { key: 'cphSubmit.languageId', label: 'CPH 提交语言 ID', type: 'number', min: 1, max: 200, step: 1, hint: '54 = GNU G++17 64-bit，89 = GNU G++20 64-bit' },
+      { key: 'cphSubmit.languageId', label: 'CPH 提交语言 ID', type: 'number', min: 1, max: 200, step: 1, hint: '默认按文件选择 C++ 54、C 43、Python 70、Java 87，显式设置覆盖所有语言' },
       { key: '__action:accounts', label: 'OJ 账号', type: 'action', action: 'att.accounts', button: '账号与登录管理', hint: '多账号本地保存并可选；支持「浏览器登录」自动获取 Cookie、账号密码登录与粘贴 Cookie' },
       { key: '__action:cookies', label: '登录状态', type: 'action', action: 'att.setCookies', button: '快速设置 / 查看 Cookie', hint: '也可从面板右上角菜单或侧边栏提交按钮直接触发登录' },
     ],
@@ -238,10 +241,12 @@ const SETTINGS_SCHEMA = [
   {
     id: 'misc',
     title: '状态栏与数据',
-    desc: '状态栏入口、做题目录与题库刷新。',
+    desc: '所有窗口共享同一题库。修改目录后请重载所有窗口；旧数据不会自动移动，可用下方迁移命令复制。',
     fields: [
       { key: 'statusBar.show', label: '在状态栏显示 ATT 入口', type: 'boolean' },
-      { key: '__action:workdir', label: '数据目录', type: 'action', action: 'att.openWorkDir', button: '打开做题目录（.att）' },
+      { key: 'storage.path', label: '全局数据目录', type: 'text', placeholder: '留空使用用户主目录下的 .att', hint: '仅接受绝对路径。更改后需重载窗口' },
+      { key: '__action:workdir', label: '当前目录', type: 'action', action: 'att.openWorkDir', button: '打开全局数据目录' },
+      { key: '__action:migrate', label: '合并旧题库', type: 'action', action: 'att.migrateLibrary', button: '选择旧项目或 .att 文件夹…' },
       { key: '__action:refresh', label: '刷新题库', type: 'action', action: 'att.refresh', button: '重新读取题库与做题记录' },
     ],
   },
@@ -286,6 +291,8 @@ const SETTING_DEFAULTS = {
   'crawl.translate': true,
   'crawl.useAI': true,
   'companion.enabled': true,
+  'cph.writeCache': true,
+  'editor.codeLens': true,
   'companion.port': 27121,
   'companion.autoOpen': true,
   'ai.provider': 'openai',
@@ -303,6 +310,7 @@ const SETTING_DEFAULTS = {
   'login.useDefaultProfile': false,
   'cphSubmit.languageId': 54,
   'statusBar.show': true,
+  'storage.path': '',
 };
 
 /**
@@ -311,11 +319,17 @@ const SETTING_DEFAULTS = {
  */
 function coerceSettingValue(field, raw) {
   if (!field || !field.key) return { ok: false, error: '未知设置项' };
+  if (field.key === 'storage.path' && String(raw || '').trim() && !require('node:path').isAbsolute(String(raw).trim())) {
+    return { ok: false, error: '全局数据目录需要绝对路径，留空使用默认位置' };
+  }
   switch (field.type) {
     case 'boolean':
       return { ok: true, value: raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on' };
     case 'number': {
       const n = Number(raw);
+      if (field.key === 'companion.port' && (!Number.isInteger(n) || n < field.min || n > field.max)) {
+        return { ok: false, error: 'Companion 端口需要是 1024 至 65535 的整数' };
+      }
       if (!Number.isFinite(n)) return { ok: false, error: `${field.label || field.key} 需要是数字` };
       const min = Number.isFinite(field.min) ? field.min : -Infinity;
       const max = Number.isFinite(field.max) ? field.max : Infinity;

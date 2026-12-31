@@ -12,9 +12,11 @@ let ctx = null;
 class AttCodeLensProvider {
   constructor(context) {
     this.ctx = context;
+    this.onDidChangeCodeLenses = context.lensesChanged.event;
   }
 
   provideCodeLenses(document) {
+    if (!config.cfg().get('editor.codeLens', true)) return [];
     const target = this.ctx.resolveTarget(document.uri);
     if (!target) return [];
     const top = new vscode.Range(0, 0, 0, 0);
@@ -40,7 +42,7 @@ class AttCodeLensProvider {
           title: `$(beaker) 管理测试 (${target.tests.length})`,
           tooltip: '在侧边栏「测试」视图添加用例（独立文件模式，无需题面）',
           command: 'att.tests.open',
-          arguments: [],
+          arguments: [uri],
         }),
       );
       return lenses;
@@ -50,20 +52,20 @@ class AttCodeLensProvider {
         title: '$(lightbulb) AI 提示',
         tooltip: '按级别给出提示（Ctrl+Alt+H）',
         command: 'att.ai.hint',
-        arguments: [],
+        arguments: [uri],
       }),
       new vscode.CodeLens(top, {
         title: '$(book) 题面与测试',
         tooltip: '打开 / 聚焦侧边题目面板',
         command: 'att.openPanel',
-        arguments: [],
+        arguments: [uri],
       }),
     );
     if (target.problem.source_url) {
       const ojCore = require('./core/oj');
       const ref = ojCore.parseProblemUrl(target.problem.source_url);
       const auto = !!(ref && ojCore.supportsAutoSubmit(ref.oj));
-      const isCph = /codeforces\.(?:com|ru)\/(?:contest|gym)\/\d+\/problem\//i.test(target.problem.source_url);
+      const isCph = ref?.oj === 'codeforces' && this.ctx.canCphSubmit();
       if (auto) {
         lenses.push(
           new vscode.CodeLens(top, {
@@ -118,7 +120,11 @@ function activate(extContext) {
   registerCommands(ctx);
 
   extContext.subscriptions.push(
-    vscode.languages.registerCodeLensProvider([{ language: 'cpp' }, { language: 'c' }, { language: 'python' }, { language: 'java' }], new AttCodeLensProvider(ctx)),
+    vscode.languages.registerCodeLensProvider(
+      ['cpp', 'c', 'python', 'java'].map((language) => ({ language, scheme: 'file' })),
+      new AttCodeLensProvider(ctx),
+    ),
+    vscode.extensions.onDidChange(() => ctx.handleExtensionChange()),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       if (editor) ctx.syncActive();
     }),
@@ -132,12 +138,13 @@ function activate(extContext) {
     }),
   );
 
+  ctx.library.start();
   ctx.refreshTree();
   ctx.syncActive();
   ctx.updateStatusBar();
   ctx.refreshAiStatus().catch(() => {});
 
-  if (config.companionSettings().enabled) ctx.startCompanion();
+  ctx.configureCompanion();
   ctx.log(`ATT 算法训练助手已激活；数据目录：${ctx.storageRoot}`);
 }
 

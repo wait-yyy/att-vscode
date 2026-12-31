@@ -127,9 +127,10 @@ function fetch(url, opts = {}, cookies = {}, redirectCount = 0) {
           return reject(new Error('Redirect URL is invalid'));
         }
         res.resume();
-        return resolve(fetch(nextUrl, opts, cookies, redirectCount + 1));
+        const sameOrigin = new URL(nextUrl).origin === target.origin;
+        return resolve(fetch(nextUrl, sameOrigin ? opts : { ...opts, headers: {} }, sameOrigin ? cookies : {}, redirectCount + 1));
       }
-      let data = '';
+      const chunks = [];
       let bytes = 0;
       res.on('data', (chunk) => {
         bytes += Buffer.byteLength(chunk);
@@ -141,10 +142,10 @@ function fetch(url, opts = {}, cookies = {}, redirectCount = 0) {
           reject(error);
           return;
         }
-        data += chunk;
+        chunks.push(chunk);
       });
       res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, data, headers: res.headers }));
+      res.on('end', () => resolve({ status: res.statusCode, data: Buffer.concat(chunks).toString('utf8'), headers: res.headers }));
     });
     req.on('error', reject);
     req.on('timeout', () => {
@@ -202,7 +203,8 @@ function fetchBuffer(url, opts = {}, cookies = {}, redirectCount = 0) {
               return finish(reject, new Error('Redirect URL is invalid'));
             }
             res.resume();
-            return fetchBuffer(nextUrl, opts, cookies, redirectCount + 1).then(
+            const sameOrigin = new URL(nextUrl).origin === target.origin;
+            return fetchBuffer(nextUrl, sameOrigin ? opts : { ...opts, headers: {} }, sameOrigin ? cookies : {}, redirectCount + 1).then(
               (value) => finish(resolve, value),
               (error) => finish(reject, error),
             );

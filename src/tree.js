@@ -129,7 +129,7 @@ class ProblemTreeProvider {
     const problem = node.problem;
     const solved = this.ctx.store.isSolved(problem.id);
     const item = new vscode.TreeItem(problem.title, vscode.TreeItemCollapsibleState.None);
-    item.id = `att-problem:${problem.id}`;
+    item.id = `att-problem:${node.groupId || 'root'}:${problem.id}`;
     const view = this.ctx.problemViewConfig();
     const category = String(problem.category || '').trim();
     const categoryPart = category ? `${category} · ` : '';
@@ -205,11 +205,11 @@ class ProblemTreeProvider {
       if (node.mode === 'folder') {
         // 自定义文件夹：先列子文件夹，再列直属题目
         const out = (node.children || []).map((group) => this.toGroupNode(group));
-        for (const problem of node.problems || []) out.push({ kind: 'problem', problem });
+        for (const problem of node.problems || []) out.push({ kind: 'problem', problem, groupId: node.id });
         return out;
       }
       if (Array.isArray(node.children)) return node.children.map((group) => this.toGroupNode(group));
-      return (node.problems || []).map((problem) => ({ kind: 'problem', problem }));
+      return (node.problems || []).map((problem) => ({ kind: 'problem', problem, groupId: node.id }));
     }
     return [];
   }

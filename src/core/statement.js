@@ -44,9 +44,10 @@ function normalizeOutput(text) {
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.replace(/[ \t]+$/, ''));
-  while (lines.length && lines[0] === '') lines.shift();
-  while (lines.length && lines[lines.length - 1] === '') lines.pop();
-  return lines.join('\n');
+  let first = 0, end = lines.length;
+  while (first < end && !lines[first]) first++;
+  while (end > first && !lines[end - 1]) end--;
+  return lines.slice(first, end).join('\n');
 }
 
 function truncate(text, max = 4000) {

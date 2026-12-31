@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { problemToMarkdown } = require('./statement');
 const { cphCachePayload, problemFromAdhocJson } = require('./companion');
-const { cleanTests, isPositiveId } = require('./store');
+const { cleanTests, checkedLibraryPath, writeJson: writeAtomicJson } = require('./store');
 
 const SOURCE_FILE_BY_LANGUAGE = {
   cpp: 'main.cpp',
@@ -65,7 +65,9 @@ function writeFileIfChanged(file, content) {
 }
 
 function writeJson(file, value) {
-  writeFileIfChanged(file, JSON.stringify(value, null, 2) + '\n');
+  const rendered = JSON.stringify(value, null, 2) + '\n';
+  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === rendered) return;
+  writeAtomicJson(file, value);
 }
 
 function cphCachePathFor(sourcePath) {
@@ -78,14 +80,28 @@ function cphPayloadFor(problem, sourcePath) {
   return payload;
 }
 
-// 样例自测/CPH 兼容：把当前题目的样例写成 .cph 缓存（CPH 与 cph-add-tool 的 cp.ps1 都能读）。
-function refreshCphCache(workDir, problem, sourcePath) {
-  if (!sourcePath || !Array.isArray(problem.tests) || !problem.tests.length) return false;
+// 仅更新 ATT 自己写入且内容未变的快照。CPH 可额外保存 checker、测试 id 等字段。
+function snapshotOf(payload) {
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+function refreshCphCache(workDir, problem, sourcePath, options = {}) {
+  if (!sourcePath || options.writeCphCache === false || !Array.isArray(problem.tests)) return false;
   try {
-    const target = cphCachePathFor(sourcePath);
-    writeJson(target, cphPayloadFor(problem, sourcePath));
+    const target = checkedLibraryPath(workDir, cphCachePathFor(sourcePath));
+    if (fs.existsSync(target)) {
+      const previous = readJsonFile(target);
+      if (!previous) return false;
+      const { attSnapshot, ...payload } = previous;
+      if (!attSnapshot || attSnapshot !== snapshotOf(payload)) return false;
+    } else if (!problem.tests.length) {
+      return false;
+    }
+    const payload = cphPayloadFor(problem, sourcePath);
+    writeJson(target, { ...payload, attSnapshot: snapshotOf(payload) });
     return true;
-  } catch {
+  } catch (error) {
+    options.onWarning?.(`写入 CPH 缓存失败：${error.message}`);
     return false;
   }
 }
@@ -109,21 +125,13 @@ function scaffoldWorkdir(workDir, problem, options = {}) {
   let createdSource = false;
   if (!fs.existsSync(sourcePath)) {
     const template = typeof options.templateText === 'string' && options.templateText.length ? options.templateText : DEFAULT_TEMPLATES[language];
-    fs.writeFileSync(sourcePath, template, 'utf8');
+    fs.writeFileSync(sourcePath, template, { encoding: 'utf8', flag: 'wx' });
     createdSource = true;
   }
 
-  writeFileIfChanged(problemPath, JSON.stringify(problem, null, 2) + '\n');
-  writeFileIfChanged(statementPath, problemToMarkdown(problem));
-
-  let createdTests = false;
-  const tests = cleanTests(problem.tests);
-  if (!fs.existsSync(testsPath)) {
-    writeJson(testsPath, { tests });
-    createdTests = true;
-  }
-
-  if (tests.length) refreshCphCache(workDir, { ...problem, tests }, sourcePath);
+  const createdTests = !fs.existsSync(testsPath);
+  // 先比较旧题面快照再刷新。否则重开会让 .prob 与用户编辑过的 tests.json 脱节。
+  updateWorkdir(workDir, problem, options);
 
   return {
     workDir,
@@ -140,7 +148,7 @@ function scaffoldWorkdir(workDir, problem, options = {}) {
 
 function readJsonFile(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return null;
   }
@@ -173,43 +181,59 @@ function saveWorkdirTests(workDir, tests) {
 /** 题目元数据更新后刷新工作目录（problem.json / statement.md；可选同步 tests.json 与 .cph 缓存）。 */
 function updateWorkdir(workDir, problem, options = {}) {
   if (!fs.existsSync(workDir)) return false;
-  const previous = readJsonFile(path.join(workDir, 'problem.json'));
-  writeJson(path.join(workDir, 'problem.json'), problem);
-  writeFileIfChanged(path.join(workDir, 'statement.md'), problemToMarkdown(problem));
-
-  let effectiveTests = null;
-  if (options.syncTests) {
+  const problemPath = path.join(workDir, 'problem.json');
+  const testsPath = path.join(workDir, 'tests.json');
+  const previous = readJsonFile(problemPath);
+  const record = readJsonFile(testsPath);
+  const hasTests = Array.isArray(record?.tests);
+  const unedited = hasTests && Array.isArray(previous?.tests)
+    && JSON.stringify(cleanTests(previous.tests)) === JSON.stringify(cleanTests(record.tests));
+  let effectiveTests = cleanTests(hasTests ? record.tests : problem.tests);
+  if (options.syncTests || unedited || !fs.existsSync(testsPath)) {
     effectiveTests = cleanTests(problem.tests);
-    writeJson(path.join(workDir, 'tests.json'), { tests: effectiveTests });
-  } else {
-    const record = readJsonFile(path.join(workDir, 'tests.json'));
-    effectiveTests = record && Array.isArray(record.tests) ? cleanTests(record.tests) : cleanTests(problem.tests);
-    // 用户没有改过 tests.json（与旧快照一致）时，跟随新题面同步样例。
-    if (previous && Array.isArray(previous.tests) && JSON.stringify(cleanTests(previous.tests)) === JSON.stringify(effectiveTests)) {
-      effectiveTests = cleanTests(problem.tests);
-      writeJson(path.join(workDir, 'tests.json'), { tests: effectiveTests });
-    }
+    writeJson(testsPath, { tests: effectiveTests });
   }
+  writeJson(problemPath, problem);
+  writeFileIfChanged(checkedLibraryPath(workDir, path.join(workDir, 'statement.md')), problemToMarkdown(problem));
 
   // 刷新 .cph 缓存（找到目录里的源文件）
   for (const file of Object.values(SOURCE_FILE_BY_LANGUAGE)) {
     const sourcePath = path.join(workDir, file);
     if (fs.existsSync(sourcePath)) {
-      refreshCphCache(workDir, { ...problem, tests: effectiveTests }, sourcePath);
+      refreshCphCache(workDir, { ...problem, tests: effectiveTests }, sourcePath, options);
     }
   }
   return true;
 }
 
-/**
- * 独立文件（无题面、无 json 的普通源文件）：读取同名 .att-tests.json 与同名 .md（如果存在）。
- * 用于「直接编辑文件不引用题面」模式，测试结果保存在同目录 `<文件名>.att-tests.json`。
- */
-function readPlainFile(filePath) {
+// 编辑器保留开始编辑时的版本，切回窗口时可识别其他窗口已写入的测试。
+function testsRevision(tests) {
+  return crypto.createHash('sha256').update(JSON.stringify(cleanTests(tests))).digest('hex').slice(0, 24);
+}
+
+function standaloneTestsPath(filePath, root) {
+  if (root) {
+    const absolute = path.resolve(filePath);
+    const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+    const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 24);
+    return path.join(root, 'standalone', `${path.basename(filePath).slice(0, 64)}-${hash}.json`);
+  }
+  const parsed = path.parse(filePath);
+  return path.join(parsed.dir, `${parsed.name}.att-tests.json`);
+}
+
+function standaloneRecord(filePath, root) {
+  const testsPath = standaloneTestsPath(filePath, root);
+  // 原先放在源码旁的覆盖文件仅读取，首次保存后以全局副本为准。
+  const legacy = standaloneTestsPath(filePath);
+  const record = readJsonFile(fs.existsSync(testsPath) ? testsPath : legacy);
+  return { record, testsPath };
+}
+
+function readPlainFile(filePath, { root } = {}) {
   const dir = path.dirname(filePath);
   const stem = path.basename(filePath).replace(/\.[^.]+$/, '');
-  const testsPath = path.join(dir, `${stem}.att-tests.json`);
-  const record = readJsonFile(testsPath);
+  const { testsPath, record } = standaloneRecord(filePath, root);
   const tests = record && Array.isArray(record.tests) ? cleanTests(record.tests) : [];
   let statementMarkdown = null;
   try {
@@ -220,6 +244,37 @@ function readPlainFile(filePath) {
   return { tests, testsPath, statementMarkdown };
 }
 
+function findCphRecord(filePath, cacheDir) {
+  const exact = cphCachePathFor(filePath);
+  const local = path.dirname(exact);
+  const names = [path.basename(exact)];
+  if (process.platform === 'win32' && /^[a-z]:/i.test(filePath)) {
+    // VS Code fsPath 和 Explorer 传入的盘符大小写可能不同，CPH 对原始字符串求哈希。
+    const letter = filePath[0];
+    const other = letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase();
+    names.push(path.basename(cphCachePathFor(other + filePath.slice(1))));
+  }
+  const read = (file) => {
+    const data = readJsonFile(file);
+    return Array.isArray(data?.tests) ? { file, data } : null;
+  };
+  // 集中存储时只按绝对路径精确匹配，不把其他项目的同名 main.cpp 当作本题。
+  for (const dir of new Set([cacheDir, local].filter(Boolean))) {
+    for (const name of names) {
+      const match = read(path.join(dir, name));
+      if (match) return match;
+    }
+  }
+  // 项目搬迁后仅在源文件旁查找；多个旧候选时不按时间猜测。
+  try {
+    const prefix = `.${path.basename(filePath)}_`;
+    const candidates = fs.readdirSync(local).filter((name) => name.startsWith(prefix) && name.endsWith('.prob'));
+    return candidates.length === 1 ? read(path.join(local, candidates[0])) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 独立文件（不在 .att/work 下）：读取同名 .json / .att-tests.json / .cph 缓存 / 同名 .md 题面。
  * 兼容 CPH 的 `.cph/.<文件名>_<md5>.prob` 与 cph-add-tool 的 `<题号>.json` 布局。
@@ -227,55 +282,24 @@ function readPlainFile(filePath) {
  * @param {string} filePath 源文件绝对路径
  * @returns {null | { kind: 'standalone', problem: object, tests: object[], testsPath: string, statementMarkdown: string|null, dataPath: string }}
  */
-function readStandalone(filePath) {
+function readStandalone(filePath, { cacheDir, root } = {}) {
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
   const stem = base.replace(/\.[^.]+$/, '');
-  const testsOverridePath = path.join(dir, `${stem}.att-tests.json`);
+  const { testsPath: testsOverridePath, record: override } = standaloneRecord(filePath, root);
   const jsonPath = path.join(dir, `${stem}.json`);
   const mdPath = path.join(dir, `${stem}.md`);
 
-  const candidates = [];
-  if (fs.existsSync(jsonPath)) candidates.push({ file: jsonPath, data: readJsonFile(jsonPath) });
-
-  if (!candidates.length || !candidates[0].data) {
-    const cphDir = path.join(dir, '.cph');
-    const exact = cphCachePathFor(filePath);
-    if (fs.existsSync(exact)) {
-      const data = readJsonFile(exact);
-      if (data) candidates.push({ file: exact, data });
-    } else if (fs.existsSync(cphDir)) {
-      const prefix = `.${base}_`;
-      const files = fs
-        .readdirSync(cphDir)
-        .filter((name) => name.startsWith(prefix) && name.endsWith('.prob'))
-        .map((name) => {
-          const full = path.join(cphDir, name);
-          let mtime = 0;
-          try {
-            mtime = fs.statSync(full).mtimeMs;
-          } catch {
-            /* ignore */
-          }
-          return { full, mtime };
-        })
-        .sort((a, b) => b.mtime - a.mtime);
-      for (const item of files) {
-        const data = readJsonFile(item.full);
-        if (data) {
-          candidates.push({ file: item.full, data });
-          break;
-        }
-      }
-    }
-  }
-
-  const primary = candidates.find((item) => item.data && (Array.isArray(item.data.tests) || item.data.title || item.data.name || item.data.url));
+  // 同名 JSON 也可能只是构建配置，不能阻断 CPH 识别。
+  const json = readJsonFile(jsonPath);
+  const localJson = { file: jsonPath, data: json };
+  const primary = Array.isArray(json?.tests) ? localJson : findCphRecord(filePath, cacheDir) ||
+    (json && (json.title || json.url || json.source_url || (json.name && json.group)) ? localJson : null);
   if (!primary) return null;
 
   const parsed = problemFromAdhocJson(primary.data, stem);
-  const override = readJsonFile(testsOverridePath);
-  const tests = override && Array.isArray(override.tests) ? cleanTests(override.tests) : cleanTests(parsed.tests);
+  const hasOverride = Array.isArray(override?.tests);
+  const tests = cleanTests(hasOverride ? override.tests : parsed.tests);
 
   let statementMarkdown = null;
   try {
@@ -306,15 +330,14 @@ function readStandalone(filePath) {
     testsPath: testsOverridePath,
     statementMarkdown,
     dataPath: primary.file,
+    cphSource: primary !== localJson ? (hasOverride ? 'override' : 'linked') : '',
   };
 }
 
-function saveStandaloneTests(filePath, tests) {
-  const dir = path.dirname(filePath);
-  const stem = path.basename(filePath).replace(/\.[^.]+$/, '');
-  const overridePath = path.join(dir, `${stem}.att-tests.json`);
+function saveStandaloneTests(filePath, tests, root) {
+  const overridePath = standaloneTestsPath(filePath, root);
   const list = cleanTests(tests);
-  writeJson(overridePath, { tests: list });
+  writeJson(overridePath, root ? { filePath: path.resolve(filePath), tests: list } : { tests: list });
   return { testsPath: overridePath, tests: list };
 }
 
@@ -332,4 +355,6 @@ module.exports = {
   readStandalone,
   readPlainFile,
   saveStandaloneTests,
+  standaloneTestsPath,
+  testsRevision,
 };

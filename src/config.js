@@ -10,6 +10,21 @@ const COOKIES_SECRET_KEY = 'att.submit.cookies';
 const ACCOUNTS_SECRET_KEY = 'att.submit.accounts';
 const ACTIVE_ACCOUNTS_SECRET_KEY = 'att.submit.activeAccounts';
 
+// 路径只在激活时读取一次，避免切换配置时把正在编辑的旧题写进新库。
+let activeRoot;
+function storageRoot() {
+  if (!activeRoot) {
+    const { libraryRoot } = require('./core/library');
+    try {
+      activeRoot = libraryRoot(cfg().inspect('storage.path')?.globalValue);
+    } catch (error) {
+      vscode.window.showErrorMessage(error.message + ' 当前窗口使用默认目录。');
+      activeRoot = libraryRoot();
+    }
+  }
+  return activeRoot;
+}
+
 function cfg() {
   return vscode.workspace.getConfiguration('att');
 }
@@ -42,6 +57,7 @@ function resolveTemplatePath(value) {
   const raw = String(value || '').trim();
   if (!raw) return null;
   if (path.isAbsolute(raw)) return raw;
+  if (/^\.att[\\/]templates[\\/]/i.test(raw)) return path.join(storageRoot(), raw.slice(5));
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
   if (!folder) return null;
   return path.join(folder.uri.fsPath, raw);
@@ -85,12 +101,23 @@ function templateInfo() {
   return out;
 }
 
+// 仅查询本扩展宿主可见的 CPH，不激活或改写其他扩展。
+function cphSettings() {
+  const installed = !!vscode.extensions.getExtension('DivyanshuAgrawal.competitive-programming-helper');
+  const location = String(vscode.workspace.getConfiguration('cph').get('general.saveLocation', '') || '').trim();
+  return {
+    installed,
+    cacheDir: path.isAbsolute(location) ? location : '',
+    writeCphCache: !installed && cfg().get('cph.writeCache', true) !== false,
+  };
+}
+
 function companionSettings() {
   const c = cfg();
   const port = Number(c.get('companion.port', 27121));
   return {
     enabled: c.get('companion.enabled', true) !== false,
-    port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 27121,
+    port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null,
     autoOpen: c.get('companion.autoOpen', true) !== false,
   };
 }
@@ -125,9 +152,12 @@ function problemsSettings() {
   };
 }
 
-function cphSubmitLanguageId() {
-  const value = Number(cfg().get('cphSubmit.languageId', 54));
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : 54;
+function cphSubmitLanguageId(language = 'cpp') {
+  const setting = cfg().inspect?.('cphSubmit.languageId');
+  const explicit = setting?.workspaceFolderValue ?? setting?.workspaceValue ?? setting?.globalValue;
+  const fallback = { cpp: 54, c: 43, python: 70, java: 87 }[language] || 54;
+  const value = Number(explicit);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
 
 function submitSettings() {
@@ -369,6 +399,7 @@ module.exports = {
   ACCOUNTS_SECRET_KEY,
   ACTIVE_ACCOUNTS_SECRET_KEY,
   cfg,
+  storageRoot,
   compilerSettings,
   templateLanguage,
   templateText,
@@ -377,6 +408,7 @@ module.exports = {
   TEMPLATE_PATH_KEYS,
   TEMPLATE_LABELS,
   companionSettings,
+  cphSettings,
   autoOpenPanel,
   panelSettings,
   standaloneSettings,

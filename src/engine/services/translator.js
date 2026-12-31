@@ -349,7 +349,7 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
       output_format: asText(problem?.output_format),
       constraints: asText(problem?.constraints),
     };
-    if (!source.title && !source.description) throw new Error('题目内容为空，无法翻译');
+    if (!Object.values(source).some((value) => value.trim())) throw new Error('题目内容为空，无法翻译');
 
     const prompt = `You are a professional translator for competitive programming problems. Translate the problem statement below into ${target}.
 
@@ -374,7 +374,7 @@ ${JSON.stringify(source, null, 2)}`;
       const value = parsed[key];
       translation[key] = typeof value === 'string' ? value : asText(value);
     }
-    if (!translation.title && !translation.description) throw new Error('模型返回的译文为空，请重试');
+    if (!Object.values(translation).some((value) => value.trim())) throw new Error('模型返回的译文为空，请重试');
     return { translation, model: config.model };
   }
 
@@ -478,19 +478,28 @@ ${input}`;
     if (!problems.length) return result;
 
     const localized = new Array(problems.length);
+    const errors = new Array(problems.length);
     let cursor = 0;
     let completed = 0;
     const worker = async () => {
       while (cursor < problems.length) {
         const index = cursor++;
-        localized[index] = await translateCrawledProblemToChinese(problems[index], options);
+        try {
+          localized[index] = await translateCrawledProblemToChinese(problems[index], options);
+        } catch (error) {
+          if (!isBatch) throw error;
+          localized[index] = problems[index];
+          errors[index] = error.message || String(error);
+        }
         completed++;
         if (onProgress) onProgress(completed, problems.length, localized[index]);
       }
     };
     // 批量爬取最多同时翻译两道题，兼顾速度与免费翻译服务稳定性。
     await Promise.all(Array.from({ length: Math.min(2, problems.length) }, worker));
-    return isBatch ? { ...result, problems: localized } : localized[0];
+    if (!isBatch) return localized[0];
+    const translationErrors = errors.filter(Boolean);
+    return { ...result, problems: localized, ...(translationErrors.length ? { translationErrors } : {}) };
   }
 
   function rememberPageTranslation(key, value) {

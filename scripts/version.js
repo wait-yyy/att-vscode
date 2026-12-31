@@ -66,7 +66,7 @@ function updateChangelog(text, version, date) {
     let insertAt = 0;
     while (insertAt < lines.length && !/^#\s+Changelog/i.test(lines[insertAt])) insertAt++;
     insertAt = Math.min(insertAt + 1, lines.length);
-    lines.splice(insertAt, 0, '', heading, '', '- ');
+    lines.splice(insertAt, 0, '', heading, '', '- 待补充本版变更');
   }
   return lines.join('\n');
 }

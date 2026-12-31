@@ -1,6 +1,6 @@
 'use strict';
 
-const { fetch, fetchJSON } = require('../utils/http-client');
+const { fetchJSON } = require('../utils/http-client');
 const { smartRequest } = require('../utils/http-request');
 const { parseCodeforcesProblemHtml } = require('../utils/codeforces-html');
 
@@ -93,7 +93,8 @@ async function fetchCodeforcesPage(contestId, problemIndex, options = {}) {
       typeof source.buildUrl === 'function' ? source.buildUrl(contestId, problemIndex) : String(source.url || '');
     if (!url) continue;
     try {
-      const response = await fetchImpl(url, { timeoutMs: source.timeoutMs, cookie: options.cookie || undefined });
+      const official = new URL(url).origin === CF_BASE;
+      const response = await fetchImpl(url, { timeoutMs: source.timeoutMs, cookie: official ? options.cookie || undefined : undefined });
       if (response.status !== 200) {
         lastError = new Error(`${source.name} 返回 HTTP ${response.status}`);
         continue;
@@ -129,9 +130,9 @@ function difficultyFromTags(tags) {
 function buildCodeforcesProblem(info, meta, page) {
   const contestId = String(info.contestId);
   const index = info.problemIndex;
-  const sourceUrl = `${CF_BASE}/contest/${contestId}/problem/${index}`;
+  const sourceUrl = info.sourceUrl || `${CF_BASE}/contest/${contestId}/problem/${index}`;
   const tags = Array.isArray(meta.tags) ? meta.tags : [];
-  const rating = Number.isFinite(Number(meta.rating)) ? Number(meta.rating) : null;
+  const rating = meta.rating != null && Number.isFinite(Number(meta.rating)) ? Number(meta.rating) : null;
   const difficulty = difficultyFromRating(rating) ?? difficultyFromTags(tags);
   const timeLimit = page?.timeLimit || 1000;
   const memoryLimit = page?.memoryLimit || 256;
@@ -186,18 +187,20 @@ async function crawlCodeforcesSingle(url, options = {}) {
   const info = extractCFProblem(url);
   if (!info) throw new Error('无法解析 Codeforces URL，格式如 https://codeforces.com/contest/1700/problem/A');
 
-  const problems = Array.isArray(options.problems)
+  const ref = require('../../core/oj').parseProblemUrl(url);
+  const scoped = ref?.oj === 'codeforces' && ['gym', 'group'].includes(ref.kind);
+  if (scoped) info.sourceUrl = ref.url;
+  // Gym 和团队赛没有可靠的公开元数据，直接解析官方页面，避免额外等待及误用其他题目的标题。
+  const problems = scoped ? [] : Array.isArray(options.problems)
     ? options.problems
-    : await loadAllProblems(options.fetchJsonImpl || fetchJSON).catch((error) => {
-        // 官方 API 偶发不可用（限流 / 网络）：不阻塞爬题，题目难度与标签缺省，题面仍从题目页抓取
-        if (Array.isArray(options.problems)) throw error;
-        return [];
-      });
+    : await loadAllProblems(options.fetchJsonImpl || fetchJSON).catch(() => []);
   const meta = problems.find(
     (problem) => problem.contestId === parseInt(info.contestId, 10) && problem.index === info.problemIndex,
   );
 
-  const page = await fetchCodeforcesPage(info.contestId, info.problemIndex, options);
+  const page = await fetchCodeforcesPage(info.contestId, info.problemIndex, scoped
+    ? { ...options, sources: [{ name: 'codeforces', url: ref.url, timeoutMs: 12000 }] }
+    : options);
   const fallbackMeta = {
     name: String((page && page.title) || `${info.contestId}${info.problemIndex}`).replace(/^[A-Z][0-9]?\.\s+/, ''),
     tags: [],
@@ -206,16 +209,44 @@ async function crawlCodeforcesSingle(url, options = {}) {
   return localizeProblemImages(buildCodeforcesProblem(info, meta || fallbackMeta, page), options);
 }
 
+async function scopedContestProblems(contestId, options) {
+  const group = options.groupId;
+  if (group != null && !/^[a-zA-Z0-9]+$/.test(group)) throw new Error('Codeforces 团队 ID 格式无效');
+  const path = group ? `/group/${group}/contest/${contestId}` : `/gym/${contestId}`;
+  const url = CF_BASE + path;
+  const response = await (options.fetchImpl || defaultFetchText)(url, { cookie: options.cookie, timeoutMs: 15000 });
+  if (response.status !== 200) throw new Error(`Codeforces 比赛页获取失败（HTTP ${response.status}），请检查登录和比赛权限`);
+  const indices = new Set();
+  for (const match of String(response.data || '').matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']+)["']/gi)) {
+    let link;
+    try {
+      link = new URL(match[1], url);
+    } catch {
+      continue;
+    }
+    const prefix = path + '/problem/';
+    if (link.origin !== CF_BASE || !link.pathname.startsWith(prefix)) continue;
+    const index = link.pathname.slice(prefix.length).replace(/\/$/, '');
+    if (/^[A-Za-z0-9]+$/.test(index)) indices.add(index);
+  }
+  if (!indices.size) throw new Error('未找到 Codeforces 比赛题目，请检查登录及报名权限，或逐题抓取原题链接');
+  return [...indices].map((index) => ({ index, url: url + '/problem/' + index }));
+}
+
 async function crawlCodeforcesContest(contestId, options = {}) {
   const normalizedContestId = String(contestId ?? '').trim();
   if (!/^\d{1,10}$/.test(normalizedContestId)) {
     throw new Error('Codeforces 比赛 ID 格式无效，请输入纯数字');
   }
   contestId = normalizedContestId;
-  const problems = Array.isArray(options.problems)
-    ? options.problems
-    : await loadAllProblems(options.fetchJsonImpl || fetchJSON);
-  const contestProblems = problems.filter((problem) => problem.contestId === parseInt(contestId, 10));
+  const scoped = options.gym || options.groupId != null;
+  let contestProblems;
+  if (scoped) {
+    contestProblems = await scopedContestProblems(contestId, options);
+  } else {
+    const problems = Array.isArray(options.problems) ? options.problems : await loadAllProblems(options.fetchJsonImpl || fetchJSON);
+    contestProblems = problems.filter((problem) => problem.contestId === parseInt(contestId, 10));
+  }
   if (contestProblems.length === 0) throw new Error(`比赛 ${contestId} 无题目数据`);
 
   const results = new Array(contestProblems.length).fill(null);
@@ -225,6 +256,10 @@ async function crawlCodeforcesContest(contestId, options = {}) {
       const position = cursor++;
       const meta = contestProblems[position];
       try {
+        if (scoped) {
+          results[position] = await crawlCodeforcesSingle(meta.url, options);
+          continue;
+        }
         const page = await fetchCodeforcesPage(contestId, meta.index, options);
         results[position] = await localizeProblemImages(
           buildCodeforcesProblem({ contestId, problemIndex: meta.index }, meta, page),
@@ -238,7 +273,8 @@ async function crawlCodeforcesContest(contestId, options = {}) {
   await Promise.all(Array.from({ length: Math.min(3, contestProblems.length) }, () => worker()));
   const collected = results.filter(Boolean);
   if (collected.length === 0) throw new Error(`比赛 ${contestId} 的题面均获取失败，请检查网络后重试`);
-  return { contestName: `Codeforces Contest ${contestId}`, problems: collected };
+  const kind = options.groupId ? '团队赛' : options.gym ? 'Gym' : 'Contest';
+  return { contestName: `Codeforces ${kind} ${contestId}`, problems: collected, total: contestProblems.length };
 }
 
 module.exports = {

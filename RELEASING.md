@@ -32,10 +32,10 @@
 
    ```bash
    git status
-   npm run verify        # 构建 + 84 项单元测试
+   npm run verify        # 构建并运行 test/*.test.js
    ```
 
-   界面有改动时，先执行 `node .temp/gen-ui-demo.js && node .temp/ui-smoke.js`（开发期冒烟，43 项断言，不进入 VSIX）。
+   执行 `npm run test:host`，再按 [验证清单](docs/VERIFICATION.md) 检查受影响的界面和 CPH 共存行为。发布前对解包的 VSIX 重复验证。
 
 2. **升版本号并整理 CHANGELOG**
 
@@ -49,13 +49,14 @@
 
    ```bash
    npm run verify
-   npm run package                    # 产出 att-vscode-X.Y.Z.vsix
+   npm run package                    # 生成并检查 algorithm-training-tool-X.Y.Z.vsix
+   npm run test:vsix                  # 解包后在隔离的 VS Code 中验证
    ```
 
    可选：本地安装验证后再提交
 
    ```bash
-   code --install-extension att-vscode-X.Y.Z.vsix --force
+   code --install-extension algorithm-training-tool-X.Y.Z.vsix --force
    ```
 
 4. **提交、打标签、推送**
@@ -70,7 +71,7 @@
 
 5. **GitHub Release 自动生成**
 
-   推送 `v*` 标签后，GitHub Actions 的 `release` job 会构建、测试、打包，通过 `softprops/action-gh-release` 创建对应版本的 Release，自动生成 Release Notes（按提交与 PR 归类），并上传 `att-vscode-X.Y.Z.vsix`。需要在仓库设置中确认 Actions 拥有 `contents: write` 权限（工作流已声明）。
+   推送 `v*` 标签后，GitHub Actions 的 `release` job 会构建、测试、打包，通过 `softprops/action-gh-release` 创建对应版本的 Release，自动生成 Release Notes（按提交与 PR 归类），并上传 `algorithm-training-tool-X.Y.Z.vsix`。需要在仓库设置中确认 Actions 拥有 `contents: write` 权限（工作流已声明）。
 
 6. **发布后检查**
 
@@ -89,7 +90,7 @@
 
 - `package.json` 的 `version` 是唯一版本源；`scripts/version.js` 负责同步 lock 文件与 CHANGELOG。
 - `src/context.js` 读取 `context.extension.packageJSON.version`，设置面板顶部显示的 `vX.Y.Z` 即来自打包时的 `package.json`。因此**先升版本再打包**。
-- `.vsix` 产物命名规则为 `att-vscode-<version>.vsix`（见 `scripts/package.js`），已被 `.gitignore` 忽略，不进入版本库，只作为 Release 附件分发。
+- `.vsix` 产物命名规则为 `algorithm-training-tool-<version>.vsix`（见 `scripts/package.js`），已被 `.gitignore` 忽略，不进入版本库，只作为 Release 附件分发。
 
 ## 6. 相关文件
 

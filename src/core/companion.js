@@ -58,6 +58,16 @@ function isPlaceholderDescription(problem) {
   return !text.trim() || text.startsWith(COMPANION_NOTE_PREFIX);
 }
 
+// 仅保留协议中的标记，供重建 .prob 使用。ATT 本地判题仍按标准输入输出运行。
+function companionMetadata(data) {
+  const fields = {};
+  const group = typeof data.group === 'string' ? data.group.trim() : '';
+  if (group) fields.companionGroup = group;
+  if (typeof data.interactive === 'boolean') fields.interactive = data.interactive;
+  if (data.testType === 'single' || data.testType === 'multiNumber') fields.testType = data.testType;
+  return fields;
+}
+
 const COMPANION_NOTE_PREFIX = '> 由 Competitive Companion 接收';
 
 function companionDescription(problem) {
@@ -66,7 +76,7 @@ function companionDescription(problem) {
   lines.push('');
   if (problem.source_url) lines.push(`原题链接：<${problem.source_url}>`);
   lines.push('');
-  lines.push('题面会在后台自动补全（支持 Codeforces / 洛谷，需联网）；若长时间未更新，可在面板点击「重新抓取题面」。');
+  lines.push('可识别的原题链接会在后台尝试补全题面（需联网）。若长时间未更新，可在面板点击「重新抓取题面」。');
   return lines.join('\n');
 }
 
@@ -87,7 +97,7 @@ function companionToProblem(data, existing = null) {
   const memoryLimit = clampInt(payload.memoryLimit, 64, 2048, (existing && existing.memory_limit) || 256);
 
   if (existing) {
-    const merged = { ...existing };
+    const merged = { ...existing, ...companionMetadata(payload) };
     merged.tests = tests.length ? tests : merged.tests || [];
     merged.time_limit = timeLimit;
     merged.memory_limit = memoryLimit;
@@ -95,7 +105,7 @@ function companionToProblem(data, existing = null) {
     if (!merged.source_url && url) merged.source_url = url;
     // 已有真实题面时保留；占位说明或为空则重新生成
     if (!merged.description || isPlaceholderDescription(existing)) {
-      merged.description = companionDescription({ ...merged, _group: group });
+      merged.description = companionDescription({ ...merged, _group: merged.companionGroup });
     }
     return merged;
   }
@@ -124,6 +134,7 @@ function companionToProblem(data, existing = null) {
     memory_limit: memoryLimit,
     source_url: url || undefined,
     source: 'companion',
+    ...companionMetadata(payload),
     tests,
   };
   problem.description = companionDescription({ ...problem, _group: group });
@@ -146,13 +157,14 @@ function cphCachePayload(problem, cppPath, md5) {
   const tests = normalizeTests(problem.tests);
   return {
     name: problem.title || 'problem',
-    group: (problem.tags || []).find((tag) => tag !== 'Companion' && !PLATFORM_LABELS[tag]) || '',
+    group: problem.companionGroup || (problem.tags || []).find((tag) =>
+      tag !== 'Companion' && tag !== '导入' && !Object.values(PLATFORM_LABELS).includes(tag)) || '',
     url: problem.source_url || '',
-    interactive: false,
+    interactive: problem.interactive === true,
     memoryLimit: Number(problem.memory_limit) || 256,
     timeLimit: Number(problem.time_limit) || 2000,
-    tests,
-    testType: 'single',
+    tests: tests.map((item, index) => ({ ...item, id: index + 1 })),
+    testType: problem.testType === 'multiNumber' ? 'multiNumber' : 'single',
     input: '',
     output: '',
     srcPath: cppPath,
@@ -219,7 +231,7 @@ function problemFromImport(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const base = problemFromAdhocJson(p, String(p.title || p.name || '导入题目'));
   const idNum = Number(p.id);
-  const tests = normalizeTests(p.tests).length ? normalizeTests(p.tests) : normalizeTests(p.samples);
+  const tests = base.tests.length ? base.tests : normalizeTests(p.samples);
   return {
     id: Number.isSafeInteger(idNum) && idNum > 0 ? idNum : undefined,
     title: base.title,
@@ -233,6 +245,7 @@ function problemFromImport(raw) {
     memory_limit: base.memory_limit,
     source_url: base.source_url,
     source: 'import',
+    ...companionMetadata(p),
     tests,
   };
 }

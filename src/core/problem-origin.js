@@ -331,6 +331,12 @@ function listInfoForPlan(plan, extra = {}) {
     folder: listFolderForKey(key),
   });
   switch (plan.target) {
+    case 'cf-group-contest': {
+      const { groupId, contestId } = plan;
+      if (!groupId || !contestId) return null;
+      return build(`cf:group:${groupId}:${contestId}`, 'contest', 'codeforces',
+        `https://codeforces.com/group/${groupId}/contest/${contestId}`, `Codeforces 团队 ${groupId} · ${contestId}`);
+    }
     case 'cf-contest': {
       const id = String(plan.contestId || '').trim();
       if (!id) return null;

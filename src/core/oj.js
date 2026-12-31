@@ -179,7 +179,7 @@ function parseCrawlInput(raw) {
       if (ref.oj === 'luogu') return { target: 'lg-single', pid: ref.pid };
     }
     // Codeforces 团队比赛页（整场）
-    if ((m = /codeforces\.(?:com|ru)\/group\/([^/?#\s]+)\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
+    if ((m = /codeforces\.(?:com|ru)\/group\/([A-Za-z0-9]+)\/contest\/(\d+)\/?(?:[?#].*)?$/i.exec(text))) {
       return { target: 'cf-group-contest', groupId: m[1], contestId: m[2] };
     }
     // Codeforces 比赛主页（整场）
@@ -224,8 +224,11 @@ function parseCrawlInput(raw) {
     const ref = parseProblemUrl(text);
     return { target: 'cf-single', url: ref ? ref.url : `https://${m[0]}` };
   }
-  if ((m = /codeforces\.(?:com|ru)\/(?:contest|gym)\/(\d+)/i.exec(text))) {
-    return { target: 'cf-contest', contestId: m[1] };
+  if ((m = /codeforces\.(?:com|ru)\/group\/([A-Za-z0-9]+)\/contest\/(\d+)/i.exec(text))) {
+    return { target: 'cf-group-contest', groupId: m[1], contestId: m[2] };
+  }
+  if ((m = /codeforces\.(?:com|ru)\/(contest|gym)\/(\d+)/i.exec(text))) {
+    return { target: 'cf-contest', contestId: m[2], ...(m[1].toLowerCase() === 'gym' ? { gym: true } : {}) };
   }
   if ((m = /luogu\.(?:com\.cn|com)\/problem\/([PU]?\d+)/i.exec(text))) {
     return { target: 'lg-single', pid: m[1].toUpperCase() };
@@ -309,6 +312,7 @@ function describeCrawlPlan(plan) {
   const map = {
     'cf-single': '正在抓取 Codeforces 题目…',
     'cf-contest': '正在抓取 Codeforces 整场比赛…',
+    'cf-group-contest': '正在抓取 Codeforces 团队比赛…',
     'lg-single': '正在抓取洛谷题目…',
     'lg-set': '正在抓取洛谷题单…',
     'atcoder-single': '正在抓取 AtCoder 题目…',
@@ -318,7 +322,6 @@ function describeCrawlPlan(plan) {
     'qoj-single': '正在抓取 QOJ 题目…',
     'qoj-contest': '正在抓取 QOJ 整场比赛…',
     'hdu-single': '正在抓取 HDU 题目…',
-    'cf-group-contest': '正在抓取 Codeforces 团队比赛…',
     'nc-contest': '正在抓取牛客比赛题目列表…',
     'vj-contest': '正在抓取 VJudge 比赛题目列表…',
     'hdu-volume': '正在抓取 HDU 题单…',

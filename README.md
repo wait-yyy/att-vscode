@@ -4,11 +4,21 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-当前版本 **v1.3.5**：在 VS Code 里做算法题的一站式工作台 —— **Competitive Companion 一键拉题 / 多 OJ 爬题（自动识别单题与题单，题单按文件夹归档） → 按网址三级分类（网站 › 比赛 / 题单 › 题目）与按题单 / 自定义分类 → 题目可保存到多个题单 → 侧边栏测试与无题面独立文件模式 → 本地编译运行对比 → 题面与代码可左右分屏 / 同标签组 → Cookie 自动提交（支持账号密码登录与多账号）或 cph-submit 提交 → AI 分级提示 / 找错 / 题解 / 翻译 / 造数据 → 独立口胡通道 → 分区设置面板与按语言自定义模板**。
+**2.0.0 工作版** 在同一台电脑的同一个扩展运行环境中共用一份题库。支持 Competitive Companion 拉题、多 OJ 抓取、题单归档、本地判题、在线提交、AI 助手和口胡生成。当前源码版本以 `package.json` 为准，已发布版本请查看 [Releases](https://github.com/wait-yyy/att-vscode/releases)。
+
+| 你想做什么 | 从这里开始 |
+| --- | --- |
+| 第一次跑样例 | [快速开始](#快速开始) · [无需联网的验证例子](docs/TROUBLESHOOTING.md#先用一组本地样例验证) |
+| 升级后找回题库、代码和做题进度 | [全局题库、迁移和恢复](docs/GLOBAL-LIBRARY.md) |
+| 已安装 CPH，担心端口、样例或提交冲突 | [选择收题方式](docs/CPH-PARITY.md) |
+| 编译失败、样例不一致、登录或 AI 出错 | [按现象排查](docs/TROUBLESHOOTING.md) |
+| 维护代码或复测修复 | [架构](docs/ARCHITECTURE.md) · [问题与验证清单](docs/VERIFICATION.md) |
+
+> **从 1.x 升级** 请先保留旧项目，在命令面板运行「ATT: 迁移旧题库到全局目录…」，选择项目或 `.att`。之后从 ATT 题库打开源码。下文的 `.att/` 表示用户主目录下的全局数据目录，也可以通过 `att.storage.path` 指向其他位置。
 
 本项目把两个已有项目融合为一个 VS Code 扩展：
 
-- **[cph-add-tool](https://gitcode.com/2403_86825600/cph-add-tool)**（优化版 Competitive Programming Helper）：保留了 CPH 的完整工作流与兼容性（Companion 协议、`.cph` 缓存、`cph-submit` 提交、测试点面板、CodeLens、快捷键等）。
+- **[cph-add-tool](https://gitcode.com/2403_86825600/cph-add-tool)** 提供了与 CPH 兼容的设计参考，包括 Companion 协议、`.cph` 缓存、测试点面板、CodeLens 和浏览器提交。
 - **[att-web](https://github.com/wait-yyy/att-web)**（本地算法训练软件）：迁移了判题引擎、Codeforces / 洛谷爬虫、AI 教练（提示 / 找错 / 题解 / 翻译 / 造数据）、口胡生成等能力。
 
 > 与 att-web 的区别：**不带内置题库，也不带 att-web 的本地离线判题 / 题库体系**。题库完全来自你自己的操作 —— Companion 推送、爬取 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 题目、导入 JSON 或打开任意独立的 `.cpp/.py` 文件。本地只做 CPH 式的「编译运行样例 / 自定义测试并对比输出」；提交既支持 Cookie 自动提交并查判题结果，也保留 cph-submit 与浏览器提交。
@@ -21,10 +31,10 @@
 
 | 方式 | 说明 |
 | --- | --- |
-| Competitive Companion | 与 CPH 相同的 HTTP 接收器，默认监听 `127.0.0.1:27121`，任意路径 `POST` 均可。在 Codeforces / 洛谷 / AtCoder 等题页点 Companion 的「+」即可入库并自动建好源文件与面板；Codeforces / 洛谷题还会在后台补全完整题面并翻译为中文。 |
+| Competitive Companion | 默认监听 `127.0.0.1:27121`。检测到 CPH 时 ATT 自动让出默认端口。用「ATT: Companion 接收器状态」确认当前接收方。收题后保存题目与样例，按设置打开源码，并尝试后台补全可识别的题面。 |
 | 爬取（多 OJ） | 命令「ATT: 爬取题目」，**自动识别是单题还是题单**，支持输入链接或简写。Codeforces：单题 `contest/2278/problem/A` 或 `problemset/problem/2278/A` 链接、整场 `contest/2278` / `gym/104000` 链接与简写 `2278` / `cf:2278`；洛谷：`P1000` / 题目链接 / 题单 `ps:123`（自动区分训练 `training` 与题单 `problemSet`）；AtCoder：`at:abc402` 整场、`at:abc401_a` 单题；牛客：`nc:16692` 单题、`ncc:5657` 比赛整场（自动抓取比赛名与全部题目）；QOJ：`qoj:9` 单题、`qojc:123` 比赛；HDU：`hdu:1000` 单题、`hdu:vol:1` / `hduvol:1` 题单 Vol（默认前 30 题）；VJudge：`vj:CodeForces-1A` 单题、`vjc:700000` 比赛（自动回源原站抓取题面与样例）。 |
-| 导入 JSON | 命令「ATT: 导入题目 JSON」，兼容 att-web 导出格式与精简格式（`title/name`、`description`、`tests`/`samples`、`timeLimitMs/timeLimit`、`memoryLimitMb/memoryLimit` 等）。 |
-| 打开任意独立文件 | 直接打开任意 `.cpp` / `.c` / `.py` / `.java` 文件即可作为**独立文件**直接写代码与测试：有同目录 `.cph` / `<文件名>.json` 时按题目读取；没有题面和题目 JSON 时也支持（独立文件模式，测试保存在 `<文件名>.att-tests.json`，同名 `.md` 会作为题面显示）。 |
+| 导入 JSON | 命令「ATT: 导入题目 JSON」，兼容 att-web 导出格式与精简格式（`title/name`、`description`、`tests`/`samples`、`timeLimitMs/timeLimit`、`memoryLimitMb/memoryLimit` 等）。同 URL 更新原记录，无链接的同号题另分配编号。 |
+| 打开任意独立文件 | 支持 `.cpp` / `.cc` / `.cxx` / `.c++` / `.c` / `.py` / `.java`。可读取 `.cph`、同名 `.json` 或 `.md`，编辑后的测试单独存入全局 `standalone/`。 |
 
 侧边栏「ATT 算法训练 → 题库」可自由选择分类方式（`att.problems.groupBy`）：**默认按网站来源分类**（`origin`：**网站 › 比赛 / 题单 › 题目** 三级树，直接由题目网址前缀推导；牛客 / 洛谷 / Codeforces / AtCoder / QOJ / HDU / VJudge 等来源节点配有原站图标）、按来源平台（`source`：只按平台平铺）、按题单（`list`：来源比赛 / 训练题单 / 自定义题单，一道题可同时出现在多个题单）、按自定义文件夹（`folder`：多级文件夹树，可新建 / 拖拽 / 重命名，同步 `.att/work` 目录）、按自定义分类、按完成状态（未通过 / 已通过）、按难度、按算法标签分组，或按排序平铺；排序支持最近使用 / 添加优先（默认）、编号、标题、难度、测试数量，可隐藏已通过题目。题库标题栏新增分类按钮（`att.problems.view`）可快速切换；右键任意题目「设置分类…」可归入自定义分类（如「DP 专项」「补题」），右键「保存到题单…」可把题目保存到其他题单（也可新建题单）。显示难度、测试数量与是否已通过；内置「随机一题（优先未通过）」。也可对任意已有题目运行「ATT: 重新抓取当前题面」刷新题面与样例。
 
@@ -33,19 +43,19 @@
 - **在最外层新建文件夹**：右键任意节点 →「新建顶层文件夹…」（`att.newRootFolder`），或点题库标题栏「新建文件夹」按钮（`att.newFolder`，始终建在最外层，不会因选中了某个来源而跑到它下面），显示在树的最外层；磁盘目录为 `.att/work/<文件夹名>/`。文件夹节点右键「新建子文件夹」（`att.newSubfolder`）可建多级子文件夹。
 - **存题目**：直接把侧边栏里的题目（支持多选）拖到文件夹上即可归入，也支持右键题目「移动到文件夹…」（批量、可现场新建文件夹或移出）；放进文件夹的题目只显示在文件夹中，不再重复出现在网站 / 比赛下（拖回网站来源节点或「未归档」可移出）。文件夹也可拖到另一个文件夹上调整层级（防环、防重名）。大分组计数包含其来源下文件夹里的题目。
 - **重命名比赛 / 题单编号**：右键「牛客比赛 145137」这类比赛节点（或悬停点行内铅笔图标）→「重命名比赛 / 题单…」改成好记的名字（如「牛客周赛 Round 100」），新名字写入 `.att/lists.json` 并在网站来源树 / 题单视图 / 悬停提示中生效，同时把 `.att/work/<旧题单文件夹>` 及其中的题目工作目录一并改成新名字。由题目网址自动推导出、尚未登记的比赛也可以直接重命名。
-- **各层级重命名并同步磁盘**：自定义文件夹（含各级子文件夹）、题目、比赛 / 题单都支持右键菜单或行内铅笔图标重命名，同步改名 `.att/work` 磁盘目录、`<id>_<slug>` 工作目录 / 题单文件夹，并重建受影响的 `.cph` 缓存；题目重命名同时更新题目面板与题面文件。删除文件夹只清理整理结构（子文件夹一并移除、题目回到原来源 / 未归档，空磁盘目录清理、代码文件保留）；「打开文件夹」可直达对应磁盘目录。
+- **各层级重命名并同步磁盘**：自定义文件夹（含各级子文件夹）、题目、比赛 / 题单都支持右键菜单或行内铅笔图标重命名，同步改名 `.att/work` 磁盘目录、`<id>_<slug>` 工作目录 / 题单文件夹，并按缓存设置为新路径生成 ATT 兼容缓存；题目重命名同时更新题目面板与题面文件。删除文件夹只清理整理结构（子文件夹一并移除、题目回到原来源 / 未归档，空磁盘目录清理、代码文件保留）；「打开文件夹」可直达对应磁盘目录。
 - 「按自定义文件夹分组」（`folder`）仍保留为独立视图，可一次查看全部文件夹与「未归档」。文件夹记录保存在 `.att/folders.json`。
 
 **单题 / 题单自动识别与题单归档**：
 
-- 输入的链接或简写会自动判断是单题还是整场题单（`parseCrawlInput` / `isListPlan`），题单支持 Codeforces 比赛与 gym、洛谷训练 / 题单、AtCoder 比赛、牛客比赛、QOJ 比赛、HDU Vol、VJudge 比赛。
-- 题单爬取完成后登记到 `.att/lists.json`，每道题写入来源题单字段（`listKey / listName / listKind / listUrl / listFolder`），工作目录自动放在 **`.att/work/<题单文件夹>/<id>_<slug>/`**（如 `.att/work/cf-contest-2278/2278A_.../`、`.att/work/lg-training-12/...`、`.att/work/hdu-vol-1/...`），每道题各自生成模板源文件、`statement.md`、`tests.json` 与 `.cph` 缓存。可用 `att.crawl.createListFolder` 关闭自动生成（默认开启）。爬取完成后的弹窗可直接「打开题单文件夹」或选择题目打开。
+- 输入的链接或简写会自动判断是单题还是整场题单（`parseCrawlInput` / `isListPlan`），题单支持 Codeforces 比赛、Gym 和团队比赛、洛谷训练 / 题单、AtCoder 比赛、牛客比赛、QOJ 比赛、HDU Vol、VJudge 比赛。
+- 题单爬取完成后登记到 `.att/lists.json`，每道题写入来源题单字段（`listKey / listName / listKind / listUrl / listFolder`），工作目录自动放在 **`.att/work/<题单文件夹>/<id>_<slug>/`**（如 `.att/work/cf-contest-2278/237865_.../`、`.att/work/lg-training-12/...`、`.att/work/hdu-vol-1/...`），每道题各自生成模板源文件、`statement.md`、`tests.json` 与可选的 `.cph` 缓存。可用 `att.crawl.createListFolder` 关闭自动生成（默认开启）。开启自动打开后，爬取完成的弹窗可直接「打开题单文件夹」或选择题目打开。
 - **题目保存到别的题单**：右键题目（或命令「ATT: 保存到题单…」）可勾选 / 取消任意题单，也可现场新建题单（如「DP 专项」「补题」）；题目原有来源题单保留，额外归属存在 `collections` 中。按题单分组时，一道题会同时出现在多个题单下，没有任何归属的题目归入「未归类」。侧边栏题单分组右键「打开题单文件夹」可直达对应工作目录。
-- 洛谷题单、VJudge 比赛需要登录：未登录时会明确提示先用「浏览器登录」或粘贴 Cookie；HDU 每题单默认爬取前 30 题（提示会注明题单总题数）；Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）目前只提示不支持整场爬取。
+- Codeforces 团队赛和 Gym 只读取当前账号有权查看的比赛页与题面。洛谷训练和 VJudge 比赛可能需要先登录。HDU Vol 默认尝试前 30 题，QOJ 比赛默认尝试前 15 题。遇到上限或部分题目失败时，请根据提示核对缺题，再单独抓取。
 
 **牛客题面爬后重排**：牛客单题与整场比赛爬取时会自动重排题面——清理标题中的比赛名后缀、去掉「打开以下链接可以查看正确的代码」等广告横幅、把混在题目描述末尾的「数据范围：…」移入「数据范围与提示」卡片、修正公式里的中文标点与正文里漏包 `$` 的裸 TeX（如 `\texttt{...}`）、将单独成行的复杂公式升级为块级公式、补齐 `1.第一段` 这类有序列表空格。已保存的旧牛客题目也会在展示时自动应用同一套幂等重排，无需重新爬取即可获得整洁版式。
 
-**爬取（含 Companion 补全）后的行为**（设置 `att.crawl.openAfterCrawl`，默认开启）：抓取完成后自动在 `.att/work/<id>_<slug>/` 生成当前语言的模板源文件并打开编辑器，同时在侧边打开题目面板展示题面；一次新增多道题时弹出快速选择列表。样例解析覆盖多组样例、换行与缩进保留、HTML 实体解码（QOJ 新旧排版、Codeforces 逐行 `div`、HDU 多面板、牛客多 `textarea`、洛谷数组/对象结构、AtCoder 无编号标题）。`att.crawl.translate` 可关闭自动翻译，`att.crawl.useAI` 控制是否优先用 AI 翻译。
+**手动爬取后的行为**（设置 `att.crawl.openAfterCrawl`，默认开启）：抓取完成后自动在 `.att/work/<id>_<slug>/` 生成当前语言的模板源文件并打开编辑器，同时在侧边打开题目面板展示题面；一次新增多道题时弹出快速选择列表。关闭此项可跳过打开和选题，批量建目录由 `att.crawl.createListFolder` 控制。浏览器收题的打开行为由 `att.companion.autoOpen` 单独控制。样例解析覆盖多组样例、换行与缩进保留、HTML 实体解码（QOJ 新旧排版、Codeforces 逐行 `div`、HDU 多面板、牛客多 `textarea`、洛谷数组/对象结构、AtCoder 无编号标题）。`att.crawl.translate` 可关闭自动翻译，`att.crawl.useAI` 控制是否优先用 AI 翻译。
 
 #### 提交到 OJ（Cookie 自动提交 + 查判题结果）
 
@@ -55,7 +65,7 @@
 | 洛谷 | ✅ | ✅ | Cookie 需含 `_uid` 与 `__client_id`；语言支持 C++ / C / Python / Java |
 | AtCoder | ✅（单题 / 整场） | ✅ | 需要 `REVEL_SESSION`；支持 C++ / C / Python / Java |
 | 牛客 | ✅ | ✅ | 需完整登录态 Cookie（不要求 `csrf_token`）；走 `submit_cd` 表单提交 + `/nccommon/status` 轮询，支持 C / C++ / Python 3 / Java；部分无权限题目无法抓取 |
-| QOJ | ✅（单题 / 整场） | ✅ | 需要 `__Host-UOJSESSID`；部分题目题面为 PDF 时只给出下载链接；经系统 `curl` 通道绕过 Cloudflare |
+| QOJ | ✅（单题 / 整场） | ✅ | PDF 题面提供原文链接。受访问限制时先在原站确认账号与权限 |
 | HDU | ✅ | ✅ | Cookie 含 `PHPSESSID`，并在设置 `att.submit.hduUsername` 填 HDU 用户名用于查询状态；语言 C++ / C / Java |
 | VJudge | ✅（自动回源原站） | ❌ | 题面按 `平台-题号` 回源原站抓取（CodeForces / AtCoder / HDU / QOJ）；自动提交不可用，请用「浏览器提交」 |
 
@@ -82,7 +92,7 @@
    - **切换已保存账号 / 删除已保存账号 / 清除旧版 Cookie**：每个 OJ 可保存多个账号，切换后提交与爬取立即使用当前账号。
 3. 打开题目后按 `Ctrl+Alt+Enter`（或点面板上的「提交判题」/ 测试侧边栏「提交代码」），扩展会自动提交并轮询判题结果；最终结果（Accepted / Wrong Answer / TLE / RE / CE…）弹窗提示并写入「输出」面板的 ATT 日志，CE 时编译信息也在日志中。
 4. 保存的账号与密码存在 VS Code 安全存储（SecretStorage）中：`att.submit.autoLogin`（默认开启）表示没有 Cookie 时用当前账号自动登录后提交；`att.account.rememberPassword`（默认开启）表示记住密码用于自动重新登录，关闭后仅保存 Cookie。设置面板「提交与账号」分区可查看每个 OJ 已保存的账号、当前账号与是否有 Cookie。
-5. **任何等待都有上限、不会卡住**：浏览器登录最多等待 `att.login.timeoutSec`（默认 300 秒，设置面板可调，范围 30–1800），超时自动关闭登录窗口并提示「再试一次 / 粘贴 Cookie / 浏览器提交」；账号校验硬超时 12–15 秒；启动浏览器 20 秒、CDP 请求 8 秒；提交轮询受 `att.submit.pollTimeoutSec` 限制。关闭浏览器窗口或点「取消」会立即结束并回到可用状态。
+5. **等待时间** 由 `att.login.timeoutSec` 和 `att.submit.pollTimeoutSec` 分别控制。已有提交编号时，应先在原站查结果，避免重复交题。
 
 #### 登录排障（登不上去时按这个顺序查）
 
@@ -98,7 +108,7 @@
 
 - **题目面板（两标签：题面 / AI 助手）**：头部显示标题 +「已通过」标记、难度色点、来源、时限 / 内存 / 语言文件与「原题」链接；右上角烧瓶按钮一键打开侧边栏「测试」，`⋯` 菜单收纳次要操作（仅编译检查、在侧边栏管理测试、题面与代码布局切换、打开口胡通道、重新抓取题面、浏览器提交、CPH 提交、设置 OJ 登录 / 账号、打开原题、打开设置面板）；主操作栏固定为「运行测试 (n)」与「提交判题」（不支持自动提交的 OJ 显示「浏览器提交」）。运行结果与 OJ 提交结果在侧边栏「测试」中展示。
 - **题面与代码的左右布局**（`att.panel.layout`）：`right` 代码在左、题面在右（默认，左右并排）；`left` 题面在左、代码在右（左右并排）；`same` 题面与代码在同一标签组（不并排）。可在设置面板「面板与文件」中选择，或点面板 `⋯` 菜单 / 命令「ATT: 切换题面与代码布局」一键循环切换。
-- **独立文件模式**（`att.standalone.enabled`，默认开启）：没有题面和题目 JSON 的源文件也能直接使用运行测试、仅编译、测试侧边栏与 CodeLens；测试保存在同目录 `<文件名>.att-tests.json`，若同目录有 `<文件名>.md` 会作为题面显示。
+- **独立文件模式**（`att.standalone.enabled`，默认开启）支持无题面的源码。读取同名 `.md` 和旧版 `<文件名去扩展名>.att-tests.json`，新编辑仅保存到全局目录 `standalone/`。关闭此项仍可识别有 CPH 或题目 JSON 的文件。
 - **题面**：Markdown + KaTeX 离线渲染，标签显示为小标签行，标题带强调色竖条，代码块 / 表格 / 引用块卡片化，内容栏宽度可配置（默认 940px）、窄屏自适应；**支持调整题面字号**：在题面页按住 `Ctrl` 滚动鼠标滚轮缩放（70%–220%），也可用 `Ctrl` + `+` / `-` 调整、`Ctrl+0` 重置，标签栏右侧有 `− 100% +` 控件可点击微调，字号会记住并在下次打开面板时沿用。
 - **测试侧边栏（独立 Webview 视图）**：见下文「测试与运行」。
 - **结果**：运行结果汇总卡片（verdict、通过数、总耗时、语言、时限、内存）与编译错误显示在侧边栏「测试」；每个测试点的状态 / 耗时及失败时的实际输出、stderr 与 diff 提示直接显示在对应测试卡片中。
@@ -118,7 +128,8 @@
 
 - **测试侧边栏**：左侧活动栏「ATT 算法训练 → 测试」视图（也可点题目面板右上角烧瓶按钮 / `⋯` 菜单 / 命令「ATT: 打开测试侧边栏」）：
   - 显示当前题目、语言、OJ 与最近一次运行 / 提交的结果摘要（verdict 徽标、通过 / 总数或单测编号）。
-  - 每张测试卡片可编辑输入与期望输出（防抖 450ms 自动保存到 `tests.json`，有「未保存」提示），带单测运行、删除按钮与 PASS / WA / TLE / RE 徽标及耗时。
+  - 每张测试卡片可编辑输入与期望输出（防抖 450ms 自动保存，写入题目工作目录的 `tests.json` 或全局 `standalone/`，有「未保存」提示），带单测运行、删除按钮与 PASS / WA / TLE / RE 徽标及耗时。
+  - 保存失败时，当前文件暂停自动保存和评测。仍可编辑、增删用例或切题。修复后点「重试保存」。遇到多窗口冲突，先核对副本再点「读取磁盘版本」。草稿只在本次侧栏会话内保留，重载前请另存需要的内容。
   - 「运行全部」（或 `Ctrl+Enter`）、「添加」测试；运行中显示进度条；**运行结果全部直接显示在侧边栏**：verdict 卡片、通过数 / 总耗时 / 语言 / 时间与内存限制、编译错误；每个测试点的 PASS / WA / TLE / RE 与耗时直接标在对应测试卡片上，失败时在该卡片的「输入 / 期望输出」下方补充实际输出、stderr 与差异提示（输入与期望输出只保留这一处可编辑区域，不重复显示），不再占用题目面板标签页。
   - **「提交代码」按钮**：工具栏直接提交当前题——支持自动提交的平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU）提交并轮询判题结果，无 Cookie 或登录失效时会弹出登录方式选择（浏览器登录 / 浏览器提交等）；VJudge 自动改为「浏览器提交」（复制代码并打开提交页）；运行或提交中按钮显示进度并禁用。**OJ 提交状态与判题结果实时显示在侧边栏**（提交中 / 等待评测 / 最终结果 / 提交失败）；当提交结果为 **WA（Wrong Answer）** 时，会展示特殊的红色大号「WA」卡片，带抖动、高亮闪烁与「再试一发」提示，并附查看提交链接。
   - 「在面板中查看题面」按钮；未打开题目时给出「打开题目 / 爬取题目」引导。
@@ -127,21 +138,21 @@
   - **浏览器登录（推荐）**：命令「ATT: 浏览器登录 OJ（自动获取 Cookie）」（`att.login.browser`）或「ATT: 打开牛客登录页（保持登录态以便提交）」（`att.login.nowcoder`）。用本机 Edge / Chrome 打开登录窗口，完成密码 / 验证码 / 扫码 / 第三方登录；扩展通过 Chrome DevTools Protocol 读取该窗口的**完整 Cookie（含 HttpOnly 会话 Cookie）**，再用各 OJ 的校验接口确认已登录后保存到 SecretStorage。开启设置 `att.login.useDefaultProfile` 可复用日常浏览器配置，直接沿用已登录账号，无需重复登录。不破解验证码。
   - **登录态校验**：账号管理里「粘贴浏览器 Cookie」或浏览器登录成功后都会调用 `verifyLogin` 实际请求站点确认有效（硬超时 12–15 秒，绝不悬挂）；牛客优先查 `gw-c` 用户信息接口（明确区分已登录与访客态），洛谷校验 `_uid` / `__client_id`。牛客提交不要求 `csrf_token`（那是旧判题接口换取 token 才需要的）。
   - **需要的 Cookie 说清楚**：每个平台必需 / 可选的 Cookie 名称与手动获取步骤内置在 `COOKIE_GUIDE`，可在账号管理「需要哪些 Cookie / 如何获取」、登录方式选择、粘贴输入框标题与占位符、校验失败提示中看到；浏览器登录成功会报告「已保存 N 个 Cookie，关键 Cookie 已齐全（…）」或指出缺失项。
-  - **提交失败不再卡死**：提交缺少 Cookie 时弹出统一的登录选择（浏览器登录 / 账号密码（支持的平台）/ 粘贴 Cookie / 浏览器提交跳过登录）；提交或轮询中检测到登录失效（`auth` 错误或「登录已失效 / 未登录 / 请登录」等提示）会引导「重新登录并重试」；其它失败给出「重试 / 重新登录 / 浏览器提交」；所有失败路径都能回到可用状态，不会再出现「登录失败后无路可走」。
-  - **牛客交题升级**：改用牛客新版判题接口（`gw-c` 换 access token → `victorinox` 提交 / 轮询），支持 C / C++ / Python 3 / Java；旧接口保留为轮询回退；判题结果文本支持中文（答案正确 / 答案错误 / 运行超时等）。
+  - **提交失败** 时可重新登录或改用浏览器提交。已取得提交编号后若查询失败，会保留本次提交信息，先到原站确认结果。
+  - **牛客** 使用 `submit_cd` 提交并通过 `/nccommon/status` 查询判题结果。
 - **运行全部 / 运行单个**：`Ctrl+Alt+R`（macOS `Cmd+Alt+R`）、测试侧边栏的「运行全部」与卡片「运行」、面板主按钮、编辑器 CodeLens「运行测试(n)」。
 - **仅编译**：编译错误以**问题面板诊断 + 编辑器波浪线**定位（GCC / clang 风格、`javac`、Python Traceback 均支持）。
-- **结果标签页**：AC / WA / TLE / RE / CE 徽标、每测试点耗时、期望与实际输出并排 diff 提示、标准错误与超时信息、折叠/展开。
+- **结果展示** 在左侧「测试」中查看 AC / WA / TLE / RE / CE / OLE、实际输出、标准错误和耗时。标准输出超过 2 MiB 会判 OLE，标准错误单独截断。
 - **输出对比**：按行去除行尾空白、忽略首尾空行（与 CPH 一致的宽松比较；不做浮点误差容忍）。
 - **语言**：C++（默认 `gnu++23`）、C（`c11`）、Python、Java；C/C++ 默认附加 `-O2 -DONLINE_JUDGE`，Windows 上额外加 `-Wl,--stack=256MB` 防深递归爆栈（可配置）。
-- **进度**：运行全部测试得到 AC 即记为通过，统计已通过题数、今日运行/通过、连续打卡天数。
+- **进度** 题库中的题目运行全部测试或完成自动提交后记录尝试，AC 记为通过。单测、仅编译和独立文件不写题库进度。本地通过只代表当前测试全部符合预期。
 - **代码模板**：内置 4 种语言模板；支持按语言自定义模板文件 `att.template.cppPath` / `cPath` / `pythonPath` / `javaPath`（旧版 `att.template.path` 兼容保留），`att.template.language` 指定新题默认语言；设置面板或命令「ATT: 创建 / 编辑代码模板…」会在 `.att/templates/` 下生成并启用模板文件（保留已有内容），「恢复内置代码模板」可一键恢复。
 
 ### 4. 兼容 CPH 的细节
 
-- **`.cph` 缓存**：在源文件同目录 `.cph/.<文件名>_<md5(绝对路径)>.prob` 维护题目 + 测试，字段与 CPH 保持一致（`name/group/url/interactive/memoryLimit/timeLimit/tests/testType/input/output/srcPath`），方便从 CPH 平滑迁移（CPH 留下的 `.cph` 也能被读取）。
-- **工作目录**：每道题在 `.att/work/<id>_<slug>/` 下有 `main.cpp`（或 `main.c` / `main.py` / `Main.java`）、`problem.json`、`tests.json`、`statement.md` 和 `.cph/` 缓存。
-- **CPH 提交**：安装浏览器扩展 [cph-submit](https://github.com/agrawal-d/cph-submit) 后，在 Codeforces 题面点扩展按钮，本扩展通过同一端口的 `GET /getSubmit`（带 `cph-submit: true` 头）把 `{problemName, languageId, sourceCode, url}` 交给浏览器扩展完成提交；语言 ID 可在 `att.cphSubmit.languageId` 调整（默认 `54` = GNU G++17 64-bit）。没有 cph-submit 时可用「浏览器提交」：复制代码并打开提交页手动粘贴。
+- **已安装 CPH** 时，默认由 CPH 接收浏览器题目。打开其源文件，ATT 可读取本地 `.cph` 或 `cph.general.saveLocation` 指定的绝对目录。ATT 不改写外部 `.prob`。编辑后可在侧栏选择「备份并重新跟随 CPH 样例」。
+- **需要 ATT 收题** 时，在当前工作区禁用 CPH 并重载，或将 ATT 和浏览器的 Custom ports 都设为同一个自定义端口。添加端口后默认端口仍收题，可能两边各打开一次。
+- **CPH 提交** 只在 ATT 实际监听 `27121` 时可用。安装浏览器扩展 [cph-submit](https://github.com/agrawal-d/cph-submit)，执行「ATT: CPH 提交」并核对确认框。浏览器可能自动交题，待取代码 60 秒后失效。`Ctrl+Alt+Enter` 是 ATT 自己的 OJ 提交。详见 [共存与排障](docs/CPH-PARITY.md)。
 
 ### 5. AI 助手（来自 att-web）
 
@@ -162,12 +173,12 @@
 - **左侧**：写下你的口述思路（数据结构、状态、转移、边界……），选择生成语言（`auto` 跟随当前题目，或指定 C++ / C / Python / Java；默认值由 `att.kouhu.language` 控制），`Ctrl+Enter` 生成。
 - **结果**：按口述生成当前语言代码，并按 `resources/kouhu/SKILL.md` 的规则独立审查代码是否擅自补全了口述中缺失的内容，列出「审查结果 / 识别的口述步骤 / 审查发现的问题 / 需要补充的决策 / 缺失的步骤」，渲染为 Markdown（含公式）与代码块。
 - **操作**：「在新文件打开」、 「写入当前源文件」（语言不同则新建文件；相同则确认后整文件替换并保存）、「复制代码」；可展开查看当时的描述。
-- **历史记录**：右侧列出最近 20 条生成记录（保存在扩展全局存储），点击切换查看、单条删除或清空。
+- **历史记录**：右侧列出最近 20 条生成记录（保存在全局目录的 `kouhu-history.json`），点击切换查看、单条删除或清空。
 - **状态**：显示生成进度；失败时给出可读原因；未配置 AI 或未打开题目时给出「设置 API Key / 打开题目」按钮。
 
 ### 7. 设置面板
 
-命令「ATT: 打开 ATT 设置面板」（`att.settings.open`，或题库视图标题栏的齿轮图标），集中管理全部 45 项设置，schema 驱动、重新整理为 11 个分区（顶栏显示版本号与 Companion 状态，提供 `settings.json` 快捷打开、恢复默认、「保存设置」`Ctrl+S` 与「未保存」提示）：
+命令「ATT: 打开 ATT 设置面板」或题库标题栏齿轮可打开设置。顶栏显示版本和接收器状态，按 `Ctrl+S` 保存。部分操作和配置分区如下。
 
 - **外观与文字颜色**：文字风格、自定义正文 / 次要文字 / 强调色、字号、代码字号、行高、内容最大宽度 —— 修改即实时预览。
 - **面板与文件**：题面与代码左右布局（代码左 / 题面左 / 同标签组 + 一键循环切换）、打开题目自动显示面板、独立文件模式开关。
@@ -175,29 +186,29 @@
 - **代码模板**：新题默认语言、C++ / C / Python / Java 模板文件路径、旧版通用模板兼容、创建 / 编辑模板文件与恢复内置模板；下方显示各语言模板当前状态（内置 / 自定义）。
 - **编译、运行与测试**：C++ / C 标准、栈大小、额外编译参数、保存自动运行测试、打开测试侧边栏。
 - **爬题与翻译**：爬题后自动打开模板源文件与题面、自动翻译、AI 优先翻译。
-- **Companion 接收器**：自动开启、端口、收到题目后自动打开。
+- **Companion 接收器** 可查看状态、设置端口和自动打开、控制 ATT 缓存与 CodeLens。
 - **AI 助手**：协议、Base URL、模型、温度、API Key 与连接测试。
 - **口胡通道**：默认生成语言、打开口胡通道按钮。
 - **提交与账号**：提交轮询超时与间隔、HDU 用户名、自动登录、记住密码、浏览器登录等待超时与浏览器路径（留空自动查找 Edge / Chrome / Chromium）、cph-submit 语言 ID；下方列出每个 OJ 已保存的账号（当前账号、是否有 Cookie、是否有密码）与登录 / 账号管理入口。
-- **状态栏与数据**：状态栏显示开关、打开做题目录（并显示 `.att` 数据目录）、刷新题库。
+- **状态栏与数据** 可查看和设置全局数据目录、迁移旧库、刷新题库以及开关状态栏。
 
 ### 8. 编辑器集成
 
-- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」；独立文件模式显示「运行测试(n) / 仅编译 / 管理测试(n)」；有原题链接时追加「提交判题」（支持自动提交的平台，`Ctrl+Alt+Enter`）或「浏览器提交」，Codeforces 题目另外保留「CPH 提交」。
-- **状态栏**：已通过/总数、Companion 状态、AI 状态。
+- **CodeLens**：在 cpp / c / python / java 文件顶部显示「运行测试(n) / 仅编译 / AI 提示 / 题面与测试」；独立文件模式显示「运行测试(n) / 仅编译 / 管理测试(n)」；有原题链接时追加「提交判题」（支持自动提交的平台，`Ctrl+Alt+Enter`）或「浏览器提交」，在 ATT 监听默认端口时，Codeforces 题目另有「CPH 提交」。
+- **状态栏** 显示当前题目、通过标记、运行状态与 AI 状态。题库标题栏显示进度，接收器状态见设置面板。
 - **题面渲染**：Markdown + LaTeX（markdown-it + KaTeX，全部本地离线打包，不加载任何 CDN）、`<details>` 折叠、样例代码块高亮，跟随 VS Code 主题。
 
 ---
 
 ## 快速开始
 
-1. 安装扩展：从 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 下载 `att-vscode-1.2.1.vsix`，或在 VS Code 中「扩展 → … → 从 VSIX 安装…」选择该文件。
-2. 安装浏览器扩展 [Competitive Companion](https://github.com/jmerle/competitive-companion)（以及可选的 cph-submit），在任意 Codeforces / 洛谷 / AtCoder 题页点击「+」。首次点「+」时 Companion 会让你确认端口，保持默认 `27121` 即可。
-3. 扩展会在 `.att/work/` 下生成 `main.cpp` 并打开题面面板；写代码后按 `Ctrl+Alt+R` 运行测试，测试点在左侧「测试」侧边栏里编辑与运行。
+1. 在 VS Code 扩展视图选择「… → 从 VSIX 安装…」，选用本地构建或 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 提供的 `algorithm-training-tool-<版本>.vsix`，然后重载窗口。
+2. 运行「ATT: 爬取题目」或「ATT: 导入题目 JSON…」。也可以安装 [Competitive Companion](https://github.com/jmerle/competitive-companion)，在支持的题页点击「+」。同时启用 CPH 时先看 [共存指南](docs/CPH-PARITY.md)。
+3. 从题库打开题目，默认在全局 `.att/work/` 下生成 `main.cpp`。在侧栏「测试」编辑用例，按 `Ctrl+Alt+R` 运行。也可以直接打开一个已有的 Python 或 C++ 文件开始测试。
 4. 使用 AI：命令面板运行「ATT: 设置 AI API Key」，粘贴 Key；「ATT: 测试 AI 连接」确认可用。默认配置为 DeepSeek（`https://api.deepseek.com`，模型 `deepseek-flash`）。
 5. 想集中调整所有选项：命令「ATT: 打开 ATT 设置面板」，或点题库视图标题栏的齿轮图标。
 
-> 本地运行需要系统 `PATH` 中有对应工具链：`g++` / `gcc` / `python` / `javac` + `java`。缺少时对应语言会报运行错误。
+> Windows 需要在 `PATH` 中提供相应的 `g++`、`gcc`、`python` 或 `javac` 与 `java`，macOS 和 Linux 使用 `python3`。只运行你信任的代码。评测进程拥有当前用户的文件和网络权限。
 
 ---
 
@@ -238,8 +249,9 @@
 | ATT: 删除文件夹 / 打开文件夹（磁盘目录） | 在自定义文件夹节点上右键：删除只移除整理结构（保留代码文件、清理空目录）；打开直达磁盘目录 | |
 | ATT: 重新抓取当前题面 | 用爬虫刷新当前题面并翻译（支持多 OJ） | |
 | ATT: 导入题目 JSON… | 从 JSON 文件批量导入 | |
-| ATT: Companion 接收器状态 / 启用 / 停用 | 查看或开关 27121 端口接收器 | |
-| ATT: 刷新题库 / 打开做题目录 / 从「我的题目」中移除 | 题库管理 | |
+| ATT: Companion 接收器状态 / 启用或停用接收器 | 查看端口、打开日志、临时开关或取消待提交 | |
+| ATT: 刷新题库 / 打开全局数据目录 / 从「我的题目」中移除 | 管理共享题库 | |
+| ATT: 迁移旧题库到全局目录… | 复制并合并旧项目，保留原文件和迁移报告 | |
 
 快捷键仅在编辑器聚焦且当前文件属于某道题时生效（`editorTextFocus && att.activeProblem`）。
 
@@ -247,7 +259,7 @@
 
 ## 设置项
 
-全部设置也可在「ATT: 打开 ATT 设置面板」中按 11 个模块可视化修改（带实时预览与校验）。共 46 项设置：
+设置面板支持分区修改与实时预览。也可以在 VS Code 设置中搜索 `@ext:waityyy.algorithm-training-tool`。
 
 ### 外观与文字颜色（`att.ui.*`）
 
@@ -283,7 +295,7 @@
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `att.template.language` | `cpp` | 新题默认语言（`cpp` / `c` / `python` / `java`） |
-| `att.template.cppPath` | 空 | C++ 模板文件路径（相对工作区或绝对路径；留空用内置模板） |
+| `att.template.cppPath` | 空 | C++ 模板文件路径（绝对路径或相对工作区，`.att/templates/` 相对全局目录） |
 | `att.template.cPath` | 空 | C 模板文件路径 |
 | `att.template.pythonPath` | 空 | Python 模板文件路径 |
 | `att.template.javaPath` | 空 | Java 模板文件路径 |
@@ -303,7 +315,7 @@
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `att.crawl.openAfterCrawl` | `true` | 爬取（或 Companion 补全）后自动打开模板源文件与题面面板 |
+| `att.crawl.openAfterCrawl` | `true` | 手动抓取后打开单题或弹出批量选题框 |
 | `att.crawl.createListFolder` | `true` | 爬取比赛 / 题单时在 `.att/work/<题单文件夹>/` 下为每道题自动生成源文件、题面与样例 |
 | `att.crawl.translate` | `true` | 爬取后自动翻译题面为简体中文 |
 | `att.crawl.useAI` | `true` | 自动翻译时优先使用已配置的 AI（关闭则直接用免费翻译） |
@@ -312,9 +324,11 @@
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `att.companion.enabled` | `true` | 启动时自动开启 Companion 接收器 |
-| `att.companion.port` | `27121` | 接收端口 |
+| `att.companion.enabled` | `true` | 启动时尝试开启。检测到 CPH 时让出默认端口 |
+| `att.companion.port` | `27121` | 1024–65535 的整数。自定义时同步添加到浏览器 Custom ports |
 | `att.companion.autoOpen` | `true` | 收到题目后自动打开 |
+| `att.cph.writeCache` | `true` | 仅在未检测到 CPH 时维护 ATT 创建的工作目录缓存 |
+| `att.editor.codeLens` | `true` | 显示 ATT 源文件顶部操作，可单独关闭 |
 
 ### AI 助手（`att.ai.*`）
 
@@ -343,25 +357,27 @@
 | `att.account.rememberPassword` | `true` | 保存账号时记住密码（用于自动登录）；关闭后仅保存 Cookie |
 | `att.login.timeoutSec` | `300` | 浏览器登录等待超时（秒，最小 30）：等待在独立浏览器窗口完成登录的最长时间 |
 | `att.login.browserPath` | 空 | 浏览器登录使用的浏览器可执行文件路径；留空自动查找系统 Edge / Chrome / Chromium |
-| `att.cphSubmit.languageId` | `54` | CPH 提交使用的 Codeforces 语言 ID |
+| `att.login.useDefaultProfile` | `false` | 默认使用独立登录配置。已有浏览器会话与浏览器版本可能影响复用 |
+| `att.cphSubmit.languageId` | `54` | 未显式设置时按语言选 C++ 54、C 43、Python 70、Java 87。显式值覆盖全部语言 |
 
 ### 状态栏与数据
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `att.statusBar.show` | `true` | 状态栏显示当前题目 / AI / Companion 入口 |
+| `att.statusBar.show` | `true` | 显示当前题目和 AI 状态 |
+| `att.storage.path` | 空 | 本机用户级绝对路径，默认 `~/.att`。重载所有窗口后生效，原数据需手动迁移 |
 
 ---
 
 ## 数据存放与隐私
 
-- **有工作区**：`<工作区>/.att/`（`problems.json`、`progress.json`、`lists.json`、`work/...`，自定义模板默认在 `templates/`）。单题工作目录是 `work/<id>_<slug>/`；从题单爬取的题目放在 `work/<题单文件夹>/<id>_<slug>/`（如 `work/cf-contest-2278/`、`work/lg-training-12/`、`work/hdu-vol-1/`、`work/custom-DP-专项/`）。题面 `statement.md`、`tests.json`、`.cph` 缓存都在题目工作目录里，可直接用 git 管理。题目自定义分类保存在 `problems.json` 的 `category` 字段，来源题单字段为 `listKey / listName / listKind / listUrl / listFolder`，额外保存的题单在 `collections` 数组中。
-- **没有打开工作区**：使用 VS Code 的扩展全局存储目录（`globalStorageUri/library`）。
-- **独立文件模式**：在源文件同目录写入 `.cph/` 缓存与 `<文件名>.att-tests.json`（无题面的普通源文件也同样使用 `<文件名>.att-tests.json` 保存测试）；已有的 `<文件名>.json` / `<文件名>.md` 会被读取。
-- AI API Key、各 OJ 登录 Cookie 与保存的 OJ 账号（用户名 / 密码 / Cookie）均存于 VS Code SecretStorage；不会写入设置文件、题面或仓库（设置面板只展示账号备注名与是否有 Cookie / 密码）。
-- 浏览器登录使用扩展全局存储目录下独立的浏览器配置目录（`browser-login-profile`）启动本机 Edge / Chrome，只读取该独立窗口的 Cookie；不读取、不修改你日常使用的浏览器配置，登录完成后窗口自动关闭。
-- 口胡历史记录（最多 20 条）保存在扩展全局存储 `att.kouhu.history`。
-- 所有渲染资源（KaTeX、markdown-it 等）均为本地文件，题面不会向外部发起资源请求。爬虫与 AI 仅访问你填写的 OJ 站点和 AI 接口。
+- **全局库** 包含 `problems.json`、`progress.json`、`lists.json`、`folders.json`、`work/`、`templates/` 等。打开其他文件夹或空窗口也能访问。同机的不同远程环境各自独立。
+- **升级、备份与回退** 请先保存源文件，再参阅 [全局题库指南](docs/GLOBAL-LIBRARY.md)。迁移复制旧库，报告和备份在 `migrations/`。题目快照、代码、运行记录和历史可能含个人信息。
+- **独立文件** 的测试按源码绝对路径保存在 `standalone/`，支持读取原项目中的 `.cph`、同名 `.json` / `.md` 和旧版测试。重命名或移动独立文件后，旧覆盖仍留在原路径对应的记录里。
+- **密钥与账号** 通过 ATT 命令保存的 API Key 和 OJ 账号由 VS Code SecretStorage 管理。手动写入 `att.ai.apiKey` 的密钥属于明文设置，避免写入项目、截图或日志。
+- **浏览器** 默认用独立配置目录。`att.login.useDefaultProfile` 为可选设置，使用前请了解浏览器版本限制和账号范围。
+- **口胡记录** 在全局目录 `kouhu-history.json`，保留最近 20 条。首次使用兼容原扩展全局状态。
+- **联网范围** 编辑和本地判题无需联网。抓取会访问 OJ，部分公开 Codeforces 页面可能使用第三方备用来源。题面图片可来自网络。自动翻译可能向已配置的 AI 或 Bing、Google、MyMemory 发送题面字段，私有题目可先关 `att.crawl.translate`。AI 找错、问答、提示与口胡可能发送题面、源码或口述内容。提交会把代码交给所选平台或浏览器扩展。
 
 ---
 
@@ -370,33 +386,35 @@
 - 不内置题库，也不提供 att-web 的本地离线判题 / 写 testdata 能力；这里只做 CPH 式样例自测与输出对比。
 - 输出对比不忽略行内空白差异、不做浮点容差；交互题不支持本地交互判题（`interactive` 字段仅做标记与展示）。
 - 爬虫支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge；VJudge 会自动回源原站抓取题面与样例（仅支持可映射到 CodeForces / AtCoder / HDU / QOJ 的题号），自动提交不可用，请用「浏览器提交」；QOJ 部分题目题面为 PDF 时只给出下载链接；牛客自动提交支持 C / C++ / Python 3 / Java（新版判题接口），且部分题目无权限抓取。
-- 题单爬取边界：Codeforces 团队比赛（`/group/<gid>/contest/<cid>`）只支持单题、暂不支持整场爬取；洛谷训练 / 题单、VJudge 比赛需要登录后才能读取题目列表（未登录会提示先「浏览器登录」或粘贴 Cookie）；HDU 题单 Vol 每题单默认取前 30 题并提示总题数；牛客比赛走 `problem-list` 接口逐题抓取，部分无权限题目可能失败；题单内个别题目抓取失败不会阻断其他题目。
+- 团队赛和 Gym 依赖比赛入口、账号权限和网页结构。HDU Vol 与 QOJ 整场有批量上限。题单内个别题目失败时保留已获得的题目。
 - 题面自动翻译优先调用 AI，未配置 AI 或 AI 失败时走免费翻译；免费引擎可能因 OJ / 翻译服务限流或改版失效，此时在面板「AI 助手」中翻译题面或配置 AI Key 即可。
-- 自动提交依赖登录凭据，可能因 OJ 改版、风控（Codeforces / QOJ 的 Cloudflare）、比赛权限或登录过期失效；此时优先用「浏览器登录」重新获取完整 Cookie 并重试，或用「浏览器提交」/「CPH 提交」。QOJ / Cloudflare 拦截时扩展会自动改用系统 `curl` 作为回退通道（需本机 `PATH` 中有 `curl`）。
+- 自动提交可能因登录过期、站点改版、访问限制或比赛权限失败。请先检查原站记录和账号，再选择重新登录或手动提交。`curl` 回退仅用于符合条件的公开读取请求。
 - 账号密码登录支持 Codeforces、AtCoder、QOJ、HDU、VJudge 的表单登录；Codeforces / QOJ 可能被 Cloudflare 风控拦截（会提示改用浏览器登录 / 粘贴 Cookie）；洛谷、牛客等不支持表单登录的站点统一走「浏览器登录（自动获取 Cookie）」，也可手动粘贴 Cookie。浏览器登录需要本机安装 Edge / Chrome / Chromium 之一（或在 `att.login.browserPath` 指定路径），并且同一时间只使用一个登录窗口；启动前会自动清理占用同一登录配置的残留浏览器进程与旧调试端口，避免登录窗口秒退。
-- 自动提交缺少 Cookie 时会统一弹出登录方式选择（浏览器登录 / 账号密码 / 粘贴 Cookie / 查看需要哪些 Cookie / 浏览器提交）；提交或轮询中遇到登录失效会提示「重新登录并重试」，其它失败可「重试 / 重新登录 / 浏览器提交」。测试侧边栏工具栏也有「提交代码」按钮。`att.submit.autoLogin` 开启且当前账号有密码时会自动登录再提交。HDU 还需要在 `att.submit.hduUsername` 填入用户名以定位你的提交记录（浏览器登录 / 校验成功时会自动填入）。
+- 自动提交收到回执后，轮询超时或登录失效会保留原记录。请到原站检查该次提交后再决定是否重交。HDU 需要在 `att.submit.hduUsername` 填写用于查询状态的用户名。
 - 各平台必需 Cookie 与手动获取方法见上文「各平台需要的 Cookie」表；若缺少必需 Cookie（如洛谷缺 `_uid` / `__client_id`）或站点校验判为未登录（如牛客访客态），粘贴时会直接判无效并提示原因，不会保存后才在提交时才发现。
-- 登录 / 校验的所有等待都有硬上限：浏览器登录按 `att.login.timeoutSec`（默认 300 秒，范围 30–1800）超时自动关闭窗口并返回，账号校验 12–15 秒超时返回「无法判定」，启动浏览器 20 秒、CDP 调用 8 秒超时；取消或关闭窗口立即返回。不会出现流程一直卡住的情况。
+- 浏览器登录与提交查询有各自的等待时间。到达查询超时只表示本地停止等待，原站可能仍在评测。
 - 提示：样例解析已尽可能覆盖各 OJ 的多组样例与换行格式，但若某 OJ 改版导致样例缺失，可在测试侧边栏手动补充，或使用「重新抓取当前题面」。
 - 需要本机安装对应编译器/解释器；Java 需要 `javac` 与 `java` 均在 `PATH`。
-- 扩展激活时会启动本地 HTTP 接收器（默认仅绑定 `127.0.0.1:27121`），如与其他使用 27121 端口的工具（如 CPH 本体）冲突，请只保留其一或修改 `att.companion.port`。
+- 只有一个程序能占用同一接收端口。若窗口间发生冲突，请在「ATT: Companion 接收器状态」核对端口占用，参阅 [CPH 共存指南](docs/CPH-PARITY.md)。
 
 ---
 
 ## 开发
 
 ```bash
-npm install          # 安装 esbuild 与 @vscode/vsce
+npm ci               # 使用锁文件安装开发依赖，CI 使用 Node.js 22
 npm run build        # 用 esbuild 打包 src/extension.js → dist/extension.js
-npm test             # node --test（153 个用例：核心判题、多 OJ 爬虫与样例、题单识别与列表解析、牛客题面爬后重排、网址三级分类与题单多归属、登录接口与浏览器登录、Cookie 说明与超时保护、牛客判题解析、UI 主题、设置 schema、题库分类与独立文件、MD/KaTeX 与 AI 翻译）
+npm test             # 枚举 test/*.test.js，不扫描临时目录中的第三方测试
 npm run verify       # build + test
-npm run package      # build + 打 .vsix（att-vscode-<version>.vsix）
+npm run test:host    # 构建后，在隔离的桌面 VS Code 中测试
+npm run package      # 生成并校验 algorithm-training-tool-<version>.vsix
+npm run test:vsix    # 从刚打好的安装包启动隔离测试，可配置 CPH_DIR 联测
 npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CHANGELOG）
 ```
 
 - 调试：用 VS Code 打开本项目，按 `F5`（见 `.vscode/launch.json`）启动 Extension Development Host，然后在新窗口中执行「Developer: Reload Window」之前可先打开一个测试工作区。
 - 目录：`src/extension.js`（激活入口）、`src/context.js`（核心编排）、`src/panel.js` + `media/`（题目面板）、`src/tests-view.js` + `media/tests-view.js`（测试侧边栏）、`src/kouhu-panel.js` + `media/kouhu.js`（口胡通道）、`src/settings-panel.js` + `media/settings.js` + `src/settings-schema.js`（设置面板）、`src/ui-theme.js`（文字颜色与排版变量）、`src/core/*`（纯逻辑、可单测）、`src/engine/*`（判题 / 爬虫 / AI / 口胡 / OJ 登录 `oj-login.js` / 浏览器登录 `browser-login.js`）、`resources/kouhu/SKILL.md`（口胡规则）。
-- 界面冒烟（开发期，不进 VSIX）：`node .temp/gen-ui-demo.js && node .temp/ui-smoke.js`（用本机 Edge 无头模式跑 45 项交互断言）。
+- [验证清单](docs/VERIFICATION.md) 包含隔离宿主、CPH 和 VSIX 复测步骤。
 - 详细文档：架构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，CPH 功能对照见 [`docs/CPH-PARITY.md`](docs/CPH-PARITY.md)，版本与发布流程见 [`RELEASING.md`](RELEASING.md) 与 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
 ---

@@ -6,11 +6,32 @@
 const http = require('node:http');
 const https = require('node:https');
 const zlib = require('node:zlib');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+// OJ 页面中解析出的表单地址和内嵌页面也必须属于相同来源。
+function sameOriginUrl(base, href) {
+  let target;
+  try {
+    target = new URL(href || base, base);
+  } catch {
+    throw new Error('OJ 页面中的地址无效');
+  }
+  if (target.origin !== new URL(base).origin || target.username || target.password) {
+    throw new Error('OJ 页面中的地址与原站来源不同，已取消请求');
+  }
+  return target.href;
+}
+
+function tooLarge() {
+  return Object.assign(new Error('响应过大'), { code: 'REQUEST_TOO_LARGE' });
+}
 
 /** 解析 "a=1; b=2" 形式的 Cookie 字符串为对象。 */
 function parseCookieString(text) {
@@ -60,13 +81,15 @@ function encodeForm(data) {
   return params.toString();
 }
 
-function decodeBody(buffer, encoding) {
+function decodeBody(buffer, encoding, maxOutputLength) {
   const enc = String(encoding || '').toLowerCase().trim();
+  const options = { maxOutputLength };
   try {
-    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buffer);
-    if (enc === 'deflate') return zlib.inflateSync(buffer);
-    if (enc === 'br' && typeof zlib.brotliDecompressSync === 'function') return zlib.brotliDecompressSync(buffer);
-  } catch (_) {
+    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buffer, options);
+    if (enc === 'deflate') return zlib.inflateSync(buffer, options);
+    if (enc === 'br' && typeof zlib.brotliDecompressSync === 'function') return zlib.brotliDecompressSync(buffer, options);
+  } catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE') throw tooLarge();
     // 解压失败时退回原始字节
   }
   return buffer;
@@ -97,7 +120,7 @@ function looksLikeText(headers) {
 async function request(url, options = {}, redirectCount = 0) {
   const method = String(options.method || 'GET').toUpperCase();
   const jar = options.cookies && typeof options.cookies === 'object' ? options.cookies : {};
-  if (options.cookie) Object.assign(jar, parseCookieString(options.cookie));
+  if (options.cookie && redirectCount === 0) Object.assign(jar, parseCookieString(options.cookie));
 
   let target;
   try {
@@ -115,6 +138,7 @@ async function request(url, options = {}, redirectCount = 0) {
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
     ...(options.headers || {}),
   };
+  if (options.referer && !headers.Referer && !headers.referer) headers.Referer = options.referer;
 
   let bodyBuffer = null;
   if (options.json !== undefined) {
@@ -149,7 +173,7 @@ async function request(url, options = {}, redirectCount = 0) {
           if (bytes > maxBytes) {
             res.destroy();
             req.destroy();
-            reject(new Error('响应过大'));
+            reject(tooLarge());
             return;
           }
           chunks.push(chunk);
@@ -157,7 +181,12 @@ async function request(url, options = {}, redirectCount = 0) {
         res.on('error', reject);
         res.on('end', () => {
           const raw = Buffer.concat(chunks);
-          const decoded = decodeBody(raw, res.headers['content-encoding']);
+          let decoded;
+          try {
+            decoded = decodeBody(raw, res.headers['content-encoding'], maxBytes);
+          } catch (error) {
+            return reject(error);
+          }
           const text = looksLikeText(res.headers) ? decoded.toString('utf8') : '';
           resolve({
             status: res.statusCode,
@@ -185,6 +214,13 @@ async function request(url, options = {}, redirectCount = 0) {
     const nextUrl = new URL(response.location, target).toString();
     const nextMethod = response.status === 307 || response.status === 308 ? method : 'GET';
     const nextOptions = { ...options, method: nextMethod, cookies: jar };
+    if (new URL(nextUrl).origin !== target.origin) {
+      if (nextMethod !== 'GET' && nextMethod !== 'HEAD') throw new Error('拒绝向不同来源重发请求内容');
+      delete nextOptions.cookie;
+      nextOptions.cookies = {};
+      nextOptions.headers = {};
+      delete nextOptions.referer;
+    }
     if (nextMethod === 'GET') {
       delete nextOptions.form;
       delete nextOptions.json;
@@ -207,148 +243,101 @@ async function requestJson(url, options = {}) {
   return { ...res, json };
 }
 
-const os = require('node:os');
-const fs = require('node:fs');
-const { spawnSync } = require('node:child_process');
-
 function looksLikeChallenge(status, text) {
   if (status !== 403 && status !== 429 && status !== 503) return false;
   const sample = String(text || '').slice(0, 4000);
   return /just a moment|challenge-platform|cf-challenge|attention required|checking your browser|cf-browser-verification/i.test(sample);
 }
 
-/**
- * 用系统 curl 发起请求（Cloudflare 对 Node TLS 指纹不友好时的回退通道）。
- */
-function curlRequest(url, options = {}, jar = {}) {
-  const tmpBase = pathJoinTemp('attreq-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2));
-  const bodyFile = tmpBase + '.body';
-  const headerFile = tmpBase + '.hdr';
-  const postFile = tmpBase + '.post';
+// 回退通道只允许未登录的公开读取。含凭据或正文的请求只走内存中的 Node 通道。
+function canUseCurl(url, options, jar) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (!['GET', 'HEAD'].includes(method) || options.cookie || Object.keys(jar).length ||
+      Object.keys(options.cookies || {}).length || options.noCurlFallback ||
+      ['body', 'json', 'form'].some((key) => options[key] !== undefined) ||
+      Object.keys(options.headers || {}).some((key) => !/^(accept|accept-language|referer|x-requested-with)$/i.test(key))) {
+    return false;
+  }
   try {
-    const method = String(options.method || 'GET').toUpperCase();
-    const userAgent = options.userAgent || DEFAULT_UA;
-    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 20000;
-    const args = [
-      '-sS',
-      '-L',
-      '--compressed',
-      '--max-time',
-      String(Math.max(5, Math.ceil(timeoutMs / 1000))),
-      '-A',
-      userAgent,
-      '-D',
-      headerFile,
-      '-o',
-      bodyFile,
-      '-w',
-      '%{http_code}\n%{url_effective}',
-    ];
-    const headers = { ...(options.headers || {}) };
-    if (options.accept && !headers.Accept) headers.Accept = options.accept;
-    if (options.referer && !headers.Referer) headers.Referer = options.referer;
-    const cookieStr = options.cookie ? String(options.cookie) : formatCookieJar(jar);
-    if (cookieStr && !headers.Cookie) headers.Cookie = cookieStr;
-    if (options.json !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    if (options.form !== undefined && !options.multipart && !headers['Content-Type']) {
-      headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
-    }
-    for (const [k, v] of Object.entries(headers)) {
-      if (v === undefined || v === null) continue;
-      args.push('-H', `${k}: ${v}`);
-    }
-    if (options.json !== undefined) {
-      args.push('--data-raw', JSON.stringify(options.json));
-    } else if (options.form !== undefined) {
-      const entries = options.form instanceof URLSearchParams ? [...options.form.entries()] : Object.entries(options.form || {});
-      for (const [k, v] of entries) {
-        if (v === undefined || v === null) continue;
-        if (options.multipart) args.push('-F', `${k}=${String(v)}`);
-        else args.push('--data-urlencode', `${k}=${String(v)}`);
-      }
-    } else if (options.body !== undefined) {
-      fs.writeFileSync(postFile, Buffer.isBuffer(options.body) ? options.body : Buffer.from(String(options.body), 'utf8'));
-      args.push('--data-binary', '@' + postFile);
-    }
-    if (method !== 'GET' && options.json === undefined && options.form === undefined && options.body === undefined) {
-      args.push('-X', method);
-    } else if (method !== 'GET' && method !== 'POST') {
-      args.push('-X', method);
-    }
-    args.push(url);
-
-    const res = spawnSync('curl', args, { encoding: 'utf8', timeout: timeoutMs + 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
-    if (res.error) {
-      const error = new Error(res.error.code === 'ENOENT' ? '系统未安装 curl，且 Node 直连被目标站点拦截' : 'curl 请求失败: ' + res.error.message);
-      error.code = res.error.code;
-      throw error;
-    }
-    const out = String(res.stdout || '').trim().split(/\r?\n/);
-    const status = Number(out[out.length - 2]) || 0;
-    const finalUrl = out[out.length - 1] || url;
-    let rawHeaders = '';
-    try {
-      rawHeaders = fs.readFileSync(headerFile, 'utf8');
-    } catch (_) {}
-    // 解析每个响应块（重定向会有多个）中的 set-cookie
-    for (const line of rawHeaders.split(/\r?\n/)) {
-      const m = /^set-cookie:\s*(.+)$/i.exec(line.trim());
-      if (m) absorbSetCookie(jar, m[1]);
-    }
-    const body = fs.existsSync(bodyFile) ? fs.readFileSync(bodyFile) : Buffer.alloc(0);
-    const data = body.toString('utf8');
-    return {
-      status,
-      headers: {},
-      data,
-      buffer: null,
-      url: finalUrl,
-      location: '',
-    };
-  } finally {
-    for (const file of [bodyFile, headerFile, postFile]) {
-      try {
-        fs.rmSync(file, { force: true });
-      } catch (_) {}
-    }
+    const target = new URL(url);
+    return ['https:', 'http:'].includes(target.protocol) && !target.username && !target.password;
+  } catch {
+    return false;
   }
 }
 
-function pathJoinTemp(name) {
-  return pathJoin(os.tmpdir(), name);
+// 异步执行，避免网络超时期间阻塞整个扩展宿主。正文和元数据都从管道读取，不产生临时文件。
+async function curlRequest(url, options = {}, jar = {}) {
+  if (!canUseCurl(url, options, jar)) throw new Error('curl 仅支持无凭据的公开读取请求');
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 20000;
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_BODY_BYTES;
+  const args = [
+    '--disable', '-sS', '--globoff', '--proto', '=http,https', '--proto-redir', '=http,https',
+    ...(options.redirect === 'manual' ? [] : ['-L', '--max-redirs', '6']),
+    ...(String(options.method || '').toUpperCase() === 'HEAD' ? ['--head'] : []),
+    '--compressed', '--max-time', String(Math.ceil(timeoutMs / 1000)),
+    '--max-filesize', String(maxBytes), '-A', options.userAgent || DEFAULT_UA,
+    '-w', '\\n%{http_code}\\n%{url_effective}\\n%{redirect_url}',
+  ];
+  const headers = { ...(options.headers || {}) };
+  if (options.accept && !headers.Accept) headers.Accept = options.accept;
+  if (options.referer && !headers.Referer) headers.Referer = options.referer;
+  for (const [key, value] of Object.entries(headers)) {
+    if (value != null) args.push('-H', `${key}: ${value}`);
+  }
+  args.push('--', String(url));
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync('curl', args, {
+      encoding: 'buffer', timeout: timeoutMs + 1000, windowsHide: true, maxBuffer: maxBytes + 16384,
+    }));
+  } catch (error) {
+    if (error.code === 63 || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw tooLarge();
+    const message = error.code === 'ENOENT' ? '系统未安装 curl' : 'curl 请求失败';
+    throw Object.assign(new Error(message), { code: error.code });
+  }
+  const locationAt = stdout.lastIndexOf(10);
+  const urlAt = stdout.lastIndexOf(10, locationAt - 1);
+  const statusAt = stdout.lastIndexOf(10, urlAt - 1);
+  if (statusAt < 0) throw new Error('curl 返回格式无效');
+  if (statusAt > maxBytes) throw tooLarge();
+  return {
+    status: Number(stdout.toString('utf8', statusAt + 1, urlAt)),
+    headers: {},
+    data: String(options.method || '').toUpperCase() === 'HEAD' ? '' : stdout.toString('utf8', 0, statusAt),
+    buffer: null,
+    url: stdout.toString('utf8', urlAt + 1, locationAt),
+    location: stdout.toString('utf8', locationAt + 1),
+  };
 }
 
-function pathJoin(dir, name) {
-  return dir.replace(/[\\/]+$/, '') + (process.platform === 'win32' ? '\\' : '/') + name;
-}
-
-/**
- * 优先 Node 直连；遇到 Cloudflare 挑战或网络错误时自动用系统 curl 重试。
- */
 async function smartRequest(url, options = {}) {
   const jar = options.cookies && typeof options.cookies === 'object' ? options.cookies : {};
+  if (!canUseCurl(url, options, jar)) return request(url, { ...options, cookies: jar });
   if (options.preferCurl) return curlRequest(url, options, jar);
+  let response;
   try {
-    const res = await request(url, { ...options, cookies: jar });
-    if (looksLikeChallenge(res.status, res.data)) {
-      try {
-        return curlRequest(url, options, jar);
-      } catch (_) {
-        return res;
-      }
-    }
-    return res;
+    response = await request(url, { ...options, cookies: jar });
   } catch (error) {
-    if (options.noCurlFallback) throw error;
+    if (error.code === 'REQUEST_TOO_LARGE' || Object.keys(jar).length) throw error;
     try {
-      return curlRequest(url, options, jar);
+      return await curlRequest(url, options, jar);
     } catch (curlError) {
-      throw error;
+      throw curlError.code === 'REQUEST_TOO_LARGE' ? curlError : error;
     }
   }
+  if (!Object.keys(jar).length && looksLikeChallenge(response.status, response.data)) {
+    try {
+      return await curlRequest(url, options, jar);
+    } catch {
+      return response;
+    }
+  }
+  return response;
 }
 
 module.exports = {
+  sameOriginUrl,
   DEFAULT_UA,
   parseCookieString,
   formatCookieJar,

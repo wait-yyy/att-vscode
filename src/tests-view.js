@@ -25,11 +25,14 @@ class TestsSidebarProvider {
     this.view = webviewView;
     this.visible = !!webviewView.visible;
     const mediaRoot = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
-    webviewView.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
-    webviewView.webview.html = this.buildHtml(webviewView.webview, mediaRoot);
-    webviewView.webview.onDidReceiveMessage((message) => {
+    const { webview } = webviewView;
+    // VS Code 更改 options 时可能立即重载现有 HTML。先放一个禁用所有资源的页面。
+    webview.html = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">`;
+    webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
+    webview.onDidReceiveMessage((message) => {
       this.ctx.handleTestsViewMessage(message).catch((error) => this.ctx.log('测试侧边栏消息处理失败：' + (error && error.message ? error.message : error)));
     });
+    webview.html = this.buildHtml(webview, mediaRoot);
     webviewView.onDidChangeVisibility(() => {
       this.visible = !!webviewView.visible;
       if (this.visible) this.refresh();

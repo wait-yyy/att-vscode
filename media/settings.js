@@ -151,10 +151,10 @@
           </div>`,
         )
         .join('');
-      return `<div class="st-block"><div class="st-block-title">各语言模板状态</div><div class="st-accounts">${rows}</div><div class="st-hint">模板文件默认放在 .att/templates/ 下；修改并保存模板后，新建题目会直接使用。</div></div>`;
+      return `<div class="st-block"><div class="st-block-title">各语言模板状态</div><div class="st-accounts">${rows}</div><div class="st-hint">模板文件默认放在全局数据目录的 templates/ 下；修改并保存模板后，新建题目会直接使用。</div></div>`;
     }
     if (sectionId === 'misc' && meta.dataDir) {
-      return `<div class="st-block"><div class="st-block-title">数据目录</div><div class="st-path">${esc(meta.dataDir)}</div><div class="st-hint">题目、测试与做题记录保存在工作区的 .att 目录（无工作区时存于插件全局存储）。</div></div>`;
+      return `<div class="st-block"><div class="st-block-title">数据目录</div><div class="st-path">${esc(meta.dataDir)}</div><div class="st-hint">所有项目和空窗口共用这里的题目、代码、测试与做题记录。旧项目请通过迁移命令合并。</div></div>`;
     }
     return '';
   }
@@ -184,7 +184,7 @@
           <span class="st-logo">${icon('settings', 19)}</span>
           <div>
             <h1>ATT 设置</h1>
-            <p>ATT 算法训练助手${meta.version ? ` · v${esc(meta.version)}` : ''}${meta.companion ? ` · Companion ${meta.companion.running ? `运行中 :${esc(meta.companion.port)}` : '未启动'}` : ''}</p>
+            <p>ATT 算法训练助手${meta.version ? ` · v${esc(meta.version)}` : ''}${meta.companion ? ` · Companion ${esc(meta.companion.status)}` : ''}</p>
           </div>
         </div>
         <div class="st-top-actions">
@@ -198,7 +198,7 @@
       <main class="st-sections">${sections}</main>
       <footer class="st-foot">
         <span>更多数据操作：</span>
-        <button class="btn ghost small" data-cmd="att.openWorkDir">打开做题目录</button>
+        <button class="btn ghost small" data-cmd="att.openWorkDir">打开全局数据目录</button>
         <button class="btn ghost small" data-cmd="att.refresh">刷新题库</button>
         <button class="btn ghost small" data-cmd="att.ai.test">测试 AI 连接</button>
       </footer>
@@ -372,7 +372,7 @@
     if (btn.id === 'st-save') save();
     else if (btn.id === 'st-json') post({ type: 'openSettingsJson' });
     else if (btn.id === 'st-reset') {
-      if (window.confirm('将 ATT 的全部设置恢复为默认值（不影响已保存的 OJ 账号与 AI Key）？')) post({ type: 'reset' });
+      if (window.confirm('将 ATT 的全部设置恢复为默认值（不影响已保存的 OJ 账号与 AI Key）？')) { dirty = false; post({ type: 'reset' }); }
     }
   });
 
@@ -388,12 +388,13 @@
     if (!message || typeof message !== 'object') return;
     switch (message.type) {
       case 'state':
+        if (dirty) break;
         S = message.state;
         dirty = false;
         render();
         break;
       case 'saved':
-        dirty = false;
+        dirty = !!message.result?.errors?.length;
         updateDirtyUi();
         break;
       case 'toast':

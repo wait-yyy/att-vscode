@@ -120,15 +120,20 @@ function buildLimitedRunInvocation(cmd, args, limits = {}) {
   return { command: '/bin/sh', args: ['-c', script, 'att-runner', cmd, ...args] };
 }
 
-function appendCapped(target, chunk, truncated) {
-  const room = MAX_OUTPUT_BYTES - target.length;
-  if (room <= 0) {
-    truncated.flag = true;
-    return target;
-  }
-  const keep = chunk.slice(0, room);
-  if (keep.length < chunk.length) truncated.flag = true;
-  return target + keep;
+// 在解码前按字节截断。分段 UTF-8 在 close 时一次性解码，不把完整输出保留在内存。
+function cappedOutput() {
+  const parts = [];
+  let size = 0;
+  return {
+    append(chunk) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const room = MAX_OUTPUT_BYTES - size;
+      if (room > 0) parts.push(bytes.subarray(0, room));
+      size += bytes.length;
+    },
+    text: () => Buffer.concat(parts).toString('utf8'),
+    get truncated() { return size > MAX_OUTPUT_BYTES; },
+  };
 }
 
 function runCommand(cmd, args, opts = {}) {
@@ -142,26 +147,21 @@ function runCommand(cmd, args, opts = {}) {
       windowsHide: true,
       detached: process.platform !== 'win32',
     });
-    let stdout = '',
-      stderr = '',
-      timedOut = false;
-    const truncated = { flag: false };
+    const stdout = cappedOutput();
+    const stderr = cappedOutput();
+    let timedOut = false;
     const startTime = Date.now();
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessTree(proc);
-    }, opts.timeout);
-    proc.stdout.setEncoding('utf8').on('data', (chunk) => {
-      stdout = appendCapped(stdout, chunk, truncated);
-    });
-    proc.stderr.setEncoding('utf8').on('data', (chunk) => {
-      stderr = appendCapped(stderr, chunk, truncated);
-    });
+    }, opts.timeout || DEFAULT_RUN_TIMEOUT_MS);
+    proc.stdout.on('data', (chunk) => stdout.append(chunk));
+    proc.stderr.on('data', (chunk) => stderr.append(chunk));
     proc.stdin.on('error', (err) => {
-      if (err.code !== 'EPIPE' && err.code !== 'ERR_STREAM_DESTROYED') stderr += err.message;
+      if (err.code !== 'EPIPE' && err.code !== 'ERR_STREAM_DESTROYED') stderr.append(err.message);
     });
     proc.on('error', (err) => {
-      stderr += err.message;
+      stderr.append(err.code === 'ENOENT' ? `找不到命令 ${cmd}，请检查 PATH，安装工具链后重启 VS Code。` : err.message);
     });
     proc.on('close', (code, signal) => {
       clearTimeout(timer);
@@ -170,11 +170,12 @@ function runCommand(cmd, args, opts = {}) {
       resolve({
         code: code ?? -1,
         signal,
-        stdout,
-        stderr,
+        stdout: stdout.text(),
+        stderr: stderr.text(),
         time: Date.now() - startTime,
         timeOut: timedOut || cpuExceeded,
-        truncated: truncated.flag,
+        truncated: stdout.truncated || stderr.truncated,
+        outputExceeded: stdout.truncated,
       });
     });
     proc.stdin.end(opts.input);
@@ -208,7 +209,7 @@ async function withCompiledProgram(language, sourceCode, execute, options = {}) 
   if (typeof sourceCode !== 'string') {
     return { error: '缺少源代码', stage: 'compile', compiled: false };
   }
-  if (sourceCode.length > 2 * 1024 * 1024) {
+  if (Buffer.byteLength(sourceCode) > 2 * 1024 * 1024) {
     return { error: '源代码过长（最多 2MB）', stage: 'compile', compiled: false };
   }
   const lang = LANGUAGES[language];
@@ -265,7 +266,7 @@ function handleJudge(problem, language, sourceCode, overrides = {}) {
           .replace(/\r\n/g, '\n')
           .trim();
         const actual = result.stdout.replace(/\r\n/g, '\n').trim();
-        const pass = result.code === 0 && expected === actual && !result.timeOut;
+        const pass = result.code === 0 && expected === actual && !result.timeOut && !result.outputExceeded;
         results.push({ id, ...result, pass, expected, actual });
       }
       return { results };

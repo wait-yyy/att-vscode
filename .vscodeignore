@@ -21,3 +21,4 @@ tsconfig.json
 *.log
 package-lock.json
 RELEASING.md
+HANDOFF.md

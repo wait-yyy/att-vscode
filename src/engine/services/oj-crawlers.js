@@ -9,7 +9,7 @@ const {
   equationTexFromUrl,
   decodeHtmlEntities,
 } = require('../utils/rich-text-source');
-const { smartRequest, requestJson, parseCookieString } = require('../utils/http-request');
+const { smartRequest, requestJson, parseCookieString, sameOriginUrl } = require('../utils/http-request');
 const codeforces = require('./codeforces');
 const { cleanNowcoderTitle, reformatNowcoderSections } = require('../utils/nowcoder-format');
 
@@ -148,7 +148,7 @@ function parseAtCoderStatement(html) {
   const sampleEvents = [];
   for (const sec of sections) {
     const title = sec.title.trim();
-    const isSample = /(输入例|出力例|sample\s*(input|output)|example\s*(input|output))/i.test(title);
+    const isSample = /(入力例|输入例|出力例|sample\s*(input|output)|example\s*(input|output))/i.test(title);
     if (isSample) {
       const pres = [];
       const preRe = /<pre[^>]*>([\s\S]*?)<\/pre>/gi;
@@ -194,8 +194,11 @@ async function crawlAtCoderSingle(input, options = {}) {
   const task = typeof input === 'string' ? '' : input.task;
   const url = task ? `https://atcoder.jp/contests/${contest}/tasks/${task}` : String(input.url || '');
   if (!url) throw new Error('AtCoder URL 无效：需要 /contests/<比赛>/tasks/<题目> 形式');
-  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
+  const res = await (options.requestImpl || smartRequest)(sameOriginUrl(UA_HOSTS.atcoder, url), {
+    cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html',
+  });
   if (res.status !== 200) throw new Error(`AtCoder 题面获取失败（HTTP ${res.status}）`);
+  if (/^https:\/\/atcoder\.jp\/login\b/i.test(res.url || '')) throw new Error('AtCoder 题目需要登录，请检查登录状态和比赛权限');
   const html = res.data;
   const pageTitle = stripTags(firstMatch(html, /<title>([\s\S]*?)<\/title>/i));
   const contestName = stripTags(firstMatch(html, /class="contest-title"[^>]*>([\s\S]*?)<\/a>/i));
@@ -228,10 +231,10 @@ async function crawlAtCoderSingle(input, options = {}) {
   });
 }
 
-async function crawlAtCoderContest(contest) {
+async function crawlAtCoderContest(contest, options = {}) {
   const clean = String(contest || '').trim().toLowerCase();
   if (!/^[a-z0-9_-]+$/.test(clean)) throw new Error('AtCoder 比赛 ID 无效，示例：abc402');
-  const res = await smartRequest(`https://atcoder.jp/contests/${clean}/tasks`, { cookies: {}, timeoutMs: 20000, accept: 'text/html' });
+  const res = await (options.requestImpl || smartRequest)(`https://atcoder.jp/contests/${clean}/tasks`, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`AtCoder 比赛页面获取失败（HTTP ${res.status}）`);
   const html = res.data;
   const contestName = stripTags(firstMatch(html, /class="contest-title"[^>]*>([\s\S]*?)<\/a>/i)) || clean;
@@ -245,13 +248,13 @@ async function crawlAtCoderContest(contest) {
   const problems = [];
   for (const task of tasks) {
     try {
-      problems.push(await crawlAtCoderSingle({ contest: clean, task, url: `https://atcoder.jp/contests/${clean}/tasks/${task}` }));
+      problems.push(await crawlAtCoderSingle({ contest: clean, task }, options));
     } catch (error) {
       // 单题失败不阻断整场
     }
   }
   if (!problems.length) throw new Error(`AtCoder 比赛 ${clean} 的题面全部获取失败`);
-  return { contestName: `AtCoder ${contestName}`, problems };
+  return { contestName: `AtCoder ${contestName}`, problems, total: tasks.length };
 }
 
 // ===== 牛客 =====
@@ -471,7 +474,7 @@ function extractNowcoderSamplePart(block, kind) {
 async function crawlNowcoderSingle(input, options = {}) {
   const url = typeof input === 'string' ? input : input.url;
   if (!/nowcoder\.com\/acm\/(?:problem|contest)\//i.test(String(url || ''))) throw new Error('牛客 URL 无效');
-  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
+  const res = await smartRequest(sameOriginUrl(UA_HOSTS.nowcoder, url), { cookies: cookieJarFrom(options), timeoutMs: 20000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`牛客题目获取失败（HTTP ${res.status}）`);
   const parsed = parseNowcoderProblem(res.data);
   if (!parsed.title && !parsed.description) {
@@ -749,7 +752,7 @@ async function crawlQojSingle(problemId, options = {}) {
   const id = String(problemId || '').replace(/\D/g, '');
   if (!id) throw new Error('QOJ 题号无效');
   const url = `https://qoj.ac/problem/${id}/statement/default`;
-  const res = await smartRequest(url, { cookies: cookieJarFrom(options), timeoutMs: 25000, accept: 'text/html' });
+  const res = await (options.requestImpl || smartRequest)(url, { cookies: cookieJarFrom(options), timeoutMs: 25000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`QOJ 题面获取失败（HTTP ${res.status}）`);
   const parsed = parseQojStatement(res.data);
   const canonical = `https://qoj.ac/problem/${id}`;
@@ -782,10 +785,10 @@ async function crawlQojSingle(problemId, options = {}) {
   });
 }
 
-async function crawlQojContest(contestId) {
+async function crawlQojContest(contestId, options = {}) {
   const id = String(contestId || '').replace(/\D/g, '');
   if (!id) throw new Error('QOJ 比赛 ID 无效');
-  const res = await smartRequest(`https://qoj.ac/contest/${id}`, { cookies: {}, timeoutMs: 25000, accept: 'text/html' });
+  const res = await (options.requestImpl || smartRequest)(`https://qoj.ac/contest/${id}`, { cookies: cookieJarFrom(options), timeoutMs: 25000, accept: 'text/html' });
   if (res.status !== 200) throw new Error(`QOJ 比赛页面获取失败（HTTP ${res.status}）`);
   const html = res.data;
   const contestName = stripTags(firstMatch(html, /<title>([\s\S]*?)<\/title>/i)).replace(/\s*-\s*Contest\s*-\s*QOJ\.ac\s*$/i, '') || `QOJ Contest ${id}`;
@@ -800,11 +803,11 @@ async function crawlQojContest(contestId) {
   const problems = [];
   for (const pid of ids.slice(0, 15)) {
     try {
-      problems.push(await crawlQojSingle(pid));
+      problems.push(await crawlQojSingle(pid, options));
     } catch (_) {}
   }
   if (!problems.length) throw new Error(`QOJ 比赛 ${id} 的题面全部获取失败`);
-  return { contestName: `QOJ ${contestName}`, problems };
+  return { contestName: `QOJ ${contestName}`, problems, total: ids.length, truncated: ids.length > 15 };
 }
 
 // ===== HDU =====
@@ -1074,7 +1077,7 @@ async function crawlVjudgeSingle(handle, options = {}) {
       if (!data) {
         const iframe = /<iframe[^>]*id=["']frame-description["'][^>]*src=["']([^"']+)["']/i.exec(html);
         if (iframe) {
-          const src = ensureAbsoluteUrl(UA_HOSTS.vjudge, decodeHtmlEntities(iframe[1]));
+          const src = sameOriginUrl(canonical, decodeHtmlEntities(iframe[1]));
           const frame = await smartRequest(src, { cookies, timeoutMs: 20000, accept: 'text/html' });
           if (frame.status === 200) data = parseVjudgeDescriptionHtml(frame.data);
         }

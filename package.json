@@ -2,7 +2,7 @@
   "name": "algorithm-training-tool",
   "displayName": "ATT · 算法训练助手",
   "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、多 OJ 爬题（完整样例 + AI 翻译中文）、可定制分类与排序的题库（来源/自定义分类/状态/难度/标签）、侧边栏测试与无题面独立文件模式、本地编译运行（C++/C/Python/Java）、题面与代码左右分屏/同标签布局、Cookie 自动提交与多账号登录、独立口胡通道、分区设置面板与按语言自定义模板、cph-submit 与 AI 提示/找错/题解/翻译/造数据。",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "publisher": "waityyy",
   "author": "wait-yyy",
   "license": "GPL-3.0-only",
@@ -323,8 +323,14 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "att.migrateLibrary",
+        "title": "迁移旧题库到全局目录…",
+        "category": "ATT",
+        "icon": "$(folder-library)"
+      },
+      {
         "command": "att.openWorkDir",
-        "title": "打开做题目录（.att/work）",
+        "title": "打开全局数据目录",
         "category": "ATT",
         "icon": "$(folder-opened)"
       },
@@ -671,12 +677,24 @@
         "att.companion.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "启动时自动开启 Competitive Companion 接收器（与 CPH 相同默认端口 27121）"
+          "description": "启动时自动开启接收器。检测到 CPH 时，ATT 会将默认端口 27121 留给 CPH。"
         },
         "att.companion.port": {
-          "type": "number",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
           "default": 27121,
-          "description": "Competitive Companion / CPH Submit 接收端口"
+          "description": "自定义端口需同时添加到 Competitive Companion 的 Custom ports。默认端口仍会收题，cph-submit 只轮询 27121。"
+        },
+        "att.cph.writeCache": {
+          "type": "boolean",
+          "default": true,
+          "description": "在 ATT 工作目录维护 ATT 自己生成的 .prob 缓存。检测到 CPH 时自动只读，始终保留外部缓存。"
+        },
+        "att.editor.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "在源文件顶部显示 ATT 操作按钮。可关闭以减少与其他扩展的重复入口。"
         },
         "att.companion.autoOpen": {
           "type": "boolean",
@@ -706,12 +724,12 @@
         "att.standalone.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "独立文件模式：打开任意 .cpp / .c / .py / .java 文件（即使没有题面）也可以运行测试、仅编译并在侧边栏管理用例（用例存同目录 <文件名>.att-tests.json）"
+          "description": "独立文件模式：打开任意 .cpp / .c / .py / .java 文件（即使没有题面）也可以运行测试、仅编译并在侧边栏管理用例（用例存入全局数据目录 standalone/，兼容原同目录 .att-tests.json）"
         },
         "att.cphSubmit.languageId": {
           "type": "number",
           "default": 54,
-          "description": "CPH 提交使用的 Codeforces 语言 ID（54 = GNU G++17 64-bit，89 = GNU G++20 64-bit）"
+          "description": "CPH 提交的语言 ID。未显式设置时按文件选择 C++ 54、C 43、Python 70、Java 87。显式设置将覆盖所有语言。"
         },
         "att.submit.pollTimeoutSec": {
           "type": "number",
@@ -911,6 +929,12 @@
           "default": "auto",
           "description": "口胡通道默认生成的语言"
         },
+        "att.storage.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "全局数据目录（绝对路径，留空为用户主目录下的 .att）。切换后重载所有窗口生效，旧数据可通过「ATT: 迁移旧题库到全局目录」复制。"
+        },
         "att.statusBar.show": {
           "type": "boolean",
           "default": true,
@@ -921,22 +945,25 @@
     "viewsWelcome": [
       {
         "view": "att.problems",
-        "contents": "还没有题目。\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n也可以在浏览器安装 Competitive Companion，在题目页点「+」：题目会自动保存到这里，并创建工作目录与题面面板。"
+        "contents": "还没有题目。\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n[$(folder-opened) 迁移旧题库](command:att.migrateLibrary) · [打开全局数据目录](command:att.openWorkDir)\n\n全部文件夹共用这份题库。使用 CPH 时，可直接打开它生成的源文件读取样例。"
       }
     ]
   },
   "scripts": {
     "build": "node scripts/build.js",
     "watch": "node scripts/build.js --watch",
-    "test": "node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/nowcoder-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
-    "verify": "node scripts/build.js && node --test test/core.test.js test/server.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/rich-text.test.js test/translator.test.js test/ui-theme.test.js test/settings-schema.test.js test/problem-list.test.js test/statement-format.test.js test/problem-origin.test.js test/list-crawl.test.js test/nowcoder-format.test.js test/browser-login.test.js test/nowcoder-submit.test.js",
+    "test": "node scripts/test.js",
+    "test:host": "node scripts/smoke.js",
+    "test:vsix": "node scripts/build.js && node scripts/smoke.js --vsix",
+    "verify": "node scripts/build.js && node scripts/test.js",
     "package": "node scripts/package.js",
     "release:bump": "node scripts/version.js",
     "publish:marketplace": "node scripts/publish-marketplace.js"
   },
   "devDependencies": {
     "@vscode/vsce": "^3.2.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "yauzl": "^3.4.0"
   },
   "dependencies": {
     "ws": "^8.23.4"

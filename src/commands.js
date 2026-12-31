@@ -13,12 +13,19 @@ function registerCommands(ctx) {
   };
   const targetUri = (arg) => (arg && arg.fsPath ? arg : null);
 
-  reg('att.openPanel', async () => {
+  reg('att.openPanel', async (arg) => {
+    if (targetUri(arg)) {
+      if (!ctx.ensureTargetFor(arg)) return;
+    } else if (vscode.window.activeTextEditor) ctx.syncActive();
     ctx.panel.ensure(false);
-    ctx.syncActive();
+    ctx.pushState();
   });
 
-  reg('att.tests.open', () => ctx.openTestsView());
+  reg('att.tests.open', (arg) => {
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
+    ctx.refreshActiveFile();
+    return ctx.openTestsView();
+  });
 
   reg('att.kouhu.open', async () => {
     ctx.kouhuPanel.ensure(false);
@@ -74,12 +81,12 @@ function registerCommands(ctx) {
   reg('att.deleteProblem', (arg) => ctx.deleteProblem(arg));
 
   reg('att.runSamples', async (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     await ctx.runTests({});
   });
 
   reg('att.compile', async (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     await ctx.compileCheck();
   });
 
@@ -94,17 +101,17 @@ function registerCommands(ctx) {
   reg('att.toggleCompanion', () => ctx.toggleCompanion());
 
   reg('att.cphSubmit', (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     return ctx.cphSubmit();
   });
 
   reg('att.submit', (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     return ctx.submitAuto();
   });
 
   reg('att.submitBrowser', (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     return ctx.submitBrowser();
   });
 
@@ -120,7 +127,7 @@ function registerCommands(ctx) {
   reg('att.login.nowcoder', () => ctx.browserLoginCommand('nowcoder'));
 
   reg('att.ai.hint', async (arg) => {
-    if (targetUri(arg)) ctx.ensureTargetFor(arg);
+    if (targetUri(arg) && !ctx.ensureTargetFor(arg)) return;
     if (!ctx.currentTarget) {
       vscode.window.showWarningMessage('请先把光标放在一道题的源文件里（.cpp / .c / .py / .java）。');
       return;
@@ -216,11 +223,15 @@ function registerCommands(ctx) {
 
   reg('att.refresh', () => {
     ctx.store.invalidate();
-    ctx.syncActive();
+    if (vscode.window.activeTextEditor) ctx.syncActive();
+    else ctx.refreshActiveFile();
+    ctx.lensesChanged.fire();
     ctx.refreshTree();
     ctx.pushState();
     vscode.window.setStatusBarMessage('$(check) ATT：已重新读取题库与做题记录', 2500);
   });
+
+  reg('att.migrateLibrary', () => ctx.library.choose());
 
   reg('att.openWorkDir', async () => {
     fs.mkdirSync(ctx.storageRoot, { recursive: true });

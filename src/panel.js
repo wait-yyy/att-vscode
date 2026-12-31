@@ -43,9 +43,8 @@ class AttPanel {
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] },
     );
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
-    panel.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
-    panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     panel.webview.onDidReceiveMessage((message) => this.ctx.handleWebviewMessage(message));
+    panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     panel.onDidDispose(() => {
       if (this.panel === panel) this.panel = null;
     });

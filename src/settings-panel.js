@@ -72,7 +72,7 @@ class SettingsPanel {
         break;
       }
       case 'command':
-        if (typeof message.name === 'string' && message.name.startsWith('att.')) {
+        if (SETTINGS_SCHEMA.some((section) => section.fields.some((field) => field.action && field.action === message.name))) {
           await vscode.commands.executeCommand(message.name);
           setTimeout(() => this.sendState().catch(() => {}), 400);
         }

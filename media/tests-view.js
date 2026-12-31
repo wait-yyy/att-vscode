@@ -3,7 +3,7 @@
   'use strict';
 
   const vscode = acquireVsCodeApi();
-  const post = (message) => vscode.postMessage(message);
+  const post = (message) => vscode.postMessage({ ...message, key: S?.key });
   const esc = (value) => window.ATTUtil.escapeHtml(value);
   const $ = (id) => document.getElementById(id);
 
@@ -33,6 +33,7 @@
     AC: { label: 'AC', text: '全部通过', cls: 'ok', icon: 'check' },
     WA: { label: 'WA', text: '答案错误', cls: 'bad', icon: 'x' },
     TLE: { label: 'TLE', text: '超出时限', cls: 'warn', icon: 'clock' },
+    OLE: { label: 'OLE', text: '输出超限', cls: 'warn', icon: 'alert' },
     RE: { label: 'RE', text: '运行错误', cls: 'warn', icon: 'alert' },
     CE: { label: 'CE', text: '编译错误', cls: 'bad', icon: 'x' },
     SKIPPED: { label: '—', text: '没有测试', cls: 'muted', icon: 'minus' },
@@ -59,8 +60,14 @@
   let S = null;
   let tests = [];
   let dirty = false;
+  let saveFailed = false;
+  let revision = '';
+  let sequence = 0;
+  let pending = 0;
   let saveTimer = 0;
   let seenWaTs = null;
+  // 切题可能早于宿主确认保存。只在当前视图内保留待确认和失败的编辑。
+  const drafts = new Map();
 
   function cloneTests(list) {
     return (Array.isArray(list) ? list : []).map((item) => ({
@@ -78,14 +85,24 @@
   function flushSave() {
     window.clearTimeout(saveTimer);
     saveTimer = 0;
-    if (!dirty) return;
+    if (!dirty || saveFailed) return;
     dirty = false;
-    post({ type: 'save', tests: cloneTests(tests) });
+    const previous = pending;
+    pending = ++sequence;
+    const draft = { tests: cloneTests(tests), revision, seq: pending };
+    drafts.set(S.key, draft);
+    post({ type: 'save', ...draft, previous });
     updateHint();
   }
 
-  function scheduleSave() {
+  function markEdited(immediate = false) {
     dirty = true;
+    if (saveFailed) {
+      // 暂停期间继续编辑同一份草稿，同时使先前发出的读取请求失效。
+      sequence++;
+      return;
+    }
+    if (immediate) return flushSave();
     updateHint();
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(flushSave, 450);
@@ -94,7 +111,15 @@
   function updateHint() {
     const hint = $('tv-hint');
     if (!hint) return;
-    hint.textContent = dirty ? '有未保存的修改（即将自动保存）' : '编辑自动保存到 tests.json';
+    const source = S?.cphSource === 'linked' ? '当前读取 CPH 样例，编辑后另存为 ATT 用例' :
+      S?.cphSource === 'override' ? '当前使用 ATT 用例，CPH 原文件保持不变' : `编辑自动保存到 ${S?.testsFile || '全局题库'}`;
+    const recovery = $('tv-recovery');
+    if (recovery) recovery.hidden = !saveFailed;
+    $('app').querySelectorAll('#tv-run, #tv-submit, #tv-cph, [data-action="run"]').forEach((button) => {
+      button.disabled = saveFailed || !!S.busy || (button.id === 'tv-run' && !tests.length);
+    });
+    hint.textContent = saveFailed ? '保存失败，已暂停自动保存和运行。可继续编辑，核对 ATT 输出后再重试。' :
+      dirty ? '有未保存的修改（即将自动保存）' : pending ? '正在保存…' : source;
     hint.className = `tv-hint ${dirty ? 'dirty' : ''}`;
   }
 
@@ -118,6 +143,7 @@
     if (!item) return '';
     if (item.pass) return `<span class="chip ok">PASS</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
     if (item.timeOut) return `<span class="chip warn">TLE</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
+    if (item.outputExceeded) return '<span class="chip warn">OLE</span>';
     if (item.exitCode !== 0) return `<span class="chip warn">RE</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
     return `<span class="chip bad">WA</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
   }
@@ -178,7 +204,7 @@
     const actualBody = actual === '' ? '<span class="empty-output">（空）</span>' : esc(actual);
     parts.push(`<div class="tv-actual"><div class="tv-actual-label">实际输出</div><pre class="code-block">${actualBody}</pre></div>`);
     if (status.stderr) parts.push(`<div class="tv-actual"><div class="tv-actual-label">stderr</div><pre class="code-block">${esc(status.stderr)}</pre></div>`);
-    if (status.truncated) parts.push('<div class="note muted">输出超过 2MB，已截断</div>');
+    if (status.truncated) parts.push('<div class="note muted">输出流超过 2 MiB，已截断</div>');
     return `<div class="tv-card-failure">${parts.join('')}</div>`;
   }
 
@@ -379,7 +405,12 @@
         <span class="toolbar-spacer"></span>
         <button class="btn ghost small icon-only" id="tv-open" title="在题目面板中查看题面">${icon('book', 14)}</button>
       </div>
-      <div class="tv-hint" id="tv-hint"></div>
+      <div class="tv-hint" id="tv-hint" role="status"></div>
+      <div id="tv-recovery" hidden>
+        <button class="btn tonal small" id="tv-retry">重试保存</button>
+        <button class="btn ghost small" id="tv-reload">读取磁盘版本</button>
+      </div>
+      ${S.cphSource === 'override' ? '<button class="btn ghost small" id="tv-cph">备份并重新跟随 CPH 样例</button>' : ''}
       ${renderResults()}
       ${
         tests.length
@@ -432,14 +463,14 @@
 
   function addTest() {
     tests.push({ input: '', output: '' });
-    dirty = true;
+    markEdited(true);
     render();
     const areas = document.querySelectorAll('.tv-card:last-child textarea');
     if (areas.length) areas[0].focus();
-    flushSave();
   }
 
   function runAll() {
+    if (saveFailed) return;
     flushSave();
     post({ type: 'run' });
   }
@@ -457,7 +488,19 @@
     }
     const btn = event.target.closest('button');
     if (!btn) return;
+    if (btn.id === 'tv-retry') {
+      saveFailed = false;
+      flushSave();
+      return;
+    }
+    if (btn.id === 'tv-reload') return post({ type: 'reloadTests', seq: sequence });
+    if (btn.disabled || (saveFailed && (btn.id === 'tv-submit' || btn.id === 'tv-cph' || btn.dataset.action === 'run'))) return;
     if (btn.id === 'tv-run') return runAll();
+    if (btn.id === 'tv-cph') {
+      flushSave();
+      post({ type: 'followCph' });
+      return;
+    }
     if (btn.id === 'tv-submit') {
       if (S && S.busy) return;
       flushSave();
@@ -473,9 +516,8 @@
       post({ type: 'runIndex', index });
     } else if (action === 'delete' && tests[index]) {
       tests.splice(index, 1);
-      dirty = true;
+      markEdited(true);
       render();
-      flushSave();
     }
   });
 
@@ -486,7 +528,7 @@
     const field = target.dataset.field;
     if (!Number.isInteger(index) || !tests[index] || (field !== 'input' && field !== 'output')) return;
     tests[index][field] = target.value;
-    scheduleSave();
+    markEdited();
   });
 
   document.addEventListener('keydown', (event) => {
@@ -496,23 +538,62 @@
     runAll();
   });
 
+  window.addEventListener('blur', flushSave);
+  window.addEventListener('pagehide', flushSave);
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
-    if (message.type === 'state') {
+    if (message.type === 'reloaded') {
+      if (message.state.key !== S?.key || !saveFailed || message.seq !== sequence) return;
+      post({ type: 'reloadApplied', seq: drafts.get(S.key).seq });
+      drafts.delete(S.key);
+      dirty = false;
+      saveFailed = false;
+    }
+    if (message.type === 'state' || message.type === 'reloaded') {
       const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
+      const newKey = message.state.empty ? '__empty__' : message.state.key;
+      if (prevKey !== newKey) flushSave();
       S = message.state;
-      const newKey = S.empty ? '__empty__' : S.key;
       if (newKey !== prevKey) {
         window.clearTimeout(saveTimer);
         saveTimer = 0;
-        dirty = false;
-        tests = cloneTests(S.tests);
+        const draft = drafts.get(newKey);
+        saveFailed = !!draft?.failed;
+        dirty = saveFailed;
+        pending = draft && !saveFailed ? draft.seq : 0;
+        revision = draft?.revision ?? S.revision;
+        tests = saveFailed ? draft.tests : cloneTests(draft?.tests ?? S.tests);
         if (newKey === '__empty__') seenWaTs = null;
-      } else if (!dirty) {
+      } else if (!dirty && !pending) {
+        revision = S.revision;
         tests = cloneTests(S.tests);
       }
       render();
+    } else if (message.type === 'saved') {
+      const draft = drafts.get(message.key);
+      if (!draft || draft.seq !== message.seq) return;
+      if (message.ok) drafts.delete(message.key);
+      else {
+        draft.failed = true;
+        draft.revision = message.revision ?? draft.revision;
+      }
+      if (message.key !== S?.key || message.seq !== pending) return;
+      pending = 0;
+      if (message.ok) {
+        revision = message.revision;
+        saveFailed = false;
+        updateHint();
+        return;
+      }
+      // 保存期间可能又有输入。保留最新文本，停止定时器，直到用户明确重试。
+      window.clearTimeout(saveTimer);
+      saveTimer = 0;
+      draft.tests = tests;
+      revision = draft.revision;
+      saveFailed = true;
+      dirty = true;
+      updateHint();
     } else if (message.type === 'toast') {
       toast(message.level, message.message);
     } else if (message.type === 'theme') {

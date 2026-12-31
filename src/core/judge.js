@@ -79,6 +79,7 @@ function verdictOf(cases) {
   if (cases.every((item) => item.pass)) return 'AC';
   const firstFail = cases.find((item) => !item.pass);
   if (firstFail.timeOut) return 'TLE';
+  if (firstFail.outputExceeded) return 'OLE';
   if (firstFail.exitCode !== 0) return 'RE';
   return 'WA';
 }
@@ -144,7 +145,7 @@ async function runTests(input) {
     const expected = normalizeOutput(tests[index].output);
     const actual = normalizeOutput(result.stdout);
     const exitCode = typeof result.code === 'number' ? result.code : -1;
-    const pass = !result.timeOut && exitCode === 0 && actual === expected;
+    const pass = !result.timeOut && !result.outputExceeded && exitCode === 0 && actual === expected;
     return {
       index,
       input: tests[index].input,
@@ -157,6 +158,7 @@ async function runTests(input) {
       signal: result.signal || null,
       stderr: truncate(result.stderr || '', 4000),
       truncated: !!result.truncated,
+      outputExceeded: !!result.outputExceeded,
     };
   });
   const passed = cases.filter((item) => item.pass).length;

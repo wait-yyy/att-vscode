@@ -2,11 +2,12 @@
 
 // 构建 dist/extension.js 并用 @vscode/vsce 打成 .vsix（不联网、不发布）。
 // 用法：node scripts/package.js [--out <file.vsix>] [--pre-release]
-// 产物默认在项目根目录：att-vscode-<version>.vsix
+// 产物默认在项目根目录：algorithm-training-tool-<version>.vsix
 
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const { verifyVsix, defaultVsix } = require('./vsix');
 
 const root = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -27,9 +28,7 @@ function runBuild() {
 }
 
 async function main() {
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const id = `${manifest.name}-${manifest.version}`;
-  const out = argValue('--out') || `${id}.vsix`;
+  const out = argValue('--out') || defaultVsix;
   const packagePath = path.resolve(root, out);
 
   // vsce 需要可加载的本地依赖；未安装时给出明确提示
@@ -53,6 +52,7 @@ async function main() {
     skipLicense: false,
   });
 
+  await verifyVsix(packagePath);
   const size = fs.statSync(packagePath).size;
   console.log(
     `[package] ${path.basename(packagePath)} · ${(size / 1024 / 1024).toFixed(2)} MB · ${((Date.now() - started) / 1000).toFixed(1)}s`

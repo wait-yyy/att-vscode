@@ -156,9 +156,18 @@ function buildChatBody(cfg, protocol, messages, maxTokens) {
   if (protocol === 'responses') {
     return hasLimit ? { ...body, input: messages, max_output_tokens: Math.floor(maxTokens) } : { ...body, input: messages };
   }
-  if (!hasLimit && protocol === 'messages') {
-    // Anthropic 的 messages 接口要求 max_tokens 必填，给一个宽松上限兜底；其余协议不传以使用模型默认上限
-    return { ...body, messages, max_tokens: 32000 };
+  if (protocol === 'messages') {
+    // Anthropic 将系统提示放在顶层，messages 只接受 user / assistant。
+    const system = messages.filter((message) => message.role === 'system').flatMap(({ content }) =>
+      typeof content === 'string' ? [{ type: 'text', text: content }] : content,
+    );
+    if (system.length) body.system = system;
+    body.temperature = Math.min(1, cfg.temperature);
+    return {
+      ...body,
+      messages: messages.filter((message) => message.role !== 'system'),
+      max_tokens: hasLimit ? Math.floor(maxTokens) : 32000,
+    };
   }
   return hasLimit ? { ...body, messages, max_tokens: Math.floor(maxTokens) } : { ...body, messages };
 }

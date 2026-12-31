@@ -8,6 +8,7 @@ const path = require('node:path');
 const config = require('./config');
 const judge = require('./core/judge');
 const ojCore = require('./core/oj');
+const { readJson, writeJson, withLibraryLock, checkedLibraryPath } = require('./core/store');
 const { buildThemeCss } = require('./ui-theme');
 
 const HISTORY_KEY = 'att.kouhu.history';
@@ -40,13 +41,38 @@ class KouhuPanel {
     return !!this.panel;
   }
 
-  get history() {
-    const saved = this.ctx.ext.globalState.get(HISTORY_KEY, []);
-    return Array.isArray(saved) ? saved : [];
+  get historyFile() {
+    const root = this.ctx.storageRoot;
+    return checkedLibraryPath(root, path.join(root, 'kouhu-history.json'));
   }
 
-  async setHistory(list) {
-    await this.ctx.ext.globalState.update(HISTORY_KEY, (Array.isArray(list) ? list : []).slice(0, MAX_HISTORY));
+  get history() {
+    const file = this.historyFile;
+    const saved = readJson(file, undefined);
+    if (saved !== undefined) {
+      if (!Array.isArray(saved) || saved.some((item) => !item || typeof item !== 'object')) {
+        throw new Error('口胡历史格式异常，已保留原文件，请备份后修复 ' + file);
+      }
+      return saved;
+    }
+    const previous = this.ctx.ext.globalState.get(HISTORY_KEY, []);
+    if (!Array.isArray(previous) || !previous.length) return [];
+    return withLibraryLock(this.ctx.storageRoot, () => {
+      if (readJson(file, undefined) !== undefined) return this.history;
+      const initial = previous.slice(0, MAX_HISTORY);
+      writeJson(file, initial);
+      return initial;
+    });
+  }
+
+  async updateHistory(change) {
+    const list = withLibraryLock(this.ctx.storageRoot, () => {
+      const next = change(this.history).slice(0, MAX_HISTORY);
+      writeJson(this.historyFile, next);
+      return next;
+    });
+    await this.ctx.ext.globalState.update(HISTORY_KEY, undefined);
+    this.post({ type: 'history', history: list });
   }
 
   context() {
@@ -86,7 +112,10 @@ class KouhuPanel {
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
     panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     panel.webview.onDidReceiveMessage((message) => {
-      this.handleMessage(message).catch((error) => this.ctx.log('口胡通道消息处理失败：' + (error && error.message ? error.message : error)));
+      this.handleMessage(message).catch((error) => {
+        this.ctx.log('口胡通道消息处理失败：' + error.message);
+        this.toast('error', error.message);
+      });
     });
     panel.onDidDispose(() => {
       if (this.panel === panel) this.panel = null;
@@ -116,9 +145,7 @@ class KouhuPanel {
   }
 
   async addHistory(entry) {
-    const list = [entry, ...this.history.filter((item) => item.id !== entry.id)].slice(0, MAX_HISTORY);
-    await this.setHistory(list);
-    this.post({ type: 'history', history: list });
+    await this.updateHistory((list) => [entry, ...list.filter((item) => item.id !== entry.id)]);
   }
 
   async handleMessage(message) {
@@ -144,14 +171,11 @@ class KouhuPanel {
         this.toast('ok', '已复制到剪贴板');
         break;
       case 'historyDelete': {
-        const list = this.history.filter((item) => item.id !== message.id);
-        await this.setHistory(list);
-        this.post({ type: 'history', history: list });
+        await this.updateHistory((list) => list.filter((item) => item.id !== message.id));
         break;
       }
       case 'historyClear': {
-        await this.setHistory([]);
-        this.post({ type: 'history', history: [] });
+        await this.updateHistory(() => []);
         this.toast('ok', '已清空口胡历史');
         break;
       }

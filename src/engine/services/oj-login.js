@@ -7,7 +7,7 @@
 // 纯 Node，不依赖 vscode；网络请求可通过 options.requestImpl 注入以便单测。
 // 遇到验证码 / 风控 / SSO（洛谷、牛客等）时，密码登录抛 LoginUnsupportedError，由界面引导浏览器登录或粘贴 Cookie。
 
-const { smartRequest, formatCookieJar, parseCookieString } = require('../utils/http-request');
+const { smartRequest, formatCookieJar, parseCookieString, sameOriginUrl } = require('../utils/http-request');
 
 class LoginUnsupportedError extends Error {
   constructor(message, oj) {
@@ -118,13 +118,7 @@ function extractFormAction(html, fallback) {
     if (!/type\s*=\s*["']?password/i.test(form)) continue;
     const action = /\baction\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(form);
     const value = action ? action[1] ?? action[2] ?? action[3] ?? '' : '';
-    if (value) {
-      try {
-        return new URL(value, fallback).toString();
-      } catch {
-        return fallback;
-      }
-    }
+    if (value) return sameOriginUrl(fallback, decodeEntities(value));
     return fallback;
   }
   return fallback;
@@ -146,7 +140,13 @@ function cookieHeaderFromJar(jar) {
 }
 
 async function req(impl, url, options) {
-  return impl(url, options);
+  const response = await impl(url, options);
+  if (options.method === 'POST' && (response.status < 200 || response.status >= 300)) {
+    ensureNotChallenge(response, new URL(url).hostname);
+    throw new Error(`登录请求失败（HTTP ${response.status}）`);
+  }
+  if (response.url) sameOriginUrl(url, response.url);
+  return response;
 }
 
 // ===== 各平台登录适配 =====
@@ -173,6 +173,7 @@ async function loginAtCoder(requestImpl, { username, password, log }) {
   if (/Username or Password is invalid|invalid username or password|パスワードが正しくありません/i.test(text)) {
     throw new Error('AtCoder 用户名或密码错误');
   }
+  if (/type\s*=\s*["']?password\b/i.test(text)) throw new Error('AtCoder 登录未成功，仍停留在登录表单');
   if (!jar.REVEL_SESSION && !Object.keys(jar).some((key) => /session/i.test(key))) {
     throw new Error('AtCoder 登录未成功：未收到会话 Cookie（可能触发验证码或账号异常）');
   }
@@ -235,6 +236,7 @@ async function loginQoj(requestImpl, { username, password, log }) {
     throw new Error('QOJ 用户名或密码错误');
   }
   const hasSession = Object.keys(jar).some((key) => /UOJSESSID|uoj/i.test(key));
+  if (/type\s*=\s*["']?password\b/i.test(text)) throw new Error('QOJ 登录未成功，仍停留在登录表单');
   if (!hasSession) throw new Error('QOJ 登录未成功：未收到会话 Cookie（可能触发人机验证）');
   log?.(`QOJ 登录成功：${username}`);
   return { ok: true, cookie: cookieHeaderFromJar(jar), username, message: 'QOJ 登录成功' };
@@ -284,7 +286,7 @@ async function loginVjudge(requestImpl, { username, password, log }) {
   if (json && (json.success === false || json.error)) {
     throw new Error(`VJudge 登录失败：${json.error || json.msg || '账号或密码错误'}`);
   }
-  const success = (json && (json.success === true || json.ok === true)) || Object.keys(jar).length > 0;
+  const success = Object.keys(jar).length > 0 && (json?.success === true || json?.ok === true || /^success$/i.test(String(res.data).trim()));
   if (!success) throw new Error('VJudge 登录未成功（账号或密码错误）');
   log?.(`VJudge 登录成功：${username}`);
   return { ok: true, cookie: cookieHeaderFromJar(jar), username, message: 'VJudge 登录成功' };
@@ -553,10 +555,11 @@ async function verifyLoginOnce(oj, cookie, options = {}) {
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
           });
           const gj = (() => { try { return JSON.parse(String(gw.data || '')); } catch (_) { return null; } })();
-          if (gj && Number(gj.code) === 0 && gj.data && (gj.data.userId || gj.data.id || gj.data.uid)) {
-            return { ok: true, ownerId: String(gj.data.userId || gj.data.id || gj.data.uid), username: '', message: '牛客已登录' };
+          const ownerId = gj?.data?.userId ?? gj?.data?.id ?? gj?.data?.uid;
+          if (gw.status === 200 && Number(gj?.code) === 0 && Number(ownerId) > 0) {
+            return { ok: true, ownerId: String(ownerId), username: '', message: '牛客已登录' };
           }
-          if (gj && Number(gj.code) === 999) {
+          if (gj && [998, 999].includes(Number(gj.code))) {
             return { ok: false, message: '牛客未登录或登录已过期（仅获取到访客 Cookie）' };
           }
         } catch (_) {
@@ -566,10 +569,10 @@ async function verifyLoginOnce(oj, cookie, options = {}) {
         if (isBlockedResponse(res)) return { ok: null, message: '牛客风控拦截，暂时无法校验登录状态' };
         if (res.status !== 200) return { ok: false, message: `HTTP ${res.status}` };
         const state = parseNowcoderLoginState(res.data);
+        if (state.isLogin === false) return { ok: false, message: '牛客未登录或登录已过期' };
         if (state.isLogin === true || state.ownerId) {
           return { ok: true, ownerId: state.ownerId, username: '', message: '牛客已登录' };
         }
-        if (state.isLogin === false) return { ok: false, message: '牛客未登录或登录已过期' };
         return { ok: null, message: '未能识别牛客登录状态' };
       }
       case 'codeforces': {

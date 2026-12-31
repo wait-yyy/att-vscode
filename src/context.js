@@ -16,8 +16,10 @@ const workspaceCore = require('./core/workspace');
 const judge = require('./core/judge');
 const diagnosticsCore = require('./core/diagnostics');
 const aiCore = require('./core/ai');
-const { Store, sourceGroupOf, cleanTests } = require('./core/store');
-const { CompanionServer } = require('./companion-server');
+const { Store, sourceGroupOf, cleanTests, withLibraryLock, checkedLibraryPath, readJson, writeJson, MAX_TESTS } = require('./core/store');
+const { LibraryController } = require('./library-controller');
+const { samePath, includesPath } = require('./core/library');
+const { CompanionServer, DEFAULT_PORT } = require('./companion-server');
 const { ProblemTreeProvider } = require('./tree');
 const { AttPanel } = require('./panel');
 const { TestsSidebarProvider } = require('./tests-view');
@@ -84,7 +86,15 @@ class Context {
     this.statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
     this.aiStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
 
-    this._store = null;
+    this.storageRoot = config.storageRoot();
+    this.store = new Store({
+      root: this.storageRoot,
+      onReadError: (error) => {
+        this.log(error.message);
+        vscode.window.showErrorMessage(error.message);
+      },
+    });
+    this.library = new LibraryController(this);
     this.treeProvider = new ProblemTreeProvider(this);
     this.treeView = null;
     this.panel = new AttPanel(this);
@@ -92,12 +102,19 @@ class Context {
     this.kouhuPanel = new KouhuPanel(this);
     this.settingsPanel = new SettingsPanel(this);
     this.version = (extContext.extension && extContext.extension.packageJSON && extContext.extension.packageJSON.version) || '';
+    this.lensesChanged = new vscode.EventEmitter();
+    this._cphInstalled = config.cphSettings().installed;
+    this._receiverOverride = null;
     this.companion = new CompanionServer({
       getPort: () => config.companionSettings().port,
       onProblem: (data) => this.receiveCompanion(data),
       onLog: (message) => this.log(message),
+      onChange: () => this.updateCompanionUi(),
     });
 
+    this._recentTargets = new Map();
+    // 草稿属于侧栏会话。同一文件切题或刷新后会重新解析，不能把失败状态存在临时目标上。
+    this._failedTestSaves = new Map();
     this.currentTarget = null;
     this.lastResult = null;
     this.lastSubmit = null;
@@ -121,18 +138,37 @@ class Context {
     this.output.appendLine(`[${stamp}] ${message}`);
   }
 
-  // ===== 存储 =====
-
-  get storageRoot() {
-    const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
-    if (folder) return path.join(folder.uri.fsPath, '.att');
-    return path.join(this.ext.globalStorageUri.fsPath, 'library');
+  // webview 的最后一次防抖保存可能晚于编辑器切换。仅允许写回宿主曾解析过的目标。
+  get currentTarget() {
+    return this._target;
   }
 
-  get store() {
-    const root = this.storageRoot;
-    if (!this._store || this._store.root !== root) this._store = new Store({ root });
-    return this._store;
+  set currentTarget(target) {
+    if (target) {
+      this._recentTargets.delete(target.key);
+      this._recentTargets.set(target.key, target);
+      if (this._recentTargets.size > 6) this._recentTargets.delete(this._recentTargets.keys().next().value);
+    }
+    this._target = target;
+  }
+
+  refreshActiveFile() {
+    const current = this.currentTarget;
+    if (!current) return;
+    const target = this.resolveTarget(vscode.Uri.file(current.filePath));
+    if (!target || current.cphSource !== target.cphSource || current.dataPath !== target.dataPath ||
+        JSON.stringify([current.problem, current.statementMarkdown]) !== JSON.stringify([target.problem, target.statementMarkdown])) {
+      this.currentTarget = target;
+      this.lastResult = null;
+      if (!target || current.problem.source_url !== target.problem.source_url) {
+        this.lastSubmit = null;
+        this.aiState = null;
+      }
+      vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
+      this.pushState();
+      this.lensesChanged.fire();
+      this.updateStatusBar();
+    }
   }
 
   // ===== 状态栏 / 侧边栏 =====
@@ -213,7 +249,7 @@ class Context {
 
     const workRoot = path.join(this.storageRoot, 'work');
     const rel = path.relative(workRoot, filePath);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    if (rel && includesPath(workRoot, filePath)) {
       // 工作目录可能是 .att/work/<id>_<slug>/ 或 .att/work/<题单文件夹>/<id>_<slug>/：向上找到含 problem.json 的目录
       let workDir = null;
       let dir = path.dirname(filePath);
@@ -224,7 +260,7 @@ class Context {
           break;
         }
         const current = path.resolve(dir);
-        if (current === rootResolved || !current.startsWith(rootResolved + path.sep)) break;
+        if (samePath(current, rootResolved) || !includesPath(rootResolved, current)) break;
         dir = path.dirname(dir);
       }
       if (!workDir) return null;
@@ -232,7 +268,7 @@ class Context {
       if (!data) return null;
       return {
         kind: 'work',
-        key: `work:${workDir}`,
+        key: `work:${filePath}`,
         workDir,
         problem: data.problem,
         tests: data.tests,
@@ -244,10 +280,9 @@ class Context {
     }
 
     // .att/templates 下的模板文件只是普通编辑文件，不进入独立文件模式。
-    const relStorage = path.relative(this.storageRoot, filePath);
-    if (relStorage && !relStorage.startsWith('..') && !path.isAbsolute(relStorage) && relStorage.split(path.sep)[0] === 'templates') return null;
+    if (['templates', 'migrations', 'conflicts'].some((dir) => includesPath(path.join(this.storageRoot, dir), filePath))) return null;
 
-    const standalone = workspaceCore.readStandalone(filePath);
+    const standalone = workspaceCore.readStandalone(filePath, { ...config.cphSettings(), root: this.storageRoot });
     if (standalone) {
       return {
         kind: 'standalone',
@@ -258,6 +293,7 @@ class Context {
         statementMarkdown: standalone.statementMarkdown,
         testsPath: standalone.testsPath,
         dataPath: standalone.dataPath,
+        cphSource: standalone.cphSource,
         filePath,
         language,
       };
@@ -265,7 +301,7 @@ class Context {
 
     // 独立文件模式：任意源文件（无题面、无题目 json）也可以直接运行与在侧边栏管理测试。
     if (config.standaloneSettings().enabled) {
-      const plain = workspaceCore.readPlainFile(filePath);
+      const plain = workspaceCore.readPlainFile(filePath, { root: this.storageRoot });
       return {
         kind: 'plain',
         key: `file:${filePath}`,
@@ -297,9 +333,9 @@ class Context {
   ensureTargetFor(uri) {
     if (!uri || !uri.fsPath) return this.currentTarget;
     const current = this.currentTarget;
-    if (current && path.resolve(current.filePath).toLowerCase() === path.resolve(uri.fsPath).toLowerCase()) return current;
+    if (current && samePath(current.filePath, uri.fsPath)) return current;
     const target = this.resolveTarget(uri);
-    if (!target) return current;
+    if (!target) return null;
     this.currentTarget = target;
     this.lastResult = null;
     this.lastSubmit = null;
@@ -316,10 +352,12 @@ class Context {
     const target = this.resolveTarget(uri);
     const newKey = target ? target.key : null;
     const oldKey = this.currentTarget ? this.currentTarget.key : null;
-    if (newKey !== oldKey) {
+    if (newKey !== oldKey || target?.problem.source_url !== this.currentTarget?.problem.source_url) {
       this.lastResult = null;
       this.lastSubmit = null;
       this.aiState = null;
+    } else if (target && workspaceCore.testsRevision(target.tests) !== workspaceCore.testsRevision(this.currentTarget.tests)) {
+      this.lastResult = null;
     }
     this.currentTarget = target;
     vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
@@ -334,11 +372,7 @@ class Context {
     const base = {
       stats: summary,
       aiConfigured: this.aiConfigured,
-      companion: {
-        running: this.companion.running,
-        port: this.companion.port || config.companionSettings().port,
-        error: this.companion.lastError || '',
-      },
+      companion: this.companionState(),
       busy: this._runBusy ? this._busyLabel || '运行中…' : '',
     };
     const t = this.currentTarget;
@@ -354,7 +388,7 @@ class Context {
           '',
           '### 说明',
           '',
-          `- 测试用例保存在同目录的 \`${path.basename(t.testsPath)}\`，不会生成额外题目。`,
+          `- 测试用例保存在全局目录的 \`standalone/${path.basename(t.testsPath)}\`，不会生成额外题目。`,
           '- 如果同目录存在同名 `.md` 文件，会作为题面显示在这里。',
           '- 想使用样例自动爬取、翻译、AI 题解、提交判题等功能时，请在「我的题目」中打开题目或使用「爬取题目」。',
         ].join('\n')
@@ -379,6 +413,7 @@ class Context {
       oj,
       ojLabel: oj ? ojCore.ojLabel(oj) : '',
       autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
+      canCphSubmit: oj === 'codeforces' && this.canCphSubmit(),
       group: isPlain ? '' : sourceGroupOf(t.problem),
       statementMarkdown: markdown,
       statementZoom: this.statementZoom,
@@ -407,7 +442,7 @@ class Context {
 
   /** 更新最近一次 OJ 提交状态并推送到侧边栏「测试」视图。 */
   setSubmitState(t, patch) {
-    if (!t) return;
+    if (!t || t.key !== this.currentTarget?.key) return;
     const prev = this.lastSubmit && this.lastSubmit.key === t.key ? this.lastSubmit : {};
     this.lastSubmit = { ...prev, key: t.key, ...patch };
     this.testsView.update(this.buildTestsViewState());
@@ -426,6 +461,9 @@ class Context {
       empty: false,
       key: t.key,
       title: t.problem.title,
+      testsFile: t.kind === 'work' ? 'tests.json' : '全局目录 standalone/',
+      cphSource: t.cphSource,
+      revision: workspaceCore.testsRevision(t.tests),
       languageLabel: judge.languageLabel(t.language),
       oj,
       ojLabel: oj ? ojCore.ojLabel(oj) : '',
@@ -451,12 +489,70 @@ class Context {
 
   async handleTestsViewMessage(message) {
     if (!message || typeof message !== 'object') return;
+    if (message.type === 'save') {
+      const target = this._recentTargets.get(message.key);
+      if (!target) {
+        this._failedTestSaves.set(message.key, message.seq);
+        this.testsView.post({ type: 'saved', key: message.key, seq: message.seq, ok: false });
+        return this.toast('warn', '原题已关闭，未写入其他题目的测试。');
+      }
+      const ownPrevious = message.previous && target.lastSaveSeq === message.previous;
+      const revision = ownPrevious ? target.lastSaveRevision : message.revision;
+      const ok = this.handleSaveTests(message.tests, false, target, revision);
+      if (ok) {
+        this._failedTestSaves.delete(target.key);
+        target.lastSaveSeq = message.seq;
+        target.lastSaveRevision = workspaceCore.testsRevision(target.tests);
+      } else {
+        this._failedTestSaves.set(target.key, message.seq);
+      }
+      // 失败时重试仍以本次编辑的起点为准，不认可其他窗口刚写入的版本。
+      this.testsView.post({ type: 'saved', key: message.key, ok, seq: message.seq, revision: ok ? target.lastSaveRevision : revision });
+      if (ok && target === this.currentTarget) this.pushState();
+      return;
+    }
+    if (['run', 'runIndex', 'submit', 'followCph'].includes(message.type) &&
+        (message.key !== this.currentTarget?.key || this._failedTestSaves.has(message.key))) return;
     switch (message.type) {
       case 'ready':
+        this._failedTestSaves.clear();
         this.testsView.refresh();
         break;
       case 'run':
         await this.runTests({});
+        break;
+      case 'followCph':
+        await this.followCphTests();
+        break;
+      case 'reloadTests': {
+        const t = this.currentTarget;
+        if (!t || message.key !== t.key || !this._failedTestSaves.has(t.key)) return;
+        const failedSeq = this._failedTestSaves.get(t.key);
+        const pick = await vscode.window.showWarningMessage('放弃侧栏未保存的编辑并读取磁盘版本？', {
+          modal: true, detail: '请先复制需要保留的内容。已有的冲突副本会保留。\n' + t.filePath,
+        }, '读取磁盘版本');
+        if (pick !== '读取磁盘版本' || this.currentTarget?.key !== t.key ||
+            !this._failedTestSaves.has(t.key) || this._failedTestSaves.get(t.key) !== failedSeq) return;
+        try {
+          const disk = readJson(t.testsPath, undefined);
+          if (disk !== undefined && !Array.isArray(disk?.tests) && !(t.kind !== 'work' && disk?.followCph === true)) {
+            throw new Error('测试文件格式异常，请备份并修复 ' + t.testsPath);
+          }
+          const target = this.resolveTarget(vscode.Uri.file(t.filePath));
+          if (target?.key !== t.key) throw new Error('原文件已变动，请重新打开题目');
+          this.currentTarget = target;
+          this.lastResult = null;
+          this.testsView.post({ type: 'reloaded', seq: message.seq, state: this.buildTestsViewState() });
+          this.lensesChanged.fire();
+          this.pushState();
+        } catch (error) {
+          vscode.window.showWarningMessage('读取失败：' + error.message);
+        }
+        break;
+      }
+      case 'reloadApplied':
+        // 确认对话框期间可能继续编辑或切题。只有侧栏已接收磁盘版本，才允许快捷键使用它。
+        if (this._failedTestSaves.get(message.key) === message.seq) this._failedTestSaves.delete(message.key);
         break;
       case 'runIndex': {
         const index = Number(message.index);
@@ -466,10 +562,6 @@ class Context {
       case 'submit':
         if (message.method === 'browser') await this.submitBrowser();
         else await this.submitAuto();
-        break;
-      case 'save':
-        this.handleSaveTests(message.tests, false);
-        this.pushState();
         break;
       case 'openPanel':
         this.panel.ensure(true);
@@ -505,8 +597,7 @@ class Context {
   // ===== 文件读写 =====
 
   async readSource(filePath) {
-    const normalized = path.resolve(filePath).toLowerCase();
-    const open = vscode.workspace.textDocuments.find((doc) => doc.uri.scheme === 'file' && path.resolve(doc.uri.fsPath).toLowerCase() === normalized);
+    const open = vscode.workspace.textDocuments.find((doc) => doc.uri.scheme === 'file' && samePath(doc.uri.fsPath, filePath));
     if (open) return open.getText();
     return fs.promises.readFile(filePath, 'utf8');
   }
@@ -638,7 +729,7 @@ class Context {
       if (input === undefined) return;
       category = input.trim();
     }
-    this.store.upsertProblem({ ...problem, category });
+    this.store.updateProblem(id, { category });
     this.refreshTree();
     this.pushState();
     vscode.window.setStatusBarMessage(category ? `$(folder) 已归入分类「${category}」` : `$(circle-slash) 已清除「${problem.title}」的分类`, 2500);
@@ -676,7 +767,7 @@ class Context {
       const workDir = this.store.findWorkDir(problem.id);
       if (workDir) {
         const updated = this.store.getProblem(problem.id);
-        if (updated) workspaceCore.updateWorkdir(workDir, updated);
+        if (updated) this.refreshWorkdirCaches(workDir, updated);
       }
       vscode.window.showInformationMessage(message);
     };
@@ -717,7 +808,7 @@ class Context {
       this.store.removeProblemFromCollection(problem.id, pick.listKey);
       finish(list, `已把「${problem.title}」移出题单「${list ? list.name : pick.listKey}」。`);
     } else if (pick.action === 'clear') {
-      this.store.upsertProblem({ ...problem, collections: [] });
+      this.store.updateProblem(problem.id, { collections: [] });
       finish(null, `已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
     }
   }
@@ -805,15 +896,17 @@ class Context {
     }
   }
 
-  /** 工作目录移动 / 改名后刷新内容与 .cph 缓存（缓存文件名带源文件绝对路径的 md5，路径变了需要重建）。 */
+  workdirOptions() {
+    return { writeCphCache: config.cphSettings().writeCphCache, onWarning: (message) => this.log(message) };
+  }
+
+  // 移动后仅按新路径重建 ATT 快照；旧 .prob 与用户文件保留在原目录中。
   refreshWorkdirCaches(workDir, problem) {
     if (!workDir || !fs.existsSync(workDir)) return;
-    try {
-      fs.rmSync(path.join(workDir, '.cph'), { recursive: true, force: true });
-    } catch {
-      /* 忽略 */
-    }
-    workspaceCore.updateWorkdir(workDir, problem);
+    this.store.transaction(() => {
+      const current = this.store.getProblem(problem.id);
+      if (current) workspaceCore.updateWorkdir(checkedLibraryPath(this.storageRoot, workDir), current, this.workdirOptions());
+    });
   }
 
   /** 某个父文件夹下（或某个网站来源 / 顶层下）、使用指定名称时对应的磁盘目录（不保证存在）。 */
@@ -1213,26 +1306,35 @@ class Context {
     const newTitle = title.trim();
     if (!newTitle || newTitle === problem.title) return;
 
-    const oldDir = this.store.findWorkDir(problem.id);
-    const newDir = this.store.workDirFor({ ...problem, title: newTitle });
+    this.store.refreshIfChanged();
+    const latest = this.store.getProblem(id);
+    if (!latest || latest.title !== problem.title) {
+      vscode.window.showWarningMessage('题目已经被移除或改名，请刷新后重试。');
+      return;
+    }
+    const oldDir = this.store.findWorkDir(id);
+    const newDir = this.store.workDirFor({ ...latest, title: newTitle });
     const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
     if (needsMove && fs.existsSync(newDir)) {
       vscode.window.showErrorMessage(`无法重命名：目标工作目录已存在（${newDir}）`);
       return;
     }
-    const updated = this.store.upsertProblem({ ...problem, title: newTitle }).problem;
+    this.store.updateProblem(id, { title: newTitle, customTitle: true });
     if (needsMove && fs.existsSync(oldDir)) {
       try {
         await this.movePathOnDisk(oldDir, newDir);
         this.cleanupEmptyParents(oldDir, newDir);
       } catch (error) {
-        this.store.upsertProblem({ ...problem });
+        this.store.transaction(() => {
+          if (this.store.getProblem(id)?.title === newTitle) this.store.updateProblem(id, { title: problem.title, customTitle: problem.customTitle });
+        });
         vscode.window.showErrorMessage('重命名失败：' + (error && error.message ? error.message : error));
         return;
       }
     }
-    const workDir = this.store.findWorkDir(updated.id) || newDir;
-    if (fs.existsSync(workDir)) this.refreshWorkdirCaches(workDir, updated);
+    this.store.refreshIfChanged();
+    const updated = this.store.getProblem(id);
+    if (updated) this.refreshWorkdirCaches(this.store.findWorkDir(id) || newDir, updated);
     this.refreshTree();
     this.syncActive();
     this.pushState();
@@ -1308,8 +1410,16 @@ class Context {
         return;
       }
     }
-    const nextLists = this.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
-    this.store.saveLists(nextLists);
+    this.store.transaction(() => {
+      const nextLists = this.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
+      const problems = this.store.problems();
+      this.store.saveLists(nextLists);
+      // 整批只写一次索引，保留其他窗口对题目所做的改动。
+      if (problems.some((item) => item.listKey === list.key)) {
+        this.store.saveProblems(problems.map((item) =>
+          item.listKey === list.key ? { ...item, listName: clean, listFolder: newFolder } : item));
+      }
+    });
     const affected = this.store.problems().filter((problem) => {
       if (problem.listKey === list.key) return true;
       if (problem.listKey) return false;
@@ -1317,14 +1427,10 @@ class Context {
       const origin = problemOrigin.originOf(problem);
       return origin.hasContest && origin.contestKey === list.key;
     });
+    const index = this.store.indexWorkDirs();
     for (const problem of affected) {
-      if (problem.listKey === list.key) this.store.upsertProblem({ ...problem, listName: clean, listFolder: newFolder });
-    }
-    for (const problem of affected) {
-      const saved = this.store.getProblem(problem.id);
-      if (!saved) continue;
-      const workDir = this.store.findWorkDir(saved.id) || this.store.workDirFor(saved);
-      this.refreshWorkdirCaches(workDir, saved);
+      const workDir = this.store.findWorkDir(problem.id, { index, problem });
+      if (workDir) this.refreshWorkdirCaches(workDir, problem);
     }
     this.refreshTree();
     this.syncActive();
@@ -1334,11 +1440,17 @@ class Context {
   }
 
   /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
-  ensureProblemWorkdir(problem) {
-    const workDir = this.store.findWorkDir(problem.id) || this.store.workDirFor(problem);
-    const language = this.existingSourceLanguage(workDir) || config.templateLanguage();
-    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText(language) });
-    return scaffold.workDir;
+  prepareProblem(id, index) {
+    return this.store.transaction(() => {
+      const problem = this.store.getProblem(id);
+      if (!problem) return null;
+      const workDir = this.store.findWorkDir(id, { index, problem }) || this.store.workDirFor(problem);
+      const existing = this.existingSourceLanguage(workDir);
+      const language = existing || config.templateLanguage();
+      return workspaceCore.scaffoldWorkdir(workDir, problem, {
+        ...this.workdirOptions(), language, templateText: existing ? undefined : this.readTemplateText(language),
+      });
+    });
   }
 
   async openUntitled(code, language) {
@@ -1349,17 +1461,12 @@ class Context {
   // ===== 打开题目 =====
 
   async openProblem(id) {
-    const problem = this.store.getProblem(id);
-    if (!problem) {
+    const scaffold = this.prepareProblem(id);
+    if (!scaffold) {
       vscode.window.showWarningMessage(`没有找到题目 #${id}（可能已从「我的题目」移除）`);
       return;
     }
-    const workDir = this.store.findWorkDir(problem.id) || this.store.workDirFor(problem);
-    const existingLang = this.existingSourceLanguage(workDir);
-    const language = existingLang || config.templateLanguage();
-    const scaffold = workspaceCore.scaffoldWorkdir(workDir, problem, { language, templateText: this.readTemplateText(language) });
-
-    this.store.recordOpened(problem.id);
+    this.store.recordOpened(id);
     await this.showSourceAndPanel(scaffold.sourcePath, { tab: 'statement' });
     this.syncActive();
     this.refreshTree();
@@ -1428,13 +1535,26 @@ class Context {
   // ===== 运行测试 / 编译 =====
 
   async runTests({ singleIndex = null } = {}) {
+    if (this._failedTestSaves.has(this.currentTarget?.key)) {
+      vscode.window.showWarningMessage('测试尚未保存成功，请在「测试」侧栏重试保存或读取磁盘版本。');
+      return;
+    }
+    // CPH 或另一窗口可能刚在同一文件下改了测试，当前编辑器没有切换事件。
+    if (this.currentTarget && !this._runBusy && !this._submitBusy) {
+      const previous = this.currentTarget;
+      this.refreshActiveFile();
+      if (singleIndex != null && previous !== this.currentTarget) {
+        vscode.window.showWarningMessage('题目或测试已更新，请核对后重新选择要运行的用例。');
+        return;
+      }
+    }
     const t = this.currentTarget;
     if (!t) {
       vscode.window.showWarningMessage('当前文件没有题目数据：请从侧边栏打开题目、使用爬取 / Companion / 导入，或打开任意 .cpp/.c/.py/.java 源文件（独立文件模式，可直接运行测试）。');
       return;
     }
-    if (this._runBusy) {
-      vscode.window.showInformationMessage('上一次运行还没结束，请稍候…');
+    if (this._runBusy || this._submitBusy) {
+      vscode.window.showInformationMessage('正在运行或提交，请稍候…');
       return;
     }
     const tests = singleIndex == null ? t.tests : [t.tests[singleIndex]].filter(Boolean);
@@ -1444,7 +1564,6 @@ class Context {
       return;
     }
 
-    const code = await this.readSource(t.filePath);
     this._runBusy = true;
     this._busyLabel = singleIndex == null ? '正在编译并运行测试…' : `正在运行测试 #${singleIndex + 1}…`;
     this.panel.post({ type: 'busy', busy: this._busyLabel });
@@ -1453,6 +1572,7 @@ class Context {
 
     let result;
     try {
+      const code = await this.readSource(t.filePath);
       const compileOptions = judge.buildCompileOptions(t.language, config.compilerSettings());
       result = await judge.runTests({
         language: t.language,
@@ -1476,12 +1596,20 @@ class Context {
     }
 
     const payload = { key: t.key, ts: Date.now(), singleIndex, ...result };
-    this.lastResult = payload;
+    const current = this.currentTarget?.key === t.key;
+    const unchanged = current && JSON.stringify(singleIndex == null ? this.currentTarget.tests : [this.currentTarget.tests[singleIndex]]) === JSON.stringify(tests);
+    if (unchanged) {
+      this.lastResult = payload;
+      try {
+        await this.applyDiagnostics(t, result);
+      } catch (error) {
+        this.log('无法标注编译诊断：' + error.message);
+      }
+    }
     this._runBusy = false;
     this._busyLabel = '';
-    await this.applyDiagnostics(t, result);
 
-    if (singleIndex == null && t.problem.id > 0) {
+    if (singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
       try {
         this.store.recordRun({
           problemId: t.problem.id,
@@ -1499,7 +1627,7 @@ class Context {
 
     this.panel.post({ type: 'busy', busy: '' });
     this.testsView.update(this.buildTestsViewState());
-    this.testsView.reveal(true);
+    if (unchanged) this.testsView.reveal(true);
     this.refreshTree();
     this.updateStatusBar();
   }
@@ -1516,7 +1644,10 @@ class Context {
       sourceCode: code,
       compileOptions: judge.buildCompileOptions(t.language, config.compilerSettings()),
     });
+    if (this.currentTarget?.key !== t.key) return;
     if (result.compiled) {
+      this.lastResult = null;
+      this.testsView.refresh();
       this.diagnostics.clear();
       this.diagUri = null;
       vscode.window.showInformationMessage(`编译通过（${judge.languageLabel(t.language)}）。`);
@@ -1533,8 +1664,9 @@ class Context {
   async applyDiagnostics(target, result) {
     this.diagnostics.clear();
     this.diagUri = null;
-    if (!result.compileError) return;
-    const parsed = diagnosticsCore.parseCompileDiagnostics(result.compileError, { language: target.language });
+    const output = result.compileError || (target.language === 'python' && result.cases?.find((item) => item.exitCode !== 0)?.stderr);
+    if (!output) return;
+    const parsed = diagnosticsCore.parseCompileDiagnostics(output, { language: target.language });
     if (!parsed.length) return;
     const uri = vscode.Uri.file(target.filePath);
     let doc = null;
@@ -1565,41 +1697,93 @@ class Context {
 
   // ===== 测试用例 =====
 
-  saveTargetTests(rawTests) {
+  async followCphTests() {
     const t = this.currentTarget;
-    if (!t) return [];
-    const tests = cleanTests(rawTests);
-    t.tests = tests;
-    t.problem.tests = tests;
-    if (t.kind === 'work') {
-      workspaceCore.saveWorkdirTests(t.workDir, tests);
-      workspaceCore.refreshCphCache(t.workDir, t.problem, t.filePath);
-    } else {
-      workspaceCore.saveStandaloneTests(t.filePath, tests);
+    if (t?.cphSource !== 'override') return;
+    const revision = workspaceCore.testsRevision(t.tests);
+    const pick = await vscode.window.showWarningMessage('重新跟随 CPH 的样例？', {
+      modal: true, detail: `当前 ${t.tests.length} 组 ATT 用例会备份到全局目录 standalone/backups/。CPH 原文件保持不变。\n${t.filePath}`,
+    }, '备份并跟随');
+    if (pick !== '备份并跟随' || this.currentTarget?.key !== t.key) return;
+    try {
+      const backup = withLibraryLock(this.storageRoot, () => {
+        const current = this.resolveTarget(vscode.Uri.file(t.filePath));
+        if (current?.cphSource !== 'override' || current.dataPath !== t.dataPath ||
+            workspaceCore.testsRevision(current.tests) !== revision) {
+          throw new Error('用例或来源已变化，请刷新后重试');
+        }
+        const file = checkedLibraryPath(this.storageRoot, t.testsPath);
+        const original = readJson(file, undefined);
+        if (original !== undefined && !Array.isArray(original?.tests)) throw new Error('原测试文件格式异常，请先备份修复');
+        const copy = checkedLibraryPath(this.storageRoot, path.join(this.storageRoot, 'standalone', 'backups',
+          `${Date.now()}-${process.pid}-${path.basename(file)}`));
+        writeJson(copy, original || { filePath: t.filePath, tests: current.tests });
+        // 标记也能越过旧版源码旁的覆盖文件，无需修改或删除旧版文件。
+        writeJson(file, { filePath: t.filePath, followCph: true });
+        return copy;
+      });
+      this.refreshActiveFile();
+      vscode.window.showInformationMessage('已跟随 CPH 样例，原 ATT 用例备份在 ' + backup);
+    } catch (error) {
+      vscode.window.showWarningMessage('无法切换到 CPH 样例：' + error.message);
     }
+  }
+
+  saveTargetTests(rawTests, t = this.currentTarget, revision) {
+    if (!t) throw new Error('没有对应的源文件');
+    if (!Array.isArray(rawTests) || rawTests.length > MAX_TESTS) throw new Error(`测试应为数组且最多 ${MAX_TESTS} 组`);
+    const tests = cleanTests(rawTests);
+    withLibraryLock(this.storageRoot, () => {
+      if (t.kind === 'work' && !fs.existsSync(path.join(t.workDir, 'problem.json'))) {
+        throw new Error('原题工作目录已变动，请重新打开题目');
+      }
+      const disk = readJson(checkedLibraryPath(this.storageRoot, t.testsPath), undefined);
+      const linked = t.kind !== 'work' && disk?.followCph === true;
+      if (disk !== undefined && !linked && !Array.isArray(disk?.tests)) throw new Error('原测试文件格式异常，请先备份修复');
+      const standalone = t.kind !== 'work' && this.resolveTarget(vscode.Uri.file(t.filePath));
+      const written = standalone ? JSON.stringify(standalone.tests) : disk && JSON.stringify(cleanTests(disk.tests));
+      const changedOnDisk = written !== undefined && written !== JSON.stringify(t.tests);
+      const staleEditor = revision && revision !== workspaceCore.testsRevision(t.tests);
+      if ((changedOnDisk || staleEditor) && written !== JSON.stringify(tests)) {
+        const copy = checkedLibraryPath(this.storageRoot, path.join(this.storageRoot, 'conflicts', `tests-${Date.now()}-${process.pid}.json`));
+        writeJson(copy, { filePath: t.filePath, tests });
+        throw new Error(`另一个窗口已修改测试，本次编辑保存在 ${copy}，请核对后合并`);
+      }
+      if (t.kind === 'work') {
+        workspaceCore.saveWorkdirTests(t.workDir, tests);
+        workspaceCore.refreshCphCache(t.workDir, { ...t.problem, tests }, t.filePath, this.workdirOptions());
+      } else {
+        workspaceCore.saveStandaloneTests(t.filePath, tests, this.storageRoot);
+        if (t.cphSource) t.cphSource = 'override';
+      }
+    });
+    t.tests = tests;
+    t.problem = { ...t.problem, tests };
+    if (this.lastResult?.key === t.key) this.lastResult = null;
+    this.lensesChanged.fire();
     return tests;
   }
 
-  /** 面板里改了测试：保存到 tests.json / 独立覆盖文件。announce=true 时才弹 toast（自动保存保持安静）。 */
-  handleSaveTests(rawTests, announce) {
-    const t = this.currentTarget;
-    if (!t) return;
+  handleSaveTests(rawTests, announce, t = this.currentTarget, revision) {
+    if (!t) return false;
     try {
-      const tests = this.saveTargetTests(rawTests);
+      const tests = this.saveTargetTests(rawTests, t, revision);
       if (announce) this.toast('ok', `已保存 ${tests.length} 组测试`);
       this.log(`保存测试：${t.problem.title}（${tests.length} 组${announce ? '，手动' : '，自动'}）`);
+      return true;
     } catch (error) {
+      this.log(`保存测试失败：${error.message}`);
       this.toast('error', `保存测试失败：${error.message}`);
+      vscode.window.showWarningMessage(`保存测试失败：${error.message}`);
+      return false;
     }
   }
 
   appendTests(target, newTests) {
     const appended = cleanTests(newTests);
     if (!appended.length) return 0;
-    const next = [...target.tests, ...appended];
-    this.saveTargetTests(next);
-    this.panel.post({ type: 'tests', tests: next });
-    this.pushState();
+    this.saveTargetTests([...target.tests, ...appended], target);
+    if (target === this.currentTarget) this.pushState();
     return appended.length;
   }
 
@@ -1607,6 +1791,8 @@ class Context {
 
   async handleWebviewMessage(message) {
     if (!message || typeof message !== 'object') return;
+    if (['run', 'compile', 'saveTests', 'submit', 'ai', 'kouhu', 'refetch', 'openFile'].includes(message.type) &&
+        message.key !== this.currentTarget?.key) return;
     switch (message.type) {
       case 'ready':
         this.pushState();
@@ -1726,8 +1912,12 @@ class Context {
       vscode.window.showWarningMessage('当前是「独立文件」（没有关联题面）：AI 题解 / 提示 / 翻译 / 造测试需要题面。请在「我的题目」中打开题目，或先用「爬取题目」关联题面；「问 AI」「AI 找错」仍可直接使用当前代码。');
       return;
     }
+    if (this.aiState?.status === 'start') {
+      this.toast('warn', '上一次 AI 请求还在处理，请稍候');
+      return;
+    }
     const cfg = await this.ensureAiReady();
-    if (!cfg) return;
+    if (!cfg || this.currentTarget?.key !== t.key) return;
 
     const title = action === 'hint' ? `${AI_TITLES.hint}（${HINT_LEVEL_LABELS[Math.min(3, Math.max(1, Number(payload.level) || 1)) - 1]}）` : AI_TITLES[action] || 'AI';
     if (action === 'ask' && !String(payload.question || '').trim()) {
@@ -1737,10 +1927,12 @@ class Context {
     }
 
     const code = await this.readSource(t.filePath);
+    if (this.currentTarget?.key !== t.key || this.aiState?.status === 'start') return;
     const problem = { ...t.problem };
     this.panel.ensure(true);
     this.panel.post({ type: 'showTab', tab: 'ai' });
     this.pushAi({ action, status: 'start', title, markdown: '', error: '', code: null });
+    const request = this.aiState;
 
     try {
       let markdown = '';
@@ -1760,19 +1952,22 @@ class Context {
         const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem));
         const cases = engine.testCases.extractTestCaseArray(text);
         if (!cases.length) throw new Error('模型没有返回可解析的测试用例 JSON，请重试或更换模型');
-        const base = t.tests.length;
-        const added = this.appendTests(t, cases);
+        if (this.aiState !== request || this.currentTarget?.key !== t.key) return;
+        const base = this.currentTarget.tests.length;
+        const added = this.appendTests(this.currentTarget, cases);
         markdown = [
-          `已追加 **${added}** 组测试并保存到「测试」标签页。请自行核对期望输出（模型生成，可能有误）。`,
+          `已追加 **${added}** 组测试并保存到侧边栏「测试」。请自行核对期望输出（模型生成，可能有误）。`,
           '',
           ...cases.map((item, index) => `**#${base + index + 1}**\n\n输入：\n${statement.codeFence(item.input)}\n\n输出：\n${statement.codeFence(item.output)}`),
         ].join('\n\n');
       } else {
         throw new Error('未知的 AI 操作：' + action);
       }
+      if (this.aiState !== request || this.currentTarget?.key !== t.key) return;
       this.pushAi({ action, status: 'done', title, markdown, error: '', code: codeOut });
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
+      if (this.aiState !== request || this.currentTarget?.key !== t.key) return;
       this.pushAi({ action, status: 'error', title, markdown: '', error: message, code: null });
       vscode.window.showErrorMessage(`${title} 失败：${message}`);
     }
@@ -1786,20 +1981,27 @@ class Context {
     } else {
       result = await engine.translator.translateProblemFree(t.problem, 'zh-CN');
     }
+    if (this.currentTarget?.key !== t.key) return '';
     const translation = (result && result.translation) || {};
-    const merged = { ...t.problem };
-    for (const key of ['title', 'description', 'input_format', 'output_format', 'constraints']) {
-      if (typeof translation[key] === 'string' && translation[key].trim()) merged[key] = translation[key];
-    }
+    const translatedFields = (current) => {
+      const patch = {};
+      for (const key of ['title', 'description', 'input_format', 'output_format', 'constraints']) {
+        if (key === 'title' && current.customTitle) continue;
+        if (current[key] === t.problem[key] && typeof translation[key] === 'string' && translation[key].trim()) patch[key] = translation[key];
+      }
+      return patch;
+    };
+    let merged;
     let persisted = false;
     if (t.kind === 'work' && t.problem.id > 0) {
-      const { problem: saved } = this.store.upsertProblem(merged);
-      workspaceCore.updateWorkdir(t.workDir, saved);
-      t.problem = saved;
+      merged = this.store.updateProblem(t.problem.id, translatedFields);
+      this.refreshWorkdirCaches(t.workDir, merged);
+      this.currentTarget.problem = { ...merged, tests: this.currentTarget.tests };
       persisted = true;
       this.refreshTree();
     } else {
-      t.problem = merged;
+      merged = { ...t.problem, ...translatedFields(t.problem) };
+      this.currentTarget.problem = merged;
     }
     this.updateStatusBar();
     this.panel.post({ type: 'state', state: this.buildState() });
@@ -2594,8 +2796,8 @@ class Context {
   }
 
   /** Cookie 自动提交当前题并轮询判题结果；不支持的平台回退到浏览器提交。 */
-  async submitAuto() {
-    const t = this.currentTarget;
+  async submitAuto(t = this.currentTarget) {
+    if (t && t.key !== this.currentTarget?.key) return;
     if (!t) {
       vscode.window.showWarningMessage('请先打开一道题的源文件。');
       return;
@@ -2604,30 +2806,30 @@ class Context {
     const ref = ojCore.parseProblemUrl(url);
     if (!ref) {
       const pick = await vscode.window.showWarningMessage('当前题目没有可识别的 OJ 链接，无法自动提交。', '浏览器提交（复制代码）');
-      if (pick) await this.submitBrowser();
+      if (pick) await this.submitBrowser(t);
       return;
     }
     const label = ojCore.ojLabel(ref.oj);
     if (!ojCore.supportsAutoSubmit(ref.oj)) {
       const pick = await vscode.window.showInformationMessage(`${label} 暂不支持 Cookie 自动提交（题面/提交由前端脚本加载），可以复制代码并打开提交页手动提交。`, '浏览器提交');
-      if (pick) await this.submitBrowser();
+      if (pick) await this.submitBrowser(t);
       return;
     }
-    if (this._submitBusy) {
-      vscode.window.showInformationMessage('上一次提交还没结束，请稍候…');
+    if (this._submitBusy || this._runBusy) {
+      vscode.window.showInformationMessage('上一次提交或运行还没结束，请稍候…');
       return;
     }
     const spec = ojCore.languageSpecFor(ref.oj, t.language);
     if (!spec) {
       const pick = await vscode.window.showWarningMessage(`${label} 自动提交不支持当前语言（${judge.languageLabel(t.language)}）。`, '浏览器提交');
-      if (pick) await this.submitBrowser();
+      if (pick) await this.submitBrowser(t);
       return;
     }
     let cookie = await this.cookieForOj(ref.oj);
     if (!cookie) {
       const login = await this.ensureLoggedIn(ref.oj, { reason: `尚未登录 ${label}（没有可用 Cookie），无法自动提交` });
       if (login.browserSubmit) {
-        await this.submitBrowser();
+        await this.submitBrowser(t);
         return;
       }
       if (!login.cookie) return;
@@ -2637,6 +2839,11 @@ class Context {
     const settings = config.submitSettings();
 
     const runSubmit = async (activeCookie) => {
+      if (this._submitBusy || this._runBusy || this.currentTarget?.key !== t.key) {
+        vscode.window.showWarningMessage('当前文件已切换或其他操作正在执行，本次未提交。');
+        return null;
+      }
+      if (!code.trim()) throw new Error('当前文件为空，未提交');
       this._submitBusy = true;
       this._busyLabel = `正在提交到 ${label}…`;
       this.updateStatusBar();
@@ -2661,8 +2868,6 @@ class Context {
       this.testsView.reveal(true);
       this.panel.post({ type: 'busy', busy: this._busyLabel });
       this.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
-      this.log(`[debug] ref=${JSON.stringify(ref)} language=${t.language} cookie长度=${activeCookie ? String(activeCookie).length : 0}`);
-      globalThis.__attDebug = (...args) => this.log('[oj-submit]', ...args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))));
       try {
         return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
           progress.report({ message: '正在提交代码…' });
@@ -2722,7 +2927,7 @@ class Context {
       const retryAfterLogin = async () => {
         const login = await this.ensureLoggedIn(ref.oj, { reason: `${label} 登录已失效（${message}），请重新登录` });
         if (login.browserSubmit) {
-          await this.submitBrowser();
+          await this.submitBrowser(t);
           return;
         }
         if (!login.cookie) return;
@@ -2740,20 +2945,20 @@ class Context {
         if (next === '重试') {
           failure = null;
           outcome = null;
-          await this.submitAuto();
+          await this.submitAuto(t);
         } else if (next === '浏览器提交') {
           failure = null;
-          await this.submitBrowser();
+          await this.submitBrowser(t);
         }
       };
-      if (this.isAuthFailure(failure, message)) {
+      if (isAuthFailure(failure, message)) {
         this.log(`提交到 ${label} 时登录状态失效：${message}`);
         const pick = await vscode.window.showWarningMessage(`${label} 登录已失效：${message}`, '重新登录并重试', '浏览器提交', '取消');
         if (pick === '重新登录并重试') {
           await retryAfterLogin();
           if (!outcome || failure) return;
         } else if (pick === '浏览器提交') {
-          await this.submitBrowser();
+          await this.submitBrowser(t);
           return;
         } else {
           return;
@@ -2761,14 +2966,14 @@ class Context {
       } else {
         this.log(`提交失败（${label}）：${message}`);
         const action = await vscode.window.showErrorMessage(`提交到 ${label} 失败：${message}`, '重试', '重新登录', '浏览器提交');
-        if (action === '重试') return this.submitAuto();
+        if (action === '重试') return this.submitAuto(t);
         if (action === '重新登录') {
           const login = await this.ensureLoggedIn(ref.oj, { reason: `提交到 ${label} 失败：${message}` });
-          if (login.cookie) return this.submitAuto();
-          if (login.browserSubmit) await this.submitBrowser();
+          if (login.cookie) return this.submitAuto(t);
+          if (login.browserSubmit) await this.submitBrowser(t);
           return;
         }
-        if (action === '浏览器提交') await this.submitBrowser();
+        if (action === '浏览器提交') await this.submitBrowser(t);
         return;
       }
     }
@@ -2804,7 +3009,7 @@ class Context {
         this.store.recordRun({
           problemId: t.problem.id,
           title: t.problem.title,
-          verdict: outcome.verdict === 'AC' ? 'AC' : 'OTHERS',
+          verdict: outcome.verdict || 'OTHERS',
           passed: outcome.verdict === 'AC' ? 1 : 0,
           total: 1,
           timeMs: Number(outcome.timeMs) || 0,
@@ -2835,34 +3040,55 @@ class Context {
       return;
     }
     const url = String(t.problem.source_url || '');
-    const m = /codeforces\.(?:com|ru)\/(?:contest|gym)\/(\d+)\/problem\/([A-Za-z0-9]+)/i.exec(url);
-    if (!m) {
-      vscode.window.showWarningMessage('CPH 提交（cph-submit）目前只支持带 Codeforces 链接的题目；其他平台请用「浏览器提交」。');
+    const ref = ojCore.parseProblemUrl(url);
+    if (ref?.oj !== 'codeforces') {
+      vscode.window.showWarningMessage('CPH 提交只支持可识别的 Codeforces 题目，其他平台请用「浏览器提交」。');
       return;
     }
-    if (!this.companion.running) this.startCompanion();
-    const code = await this.readSource(t.filePath);
-    const languageId = String(config.cphSubmitLanguageId());
-    this.companion.setPendingSubmit({ problemName: m[1] + m[2], languageId, sourceCode: code, url });
-    const pick = await vscode.window.showInformationMessage(
-      `已准备 CPH 提交：${m[1]}${m[2]}（languageId=${languageId}）。请保持浏览器和 cph-submit 扩展开启，它会在几秒内取走代码并自动打开交题页。`,
-      '复制说明',
-    );
-    if (pick === '复制说明') {
-      await vscode.env.clipboard.writeText(
-        'CPH 提交使用说明：\n1. 浏览器（Chrome/Firefox）安装 cph-submit 扩展并保持开启；\n2. 保持 Codeforces 已登录；\n3. 在 VS Code 运行「ATT: CPH 提交（cph-submit 浏览器扩展）」；\n4. 几秒内 cph-submit 会取走代码并打开提交页、自动选语言并填入代码，确认后点 Submit。',
+    if (!this.canCphSubmit()) {
+      const pick = await vscode.window.showWarningMessage(
+        `cph-submit 只轮询 27121。ATT 接收器${this.companionStatusText()}。请使用 CPH 自身的提交命令或 ATT 浏览器提交。`,
+        '接收器状态', '浏览器提交',
       );
-      this.toast('ok', '说明已复制');
+      if (pick === '接收器状态') await this.showCompanionStatus();
+      if (pick === '浏览器提交' && this.currentTarget?.key === t.key) await this.submitBrowser();
+      return;
     }
+    const receiver = this.companion.server;
+    const languageId = config.cphSubmitLanguageId(t.language);
+    const confirm = await vscode.window.showWarningMessage(
+      `将 ${ref.contestId}${ref.index}（${judge.languageLabel(t.language)}，语言 ID ${languageId}）交给 cph-submit？`,
+      { modal: true, detail: '浏览器扩展可能直接点击提交。请先核对题号、源文件和语言。\n' + t.filePath },
+      '交给 cph-submit',
+    );
+    if (confirm !== '交给 cph-submit') return;
+    const sourceCode = await this.readSource(t.filePath);
+    if (this.currentTarget?.key !== t.key || receiver !== this.companion.server || !this.canCphSubmit()) {
+      vscode.window.showWarningMessage('文件或接收器已经切换，请确认当前题目后重新提交。');
+      return;
+    }
+    if (!sourceCode.trim()) {
+      vscode.window.showWarningMessage('当前文件为空，未准备提交。');
+      return;
+    }
+    const payload = { empty: false, problemName: ref.contestId + ref.index, languageId, sourceCode, url: ref.url };
+    if (!this.companion.setPendingSubmit(payload)) {
+      vscode.window.showWarningMessage('上一份代码仍在等待浏览器取走，请稍后重试，或在「Companion 接收器状态」取消等待。');
+      return;
+    }
+    vscode.window.showInformationMessage(
+      `已准备 ${payload.problemName}（语言 ID ${payload.languageId}），等待 cph-submit 取走代码，60 秒后失效。请在浏览器核对提交状态。`,
+    );
   }
 
-  async submitBrowser() {
-    const t = this.currentTarget;
+  async submitBrowser(t = this.currentTarget) {
+    if (t && t.key !== this.currentTarget?.key) return;
     if (!t) {
       vscode.window.showWarningMessage('请先打开一道题的源文件。');
       return;
     }
     const code = await this.readSource(t.filePath);
+    if (this.currentTarget?.key !== t.key) return;
     await vscode.env.clipboard.writeText(code);
     const url = String(t.problem.source_url || '');
     const ref = ojCore.parseProblemUrl(url);
@@ -2909,10 +3135,6 @@ class Context {
       vscode.window.showWarningMessage('无法识别输入：支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge 的题目或题单链接，以及 cf:比赛ID、ps:题单ID、P1000、at:abc402、nc:16692、ncc:16692、qoj:9、qojc:123、hdu:1000、hdu:vol:1、vjc:123、vj:CodeForces-1A 等简写。');
       return;
     }
-    if (plan.target === 'cf-group-contest') {
-      vscode.window.showWarningMessage('Codeforces 团队比赛通常仅团队成员登录后可见，暂不支持整场自动爬取：请在浏览器打开比赛页面，逐题复制题目链接爬取。');
-      return;
-    }
     let localized;
     let translateError = '';
     const translateOptions = await this.crawlTranslateOptions();
@@ -2922,17 +3144,18 @@ class Context {
         const cookie = cookieOj ? await this.cookieForOj(cookieOj) : '';
         let raw;
         if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url, { cookie });
-        else if (plan.target === 'cf-contest') raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId);
-        else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid, { cookie });
+        else if (plan.target === 'cf-contest' || plan.target === 'cf-group-contest') {
+          raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId, { cookie, gym: plan.gym, groupId: plan.groupId });
+        } else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid, { cookie });
         else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId, { kind: plan.kind, cookie });
-        else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle({ contest: plan.contest, task: plan.task, url: plan.url, cookie });
-        else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest);
+        else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle(plan, { cookie });
+        else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest, { cookie });
         else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url, { cookie });
         else if (plan.target === 'nc-contest') raw = await engine.ojCrawlers.crawlNowcoderContest(plan.contestId, { cookie });
         else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie });
         else if (plan.target === 'vj-contest') raw = await engine.ojCrawlers.crawlVjudgeContest(plan.contestId, { cookie });
         else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId, { cookie });
-        else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId);
+        else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId, { cookie });
         else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid, { cookie });
         else if (plan.target === 'hdu-volume') raw = await engine.ojCrawlers.crawlHduVolume(plan.vol, { cookie });
         else throw new Error('不支持的抓取类型：' + plan.target);
@@ -2948,7 +3171,10 @@ class Context {
               },
               translateOptions,
             );
-            this.log(`自动翻译（${translateOptions.label}）完成：${raw && raw.title ? raw.title : plan.target}`);
+            if (result.translationErrors?.length) {
+              translateError = `${result.translationErrors.length} 道题未翻译，已保留原文`;
+              this.log(translateError + '：' + result.translationErrors.slice(0, 3).join('；'));
+            } else this.log(`自动翻译（${translateOptions.label}）完成：${raw && raw.title ? raw.title : plan.target}`);
           } catch (error) {
             translateError = error.message || String(error);
             this.log('自动翻译失败，保留原文：' + translateError);
@@ -2967,9 +3193,10 @@ class Context {
     const listMode = ojCore.isListPlan(plan);
     try {
       if (localized && Array.isArray(localized.problems)) {
-        const listInfo = listMode ? problemOrigin.listInfoForPlan(plan, { name: localized.title || localized.contestName }) : null;
-        if (listInfo) this.store.ensureList(listInfo);
-        const added = localized.problems.map((item) => {
+        const proposed = listMode ? problemOrigin.listInfoForPlan(plan, { name: localized.title || localized.contestName }) : null;
+        // 重新抓取沿用用户改过的题单名和目录。
+        const listInfo = proposed && this.store.transaction(() => this.store.getList(proposed.key) || this.store.ensureList(proposed));
+        const records = localized.problems.map((item) => {
           const normalized = this.normalizeCrawled(item);
           if (listInfo) {
             Object.assign(normalized, {
@@ -2980,14 +3207,15 @@ class Context {
               listFolder: listInfo.folder,
             });
           }
-          return this.store.upsertProblem(normalized).problem;
+          return normalized;
         });
+        const added = this.store.upsertProblems(records, { matchById: false, fromCrawl: true }).map((item) => item.problem);
         let folderCount = 0;
         if (listInfo && config.crawlSettings().createListFolder) {
+          const index = this.store.indexWorkDirs();
           for (const problem of added) {
             try {
-              this.ensureProblemWorkdir(problem);
-              folderCount += 1;
+              if (this.prepareProblem(problem.id, index)) folderCount += 1;
             } catch (error) {
               this.log(`生成题目文件夹失败（${problem.title}）：${error && error.message ? error.message : error}`);
             }
@@ -2995,24 +3223,30 @@ class Context {
         }
         this.refreshTree();
         this.pushState();
-        const truncatedNote = localized.truncated && localized.total > added.length ? `（题单共 ${localized.total} 题，本次爬取前 ${added.length} 题）` : '';
+        const partial = Number(localized.total) > added.length;
+        const notes = [];
+        if (partial) notes.push(`题单共 ${localized.total} 题，本次获取 ${added.length} 题，${localized.truncated ? '已达到批量抓取上限' : '部分题面未能获取'}，可单独爬取缺少的题目`);
+        if (translateError) notes.push('自动翻译提示：' + translateError);
+        if (listInfo && config.crawlSettings().createListFolder && folderCount < added.length) {
+          notes.push(`${added.length - folderCount} 个工作目录未能生成，请查看 ATT 输出日志`);
+        }
         const folderNote = listInfo
           ? folderCount > 0
             ? `已生成 ${folderCount} 个题目文件夹：.att/work/${listInfo.folder}/`
             : `题单文件夹：.att/work/${listInfo.folder}/`
           : '';
-        if (translateError) vscode.window.showWarningMessage(`已添加 ${added.length} 道题（自动翻译失败，保留原文）：${translateError}`);
+        if (notes.length) vscode.window.showWarningMessage(`已入库 ${added.length} 道题。` + notes.join('；'));
         else {
           const parts = [];
           parts.push(listInfo ? `已爬取题单「${listInfo.name}」：${added.length} 道题` : `已添加 ${added.length} 道题到「我的题目」`);
-          if (truncatedNote) parts.push(truncatedNote);
           if (folderNote) parts.push(folderNote);
           vscode.window.showInformationMessage(parts.join('；') + '。');
         }
         this.log(
           `爬取完成（${plan.target}）：${added.length} 道题${listInfo ? `，题单「${listInfo.name}」（${listInfo.key}），文件夹 .att/work/${listInfo.folder}/` : ''}`,
         );
-        if (added.length === 1 && openAfterCrawl) {
+        if (!openAfterCrawl) return;
+        if (added.length === 1) {
           await this.openProblem(added[0].id);
           return;
         }
@@ -3040,7 +3274,7 @@ class Context {
         if (pick && pick.action === 'folder') await this.openListFolder(pick.listKey);
         else if (pick && pick.action === 'open') await this.openProblem(pick.id);
       } else {
-        const { problem } = this.store.upsertProblem(this.normalizeCrawled(localized));
+        const [{ problem }] = this.store.upsertProblems([this.normalizeCrawled(localized)], { matchById: false, fromCrawl: true });
         this.refreshTree();
         this.pushState();
         if (translateError) vscode.window.showWarningMessage(`题目已添加，但自动翻译失败（保留原文）：${translateError}`);
@@ -3069,16 +3303,17 @@ class Context {
     const errors = [];
     for (const uri of uris) {
       try {
-        const parsed = JSON.parse(await fs.promises.readFile(uri.fsPath, 'utf8'));
+        const parsed = JSON.parse((await fs.promises.readFile(uri.fsPath, 'utf8')).replace(/^\uFEFF/, ''));
+        const records = [];
         const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.problems) ? parsed.problems : [parsed];
         for (const raw of list) {
           if (!raw || typeof raw !== 'object' || !(raw.title || raw.name)) {
             errors.push(`${path.basename(uri.fsPath)}：有一项缺少 title`);
             continue;
           }
-          this.store.upsertProblem(companionCore.problemFromImport(raw));
-          added += 1;
+          records.push(companionCore.problemFromImport(raw));
         }
+        added += this.store.upsertProblems(records, { matchById: false }).length;
       } catch (error) {
         errors.push(`${path.basename(uri.fsPath)}：${error.message}`);
       }
@@ -3091,48 +3326,92 @@ class Context {
 
   // ===== Companion =====
 
-  startCompanion() {
-    this.companion.start();
-    setTimeout(() => this.updateCompanionUi(), 50);
+  receiverBlockReason() {
+    const { port } = config.companionSettings();
+    if (port === null) return '端口设置无效，请输入 1024 至 65535 的整数';
+    if (this._cphInstalled && port === DEFAULT_PORT) {
+      return '检测到 CPH，ATT 已让出 27121。请打开 CPH 生成的源文件读取样例，或在此工作区禁用 CPH 后重载窗口';
+    }
+    return '';
   }
 
-  stopCompanion() {
-    this.companion.stop();
+  canCphSubmit() {
+    return this.companion.running && this.companion.port === DEFAULT_PORT && !this.receiverBlockReason();
+  }
+
+  configureCompanion() {
+    const { enabled, port } = config.companionSettings();
+    const blocked = this.receiverBlockReason();
+    if (!(this._receiverOverride ?? enabled) || blocked) {
+      this.companion.stop();
+      if (blocked) this.log('[Companion] ' + blocked);
+    } else if (!this.companion.running || this.companion.port !== port) {
+      this.companion.stop();
+      this.companion.start();
+    }
     this.updateCompanionUi();
   }
 
+  handleExtensionChange() {
+    const { installed } = config.cphSettings();
+    if (installed === this._cphInstalled) return;
+    this._cphInstalled = installed;
+    this.configureCompanion();
+  }
+
   updateCompanionUi() {
+    this.lensesChanged.fire();
     this.pushState();
+    if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
+  }
+
+  companionState() {
+    return {
+      running: this.companion.running,
+      port: this.companion.port || config.companionSettings().port,
+      error: this.companion.lastError,
+      status: this.companionStatusText(),
+    };
   }
 
   companionStatusText() {
-    if (this.companion.running) return `运行中 · http://127.0.0.1:${this.companion.port}/`;
-    if (this.companion.lastError) return `启动失败：${this.companion.lastError}`;
-    return '未启动';
+    if (this.companion.running) {
+      const note = this.companion.port === DEFAULT_PORT ? '' : ' · 请将端口添加到浏览器 Custom ports，默认端口仍会收题';
+      return `运行中 · http://127.0.0.1:${this.companion.port}/${note}`;
+    }
+    if (this.companion.starting) return '正在启动';
+    if (this.companion.lastError) return this.companion.lastError;
+    return this.receiverBlockReason() || '未启动';
   }
 
   async showCompanionStatus() {
-    const text = this.companionStatusText();
+    const actions = ['打开设置', '打开日志'];
+    if (this.companion.running) actions.unshift('复制地址', '停用');
+    else if (!this.receiverBlockReason()) actions.unshift(this.companion.starting ? '停用' : '启用');
+    if (this.companion.pendingSubmit) actions.unshift('取消待提交');
     const pick = await vscode.window.showInformationMessage(
-      `Competitive Companion 接收器：${text}\n在浏览器安装 Competitive Companion 后，打开题目页点「+」，题目会自动进入「我的题目」并打开。CPH Submit 也使用同一端口。`,
-      '复制地址',
-      this.companion.running ? '停用' : '启用',
-      '打开日志',
+      `ATT · Competitive Companion 接收器：${this.companionStatusText()}。cph-submit 只轮询 27121。`,
+      ...actions,
     );
-    if (pick === '复制地址') await vscode.env.clipboard.writeText(`http://127.0.0.1:${this.companion.port || config.companionSettings().port}/`);
-    else if (pick === '停用') this.stopCompanion();
-    else if (pick === '启用') this.startCompanion();
+    if (pick === '复制地址' && this.companion.running) await vscode.env.clipboard.writeText(`http://127.0.0.1:${this.companion.port}/`);
+    else if (pick === '停用' || pick === '启用') await this.toggleCompanion(pick === '启用');
+    else if (pick === '打开设置') this.openSettingsPanel();
     else if (pick === '打开日志') this.output.show(true);
+    else if (pick === '取消待提交') this.companion.clearPendingSubmit();
   }
 
-  async toggleCompanion() {
-    if (this.companion.running) {
-      this.stopCompanion();
-      vscode.window.showInformationMessage('已停用 Companion 接收器（仅本次会话；可在设置 att.companion.enabled 中永久关闭）。');
-    } else {
-      this.startCompanion();
-      vscode.window.showInformationMessage(`已启用 Companion 接收器：http://127.0.0.1:${config.companionSettings().port}/`);
+  async toggleCompanion(enable = !this.companion.running && !this.companion.starting) {
+    if (enable && this.receiverBlockReason()) return this.showCompanionStatus();
+    this._receiverOverride = enable;
+    if (!enable) {
+      this.companion.stop();
+      this.updateCompanionUi();
+      vscode.window.showInformationMessage('已停用 ATT 接收器（仅本次会话）。');
+      return;
     }
+    const started = await this.companion.start();
+    if (started && this.companion.running) vscode.window.showInformationMessage('ATT 接收器' + this.companionStatusText());
+    else if (this.companion.lastError) vscode.window.showWarningMessage(this.companion.lastError);
   }
 
   /**
@@ -3141,11 +3420,21 @@ class Context {
   receiveCompanion(data) {
     const payload = data && typeof data === 'object' ? data : {};
     const url = String(payload.url || '').trim();
-    const existing = url ? this.store.findBySourceUrl(url) : null;
-    const problem = companionCore.companionToProblem(payload, existing);
-    const { problem: saved, created } = this.store.upsertProblem(problem);
+    const { problem: saved, created } = this.store.transaction(() => {
+      const existing = url ? this.store.findBySourceUrl(url) : null;
+      const problem = companionCore.companionToProblem(payload, existing);
+      // 无链接的载荷使用推导出的编号，不能据此覆盖已有的导入题或手动题。
+      if (!url) {
+        const previous = this.store.problems().find((item) =>
+          !item.source_url && item.source === 'companion' && item.title === problem.title &&
+          item.companionGroup === problem.companionGroup);
+        if (previous) return this.store.upsertProblem(companionCore.companionToProblem(payload, previous));
+      }
+      return this.store.upsertProblems([problem], { matchById: false })[0];
+    });
     this.log(`[Companion] ${created ? '新增' : '更新'}题目：${saved.title}（${saved.tests.length} 组样例）`);
     setTimeout(() => {
+      if (this._disposed) return;
       this.afterCompanion(saved).catch((error) => this.log('[Companion] 打开题目失败：' + (error && error.message ? error.message : error)));
     }, 60);
     return { title: saved.title, tests: saved.tests.length, created };
@@ -3157,8 +3446,9 @@ class Context {
       await this.openProblem(problem.id);
       vscode.window.setStatusBarMessage(`$(check) 已接收题目：${problem.title}（${problem.tests.length} 组样例）`, 5000);
     } else {
-      const pick = await vscode.window.showInformationMessage(`已接收题目：${problem.title}（${problem.tests.length} 组样例）`, '打开');
-      if (pick === '打开') await this.openProblem(problem.id);
+      vscode.window.showInformationMessage(`已接收题目：${problem.title}（${problem.tests.length} 组样例）`, '打开')
+        .then((pick) => { if (pick === '打开' && !this._disposed) return this.openProblem(problem.id); })
+        .catch((error) => this.log('[Companion] 打开失败：' + error.message));
     }
     const url = String(problem.source_url || '');
     if (ojCore.parseProblemUrl(url)) {
@@ -3221,31 +3511,29 @@ class Context {
       }
     }
 
-    const merged = {
-      ...problem,
-      title: localized.title || problem.title,
-      difficulty: localized.difficulty || problem.difficulty,
-      description: localized.description || problem.description,
-      input_format: localized.input_format || problem.input_format,
-      output_format: localized.output_format || problem.output_format,
-      constraints: localized.constraints || problem.constraints,
-      time_limit: Number(localized.time_limit) > 0 ? localized.time_limit : problem.time_limit,
-      memory_limit: Number(localized.memory_limit) > 0 ? localized.memory_limit : problem.memory_limit,
-      tests: Array.isArray(localized.tests) && localized.tests.length ? localized.tests : problem.tests,
-      tags: [...new Set([...statement.tagsOf(problem), ...statement.tagsOf(localized)])],
-      source: localized.source || problem.source,
-      source_url: problem.source_url || localized.source_url,
-    };
-    const { problem: saved } = this.store.upsertProblem(merged);
+    // 网络请求期间其他窗口可能已改名、翻译、更新样例或移除题目。
+    const saved = this.store.transaction(() => {
+      const latest = this.store.getProblem(problemId);
+      if (!latest || latest.source_url !== url) return null;
+      const patch = { tags: [...new Set([...statement.tagsOf(latest), ...statement.tagsOf(localized)])] };
+      for (const key of ['title', 'difficulty', 'description', 'input_format', 'output_format', 'constraints']) {
+        if (key === 'title' && latest.customTitle) continue;
+        if (latest[key] === problem[key] && localized[key]) patch[key] = localized[key];
+      }
+      for (const key of ['time_limit', 'memory_limit']) {
+        if (latest[key] === problem[key] && Number(localized[key]) > 0) patch[key] = localized[key];
+      }
+      if (Array.isArray(localized.tests) && localized.tests.length && JSON.stringify(latest.tests) === JSON.stringify(problem.tests)) {
+        patch.tests = localized.tests;
+      }
+      return this.store.updateProblem(problemId, patch);
+    });
+    if (!saved) return false;
     const workDir = this.store.findWorkDir(saved.id) || this.store.workDirFor(saved);
-    if (fs.existsSync(workDir)) workspaceCore.updateWorkdir(workDir, saved);
+    this.refreshWorkdirCaches(workDir, saved);
 
     // 当前正在编辑这道题：刷新面板
-    if (this.currentTarget && this.currentTarget.kind === 'work' && path.resolve(this.currentTarget.workDir) === path.resolve(workDir)) {
-      this.currentTarget = this.resolveTarget(vscode.Uri.file(this.currentTarget.filePath)) || this.currentTarget;
-      this.pushState();
-      this.updateStatusBar();
-    }
+    if (this.currentTarget?.kind === 'work' && samePath(this.currentTarget.workDir, workDir)) this.refreshActiveFile();
     this.refreshTree();
     if (notify) vscode.window.showInformationMessage(`题面已更新：${saved.title}`);
     return true;
@@ -3294,7 +3582,7 @@ class Context {
         dataDir: this.storageRoot,
         templates: config.templateInfo(),
         layout: config.panelSettings().layout,
-        companion: { running: this.companion.running, port: this.companion.port || config.companionSettings().port },
+        companion: this.companionState(),
       },
     };
   }
@@ -3343,24 +3631,21 @@ class Context {
     if (!pick) return;
     const lang = pick.language;
     const fileNames = { cpp: 'main.cpp', c: 'main.c', python: 'main.py', java: 'Main.java' };
-    const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
     const key = config.TEMPLATE_PATH_KEYS[lang];
     const configured = String(config.cfg().get(key, '') || '').trim();
     let target = configured ? config.resolveTemplatePath(configured) : null;
     if (!target) {
-      const dir = folder ? path.join(folder.uri.fsPath, '.att', 'templates') : path.join(this.ext.globalStorageUri.fsPath, 'templates');
+      const dir = path.join(this.storageRoot, 'templates');
       target = path.join(dir, fileNames[lang]);
     }
     try {
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      if (!fs.existsSync(target)) fs.writeFileSync(target, workspaceCore.DEFAULT_TEMPLATES[lang], 'utf8');
+      if (!fs.existsSync(target)) fs.writeFileSync(target, workspaceCore.DEFAULT_TEMPLATES[lang], { encoding: 'utf8', flag: 'wx' });
     } catch (error) {
       vscode.window.showErrorMessage('创建模板文件失败：' + (error && error.message ? error.message : error));
       return;
     }
-    const stored = folder && path.resolve(target).toLowerCase().startsWith(path.resolve(folder.uri.fsPath).toLowerCase() + path.sep)
-      ? path.relative(folder.uri.fsPath, target).split(path.sep).join('/')
-      : target;
+    const stored = target;
     await config.cfg().update(key, stored, vscode.ConfigurationTarget.Global);
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target));
     await vscode.window.showTextDocument(doc, { preview: false, viewColumn: this.sourceViewColumn() });
@@ -3389,7 +3674,7 @@ class Context {
     const t = this.currentTarget;
     if (!t || !doc || doc.uri.scheme !== 'file') return;
     if (this._runBusy) return;
-    if (path.resolve(doc.uri.fsPath).toLowerCase() !== path.resolve(t.filePath).toLowerCase()) return;
+    if (!samePath(doc.uri.fsPath, t.filePath)) return;
     this.log(`保存后自动运行测试：${t.problem.title}`);
     await this.runTests({});
   }
@@ -3397,20 +3682,20 @@ class Context {
   // ===== 工作区 / 配置变化 =====
 
   handleWorkspaceFoldersChanged() {
-    this._store = null;
-    this.currentTarget = null;
-    this.lastResult = null;
-    this.lastSubmit = null;
-    this.aiState = null;
-    this.syncActive();
-    this.refreshTree();
+    this.library.offerMigration();
+    this.library.refresh(true);
   }
 
   async handleConfigurationChanged(event) {
-    if (event.affectsConfiguration('att.companion')) {
-      this.companion.stop();
-      if (config.companionSettings().enabled) this.startCompanion();
-      else this.updateCompanionUi();
+    if (event.affectsConfiguration('att.storage.path')) {
+      vscode.window.showInformationMessage('全局数据目录设置已更改。请重载全部 VS Code 窗口后生效，旧题库可用「迁移旧题库到全局目录」复制。');
+    }
+    if (event.affectsConfiguration('att.companion.enabled')) this._receiverOverride = null;
+    if (event.affectsConfiguration('att.companion.port') || event.affectsConfiguration('att.companion.enabled')) this.configureCompanion();
+    if (event.affectsConfiguration('att.editor.codeLens') || event.affectsConfiguration('att.standalone') ||
+        event.affectsConfiguration('cph.general.saveLocation')) {
+      this.lensesChanged.fire();
+      if (vscode.window.activeTextEditor) this.syncActive();
     }
     if (event.affectsConfiguration('att')) {
       this.panel.refreshTheme();
@@ -3419,13 +3704,17 @@ class Context {
       if (this.settingsPanel.exists) this.settingsPanel.sendState().catch(() => {});
     }
     if (event.affectsConfiguration('att.problems')) this.refreshTree();
-    if (event.affectsConfiguration('att.ai')) await this.refreshAiStatus();
+    if (event.affectsConfiguration('att.ai') || event.affectsConfiguration('att.statusBar')) await this.refreshAiStatus();
     this.updateStatusBar();
     this.pushState();
   }
 
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.library.dispose();
     this.companion.stop();
+    this.lensesChanged.dispose();
     this.statusBar.dispose();
     this.aiStatusBar.dispose();
     this.output.dispose();
