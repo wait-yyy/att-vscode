@@ -5,7 +5,7 @@
  * 以下模块迁自 Algorithm Training Tool (att-web, MIT)：
  *   services/evaluator, codeforces, luogu, translator, llm, kouhu, test-cases
  *   utils/http-client, codeforces-html, rich-text-source, balanced-json, escape-html
- * 仅 evaluator 做了最小改动：compile() 接受 { cppStandard, cStandard, extraArgs } 覆盖编译参数。
+ * 平台协议已按站点迁入 src/platforms，保留 MIT 许可，见 docs/LICENSE-att-web.txt。
  */
 
 const evaluator = require('./services/evaluator');

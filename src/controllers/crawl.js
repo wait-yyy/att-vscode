@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
 const engine = require('../engine');
+const catalog = require('../platforms/catalog');
 const statement = require('../core/statement');
 const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
@@ -50,24 +51,7 @@ async function crawl(ctx, rawText) {
   try {
     localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
       const cookie = cookieOj ? await ctx.cookieForOj(cookieOj) : '';
-      let raw;
-      if (plan.target === 'cf-single') raw = await engine.codeforces.crawlCodeforcesSingle(plan.url, { cookie });
-      else if (plan.target === 'cf-contest' || plan.target === 'cf-group-contest') {
-        raw = await engine.codeforces.crawlCodeforcesContest(plan.contestId, { cookie, gym: plan.gym, groupId: plan.groupId });
-      } else if (plan.target === 'lg-single') raw = await engine.luogu.crawlLuoguSingle(plan.pid, { cookie });
-      else if (plan.target === 'lg-set') raw = await engine.luogu.crawlLuoguProblemSet(plan.psId, { kind: plan.kind, cookie });
-      else if (plan.target === 'atcoder-single') raw = await engine.ojCrawlers.crawlAtCoderSingle(plan, { cookie });
-      else if (plan.target === 'atcoder-contest') raw = await engine.ojCrawlers.crawlAtCoderContest(plan.contest, { cookie });
-      else if (plan.target === 'nc-single') raw = await engine.ojCrawlers.crawlNowcoderSingle(plan.url, { cookie });
-      else if (plan.target === 'nc-contest') raw = await engine.ojCrawlers.crawlNowcoderContest(plan.contestId, { cookie });
-      else if (plan.target === 'vj-single') raw = await engine.ojCrawlers.crawlVjudgeSingle(plan.handle, { cookie });
-      else if (plan.target === 'vj-contest') raw = await engine.ojCrawlers.crawlVjudgeContest(plan.contestId, { cookie });
-      else if (plan.target === 'qoj-single') raw = await engine.ojCrawlers.crawlQojSingle(plan.problemId, { cookie });
-      else if (plan.target === 'qoj-contest') raw = await engine.ojCrawlers.crawlQojContest(plan.contestId, { cookie });
-      else if (plan.target === 'hdu-single') raw = await engine.ojCrawlers.crawlHduSingle(plan.pid, { cookie });
-      else if (plan.target === 'hdu-volume') raw = await engine.ojCrawlers.crawlHduVolume(plan.vol, { cookie });
-      else throw new Error('不支持的抓取类型：' + plan.target);
-
+      const raw = await catalog.crawl(engine, plan, { cookie });
       let result = raw;
       if (translateOptions) {
         progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
@@ -265,15 +249,7 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
   const ref = ojCore.parseProblemUrl(url);
   if (!ref) throw new Error('无法识别原题链接（支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）：' + url);
   const cookie = await ctx.cookieForOj(ref.oj);
-  let crawled;
-  if (ref.oj === 'codeforces') {
-    crawled = await engine.codeforces.crawlCodeforcesSingle(ref.url, { cookie });
-  } else if (ref.oj === 'luogu') {
-    crawled = await engine.luogu.crawlLuoguSingle(ref.pid, { cookie });
-  } else {
-    crawled = await engine.ojCrawlers.crawlUrl(ref.url, { cookie });
-  }
-
+  const crawled = await catalog.crawl(engine, catalog.byId(ref.oj).single(ref), { cookie });
   let localized = crawled;
   const translateOptions = await ctx.crawlTranslateOptions();
   if (translateOptions) {
