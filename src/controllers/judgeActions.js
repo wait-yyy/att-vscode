@@ -36,6 +36,8 @@ async function runTests(ctx, { singleIndex = null } = {}) {
     return;
   }
 
+  ctx.tasks.cancel('compile');
+  const active = ctx.tasks.capture();
   ctx._runBusy = true;
   ctx._busyLabel = singleIndex == null ? '正在编译并运行测试…' : `正在运行测试 #${singleIndex + 1}…`;
   ctx.panel.post({ type: 'busy', busy: ctx._busyLabel });
@@ -58,6 +60,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
     result = { language: t.language, verdict: 'CE', total: tests.length, passed: 0, cases: [], timeMs: 0, compileError: error.message || String(error), error: '' };
   }
 
+  if (ctx._disposed) return;
   if (singleIndex != null) {
     result = {
       ...result,
@@ -68,7 +71,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
   }
 
   const payload = { key: t.key, ts: Date.now(), singleIndex, ...result };
-  const current = ctx.currentTarget?.key === t.key;
+  const current = active() && ctx.currentTarget?.key === t.key;
   const unchanged = current && JSON.stringify(singleIndex == null ? ctx.currentTarget.tests : [ctx.currentTarget.tests[singleIndex]]) === JSON.stringify(tests);
   if (unchanged) {
     ctx.lastResult = payload;
@@ -99,8 +102,8 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   ctx.panel.post({ type: 'busy', busy: '' });
   ctx.testsView.update(ctx.buildTestsViewState());
-  if (unchanged) ctx.testsView.reveal(true);
-  ctx.refreshTree();
+  if (unchanged && active()) ctx.testsView.reveal(true);
+  if (singleIndex == null && t.problem.id > 0) ctx.refreshTree();
   ctx.updateStatusBar();
 }
 
@@ -110,13 +113,16 @@ async function compileCheck(ctx) {
     vscode.window.showWarningMessage('当前文件没有可编译的数据。');
     return;
   }
+  if (ctx._runBusy || ctx._submitBusy) return;
+  const isActive = ctx.tasks.capture();
   const code = await ctx.readSource(t.filePath);
+  if (!isActive()) return;
   const result = await judge.compileOnly({
     language: t.language,
     sourceCode: code,
     compileOptions: judge.buildCompileOptions(t.language, config.compilerSettings()),
   });
-  if (ctx.currentTarget?.key !== t.key) return;
+  if (!isActive() || ctx.currentTarget?.key !== t.key) return;
   if (result.compiled) {
     ctx.lastResult = null;
     ctx.testsView.refresh();
@@ -128,6 +134,7 @@ async function compileCheck(ctx) {
   const payload = { key: t.key, ts: Date.now(), kind: 'compile', singleIndex: null, language: t.language, verdict: 'CE', total: 0, passed: 0, cases: [], timeMs: 0, compileError: result.error || '编译失败', error: '', timeLimitMs: t.problem.time_limit, memoryLimitMB: t.problem.memory_limit };
   ctx.lastResult = payload;
   await ctx.applyDiagnostics(t, payload);
+  if (!isActive()) return;
   ctx.testsView.update(ctx.buildTestsViewState());
   ctx.testsView.reveal(true);
   vscode.window.showErrorMessage('编译失败：已把错误标注到编辑器和「问题」面板，完整信息见侧边栏「测试」。');
@@ -141,12 +148,14 @@ async function applyDiagnostics(ctx, target, result) {
   const parsed = diagnosticsCore.parseCompileDiagnostics(output, { language: target.language });
   if (!parsed.length) return;
   const uri = vscode.Uri.file(target.filePath);
+  const active = ctx.tasks.capture();
   let doc = null;
   try {
     doc = await vscode.workspace.openTextDocument(uri);
   } catch {
     return;
   }
+  if (!active()) return;
   const list = parsed.map((item) => {
     const line = Math.min(Math.max(item.line - 1, 0), Math.max(doc.lineCount - 1, 0));
     const lineText = doc.lineAt(line).text;

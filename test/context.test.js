@@ -457,3 +457,61 @@ test('评测完成前切题，不给新题标诊断或显示旧成绩，进度�
   assert.equal(ctx.lastResult, undefined);
   assert.equal(ctx._runBusy, false);
 });
+
+test('A→B→A 后旧编译不能覆盖新会话', async (t) => {
+  const ctx = makeContext(t);
+  ctx.applyDiagnostics = async () => {};
+  t.mock.method(require('../src/core/judge'), 'compileOnly', async () => {
+    ctx.currentTarget = ctx.target(2);
+    ctx.currentTarget = ctx.target(1);
+    return { compiled: false, error: 'old' };
+  });
+  await ctx.compileCheck();
+  assert.ok(!ctx.lastResult);
+});
+
+test('后发编译先完成，旧诊断不得回写', async (t) => {
+  const ctx = makeContext(t);
+  ctx.applyDiagnostics = async () => {};
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let entered;
+  const ready = new Promise(resolve => { entered = resolve; });
+  let count = 0;
+  t.mock.method(require('../src/core/judge'), 'compileOnly', async () => {
+    if (++count === 1) { entered(); return pending; }
+    return { compiled: false, error: 'new' };
+  });
+  const first = ctx.compileCheck();
+  await ready;
+  await ctx.compileCheck();
+  release({ compiled: false, error: 'old' });
+  await first;
+  assert.equal(ctx.lastResult.compileError, 'new');
+});
+
+test('切回同一路径后旧翻译不写入题库', async (t) => {
+  const ctx = makeContext(t);
+  ctx.ensureAiReady = async () => ({ provider: 'custom' });
+  const original = engine.translator;
+  t.after(() => { engine.translator = original; });
+  engine.translator = { async translateProblemWithLLM() {
+    ctx.currentTarget = ctx.target(2);
+    ctx.currentTarget = ctx.target(1);
+    return { translation: { title: 'old' } };
+  } };
+  await ctx.runAi('translate');
+  assert.equal(ctx.store.getProblem(1).title, 'A1');
+});
+
+test('等待账号时离开再切回同一路径，不能继续发起自动提交', async (t) => {
+  const ctx = makeContext(t);
+  ctx.cookieForOj = async () => {
+    ctx.currentTarget = ctx.target(2);
+    ctx.currentTarget = ctx.target(1);
+    return 'fixture';
+  };
+  const send = t.mock.method(engine.ojSubmit, 'submitAndPoll', async () => null);
+  await ctx.submitAuto();
+  assert.equal(send.mock.callCount(), 0);
+});

@@ -47,8 +47,13 @@ async function runAi(ctx, action, payload = {}) {
     ctx.toast('warn', '上一次 AI 请求还在处理，请稍候');
     return;
   }
+  return ctx.tasks.run('ai', () => executeAi(ctx, t, action, payload));
+}
+
+async function executeAi(ctx, t, action, payload) {
+  const active = ctx.tasks.capture();
   const cfg = await ctx.ensureAiReady();
-  if (!cfg || ctx.currentTarget?.key !== t.key) return;
+  if (!cfg || !active() || ctx.currentTarget?.key !== t.key) return;
 
   const title = action === 'hint' ? `${AI_TITLES.hint}（${HINT_LEVEL_LABELS[Math.min(3, Math.max(1, Number(payload.level) || 1)) - 1]}）` : AI_TITLES[action] || 'AI';
   if (action === 'ask' && !String(payload.question || '').trim()) {
@@ -58,7 +63,7 @@ async function runAi(ctx, action, payload = {}) {
   }
 
   const code = await ctx.readSource(t.filePath);
-  if (ctx.currentTarget?.key !== t.key || ctx.aiState?.status === 'start') return;
+  if (!active() || ctx.currentTarget?.key !== t.key || ctx.aiState?.status === 'start') return;
   const problem = { ...t.problem };
   ctx.panel.ensure(true);
   ctx.panel.post({ type: 'showTab', tab: 'ai' });
@@ -67,7 +72,7 @@ async function runAi(ctx, action, payload = {}) {
 
   try {
     let markdown = '';
-    let codeOut = null;
+    const codeOut = null;
     if (action === 'hint') {
       const level = Math.min(3, Math.max(1, Number(payload.level) || 1));
       markdown = await aiCore.chat(engine.llm, cfg, aiCore.hintMessages(problem, code, level));
@@ -83,7 +88,7 @@ async function runAi(ctx, action, payload = {}) {
       const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem));
       const cases = engine.testCases.extractTestCaseArray(text);
       if (!cases.length) throw new Error('模型没有返回可解析的测试用例 JSON，请重试或更换模型');
-      if (ctx.aiState !== request || ctx.currentTarget?.key !== t.key) return;
+      if (ctx.aiState !== request || !active() || ctx.currentTarget?.key !== t.key) return;
       const base = ctx.currentTarget.tests.length;
       const added = ctx.appendTests(ctx.currentTarget, cases);
       markdown = [
@@ -94,17 +99,18 @@ async function runAi(ctx, action, payload = {}) {
     } else {
       throw new Error('未知的 AI 操作：' + action);
     }
-    if (ctx.aiState !== request || ctx.currentTarget?.key !== t.key) return;
+    if (ctx.aiState !== request || !active() || ctx.currentTarget?.key !== t.key) return;
     ctx.pushAi({ action, status: 'done', title, markdown, error: '', code: codeOut });
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
-    if (ctx.aiState !== request || ctx.currentTarget?.key !== t.key) return;
+    if (ctx.aiState !== request || !active() || ctx.currentTarget?.key !== t.key) return;
     ctx.pushAi({ action, status: 'error', title, markdown: '', error: message, code: null });
     vscode.window.showErrorMessage(`${title} 失败：${message}`);
   }
 }
 
 async function translateCurrent(ctx, cfg) {
+  const active = ctx.tasks.capture();
   const t = ctx.currentTarget;
   let result;
   if (cfg.apiKey || cfg.provider === 'custom') {
@@ -112,7 +118,7 @@ async function translateCurrent(ctx, cfg) {
   } else {
     result = await engine.translator.translateProblemFree(t.problem, 'zh-CN');
   }
-  if (ctx.currentTarget?.key !== t.key) return '';
+  if (!active() || ctx.currentTarget?.key !== t.key) return '';
   const translation = (result && result.translation) || {};
   const translatedFields = (current) => {
     const patch = {};

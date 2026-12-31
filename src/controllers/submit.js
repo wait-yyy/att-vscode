@@ -16,6 +16,7 @@ function isAuthFailure(error, message) {
 
 /** Cookie 自动提交当前题并轮询判题结果；不支持的平台回退到浏览器提交。 */
 async function submitAuto(ctx, t = ctx.currentTarget) {
+  const active = ctx.tasks.capture();
   if (t && t.key !== ctx.currentTarget?.key) return;
   if (!t) {
     vscode.window.showWarningMessage('请先打开一道题的源文件。');
@@ -45,6 +46,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     return;
   }
   let cookie = await ctx.cookieForOj(ref.oj);
+  if (!active()) return;
   if (!cookie) {
     const login = await ctx.ensureLoggedIn(ref.oj, { reason: `尚未登录 ${label}（没有可用 Cookie），无法自动提交` });
     if (login.browserSubmit) {
@@ -58,7 +60,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   const settings = config.submitSettings();
 
   const runSubmit = async (activeCookie) => {
-    if (ctx._submitBusy || ctx._runBusy || ctx.currentTarget?.key !== t.key) {
+    if (ctx._submitBusy || ctx._runBusy || !active() || ctx.currentTarget?.key !== t.key) {
       vscode.window.showWarningMessage('当前文件已切换或其他操作正在执行，本次未提交。');
       return null;
     }
@@ -66,7 +68,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     ctx._submitBusy = true;
     ctx._busyLabel = `正在提交到 ${label}…`;
     ctx.updateStatusBar();
-    ctx.setSubmitState(t, {
+    if (active()) ctx.setSubmitState(t, {
       ts: Date.now(),
       oj: ref.oj,
       ojLabel: label,
@@ -99,12 +101,13 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
           pollTimeoutMs: settings.pollTimeoutMs,
           pollIntervalMs: settings.pollIntervalMs,
           onUpdate: (event) => {
+            if (!active()) return;
             if (event.phase === 'submitted') {
               ctx.log(`已提交到 ${label}${event.id ? '：#' + event.id : ''}${event.url ? '（' + event.url + '）' : ''}`);
               progress.report({ message: `已提交${event.id ? ' #' + event.id : ''}，等待评测…` });
               ctx._busyLabel = `${label} 评测中${event.id ? ' #' + event.id : ''}…`;
               ctx.updateStatusBar();
-              ctx.setSubmitState(t, {
+              if (active()) ctx.setSubmitState(t, {
                 phase: 'polling',
                 done: false,
                 verdict: 'PENDING',
@@ -116,9 +119,9 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
             } else if (event.phase === 'polling') {
               if (event.status && event.status.verdictText) {
                 progress.report({ message: `评测中… ${event.status.verdictText}` });
-                ctx.setSubmitState(t, { verdictText: String(event.status.verdictText) });
+                if (active()) ctx.setSubmitState(t, { verdictText: String(event.status.verdictText) });
               } else if (event.error) {
-                ctx.setSubmitState(t, { verdictText: '轮询异常，重试中：' + event.error });
+                if (active()) ctx.setSubmitState(t, { verdictText: '轮询异常，重试中：' + event.error });
               }
             }
           },
@@ -140,9 +143,11 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   } catch (error) {
     failure = error;
   }
+  if (ctx._disposed) return;
+  if (failure && !active()) { ctx.log(label + ' 提交状态未知，请核对原站记录。'); return; }
   if (failure) {
     const message = failure && failure.message ? failure.message : String(failure);
-    ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: message, error: message, resultName: '提交失败' });
+    if (active()) ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: message, error: message, resultName: '提交失败' });
     const retryAfterLogin = async () => {
       const login = await ctx.ensureLoggedIn(ref.oj, { reason: `${label} 登录已失效（${message}），请重新登录` });
       if (login.browserSubmit) {
@@ -158,7 +163,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       }
       if (!failure) return;
       const again = failure && failure.message ? failure.message : String(failure);
-      ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: again, error: again, resultName: '提交失败' });
+      if (active()) ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: again, error: again, resultName: '提交失败' });
       ctx.log(`重新登录后提交仍失败（${label}）：${again}`);
       const next = await vscode.window.showWarningMessage(`重新登录后提交仍失败：${again}`, '重试', '浏览器提交');
       if (next === '重试') {
@@ -196,14 +201,14 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       return;
     }
   }
-  if (!outcome) return;
+  if (!outcome || ctx._disposed) return;
 
   const verdictNames = { AC: 'Accepted（通过）', WA: 'Wrong Answer（WA）', TLE: 'Time Limit Exceeded', MLE: 'Memory Limit Exceeded', RE: 'Runtime Error', CE: 'Compile Error', OLE: 'Output Limit Exceeded', PE: 'Presentation Error', OTHERS: '其他错误', PENDING: '仍在评测' };
   const resultName = outcome.done ? verdictNames[outcome.verdict] || outcome.verdictText || outcome.verdict : `还在评测中（${outcome.verdictText || '超时'}）`;
   ctx.log(`判题结果（${label}${outcome.id ? ' #' + outcome.id : ''}）：${resultName}${outcome.submissionUrl ? ' ' + outcome.submissionUrl : ''}`);
   if (outcome.compileError) ctx.log('编译诊断：\n' + outcome.compileError);
 
-  ctx.setSubmitState(t, {
+  if (active()) ctx.setSubmitState(t, {
     ts: Date.now(),
     oj: ref.oj,
     ojLabel: label,
@@ -221,7 +226,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     timeMs: Number(outcome.timeMs) || 0,
     error: '',
   });
-  ctx.testsView.reveal(true);
+  if (active()) ctx.testsView.reveal(true);
 
   if (outcome.done && t.problem.id > 0) {
     try {
@@ -239,6 +244,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       ctx.log('记录 OJ 提交结果失败：' + error.message);
     }
   }
+  if (!active()) return;
   const linkHint = outcome.url || outcome.submissionUrl ? '（提交链接已写入输出面板）' : '';
   if (outcome.timeout) {
     vscode.window.showInformationMessage(`已提交到 ${label}${outcome.id ? '（#' + outcome.id + '）' : ''}，但等待评测超时：请稍后到 OJ 查看结果。`);
@@ -253,13 +259,14 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
 }
 
 async function submitBrowser(ctx, t = ctx.currentTarget) {
+  const active = ctx.tasks.capture();
   if (t && t.key !== ctx.currentTarget?.key) return;
   if (!t) {
     vscode.window.showWarningMessage('请先打开一道题的源文件。');
     return;
   }
   const code = await ctx.readSource(t.filePath);
-  if (ctx.currentTarget?.key !== t.key) return;
+  if (!active() || ctx.currentTarget?.key !== t.key) return;
   await vscode.env.clipboard.writeText(code);
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);

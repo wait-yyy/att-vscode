@@ -114,7 +114,7 @@ function receiveCompanion(ctx, data) {
     return ctx.store.upsertProblems([problem], { matchById: false })[0];
   });
   ctx.log(`[Companion] ${created ? '新增' : '更新'}题目：${saved.title}（${saved.tests.length} 组样例）`);
-  setTimeout(() => {
+  ctx.tasks.defer(() => {
     if (ctx._disposed) return;
     ctx.afterCompanion(saved).catch((error) => ctx.log('[Companion] 打开题目失败：' + (error && error.message ? error.message : error)));
   }, 60);
@@ -142,6 +142,7 @@ async function afterCompanion(ctx, problem) {
 }
 
 async function cphSubmit(ctx) {
+  const current = ctx.tasks.capture();
   const t = ctx.currentTarget;
   if (!t) {
     vscode.window.showWarningMessage('请先打开一道题的源文件。');
@@ -171,7 +172,7 @@ async function cphSubmit(ctx) {
   );
   if (confirm !== '交给 cph-submit') return;
   const sourceCode = await ctx.readSource(t.filePath);
-  if (ctx.currentTarget?.key !== t.key || receiver !== ctx.companion.server || !ctx.canCphSubmit()) {
+  if (!current() || ctx.currentTarget?.key !== t.key || receiver !== ctx.companion.server || !ctx.canCphSubmit()) {
     vscode.window.showWarningMessage('文件或接收器已经切换，请确认当前题目后重新提交。');
     return;
   }

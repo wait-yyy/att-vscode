@@ -98,6 +98,7 @@ async function crawl(ctx, rawText) {
   }
 
   const openAfterCrawl = config.crawlSettings().openAfterCrawl;
+  if (ctx._disposed) return;
   const listMode = ojCore.isListPlan(plan);
   try {
     if (localized && Array.isArray(localized.problems)) {
@@ -256,6 +257,7 @@ async function refetchStatement(ctx) {
  * @returns {Promise<boolean>}
  */
 async function enrichProblem(ctx, problemId, { notify = true } = {}) {
+  const active = ctx.tasks.capture(false);
   const problem = ctx.store.getProblem(problemId);
   if (!problem) throw new Error('题目不存在');
   const url = String(problem.source_url || '');
@@ -284,6 +286,7 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
   }
 
   // 网络请求期间其他窗口可能已改名、翻译、更新样例或移除题目。
+  if (!active()) return false;
   const saved = ctx.store.transaction(() => {
     const latest = ctx.store.getProblem(problemId);
     if (!latest || latest.source_url !== url) return null;

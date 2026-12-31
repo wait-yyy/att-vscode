@@ -2,9 +2,9 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const workspaceCore = require('..//core/workspace');
-const judge = require('..//core/judge');
-const { samePath, includesPath } = require('..//core/library');
+const workspaceCore = require('./workspace');
+const judge = require('./judge');
+const { samePath, includesPath } = require('./library');
 
 // 题库、外部样例、独立文件按原顺序识别。工作目录无需读取独立文件设置。
 function resolveFile(filename, root, cphSettings, standaloneSettings) {

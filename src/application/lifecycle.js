@@ -35,7 +35,7 @@ async function handleConfigurationChanged(ctx, event) {
     ctx.panel.refreshTheme();
     ctx.testsView.refreshTheme();
     ctx.kouhuPanel.refreshTheme();
-    if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch(() => {});
+    if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch((error) => ctx.log('设置刷新失败：' + error.message));
   }
   if (event.affectsConfiguration('att.problems')) ctx.refreshTree();
   if (event.affectsConfiguration('att.ai') || event.affectsConfiguration('att.statusBar')) await ctx.refreshAiStatus();
@@ -46,6 +46,15 @@ async function handleConfigurationChanged(ctx, event) {
 function dispose(ctx) {
   if (ctx._disposed) return;
   ctx._disposed = true;
+  ctx.tasks.dispose();
+  if (ctx._loginBrowser) {
+    const session = ctx._loginBrowser;
+    ctx._loginBrowser = null;
+    Promise.resolve(session.close()).catch((error) => console.warn('ATT 登录窗口关闭失败', error.name));
+  }
+  for (const view of [ctx.panel, ctx.settingsPanel, ctx.kouhuPanel, ctx.testsView, ctx.treeProvider]) {
+    view?.dispose?.();
+  }
   ctx.library.dispose();
   ctx.companion.stop();
   ctx.lensesChanged.dispose();

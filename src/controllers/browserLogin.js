@@ -83,6 +83,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
     if (pick === '粘贴 Cookie') return ctx.pasteCookieInteractive(oj);
     return false;
   }
+  if (ctx._disposed) { await session.close(); return false; }
   ctx._loginBrowser = session;
   const totalSec = Math.max(1, Math.round(timeoutMs / 1000));
   let result = null;
@@ -97,7 +98,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
             timeoutMs,
             intervalMs: 1200,
             verifyEveryMs: 2400,
-            isCancelled: () => token.isCancellationRequested,
+            isCancelled: () => ctx._disposed || ctx._loginBrowser !== session || token.isCancellationRequested,
             // 牛客登录页常自动跳回首页（URL 不含 /login），此时可能仍是访客态：
             // 禁用「离开登录页即推断成功」，必须经服务端登录态校验。
             urlCheck: oj === 'nowcoder' ? null : (active) => ctx.browserLoginUrlLooksDone(active, meta),
@@ -115,13 +116,14 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
       { ok: false, timeout: true, message: `等待登录超时（已超过 ${totalSec} 秒）` },
     );
   } finally {
-    ctx._loginBrowser = null;
-    if (session) {
+    if (ctx._loginBrowser === session) {
+      ctx._loginBrowser = null;
       try {
         await session.close();
       } catch (_) {}
     }
   }
+  if (ctx._disposed) return false;
   if (!result || !result.ok) {
     const reason =
       result && result.cancelled
@@ -162,6 +164,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
   const verify = result.verify || {};
   const active = await config.getActiveAccount(ctx.ext, oj);
   const username = String((active && active.username) || verify.username || '浏览器登录').trim();
+  if (ctx._disposed) return false;
   const account = await config.saveAccount(ctx.ext, oj, { id: active ? active.id : undefined, username, cookie: result.cookie });
   if (oj === 'hdu' && verify.username && !config.submitSettings().hduUsername) {
     try {

@@ -112,10 +112,12 @@ async function overwriteCurrentSource(ctx, code, language) {
     vscode.window.showInformationMessage(`生成代码是 ${label}，与当前题目源文件语言（${judge.languageLabel(t.language)}）不同，已在新文件中打开，未覆盖原文件。`);
     return true;
   }
+  const active = ctx.tasks.capture();
   const pick = await vscode.window.showWarningMessage('用生成的代码覆盖当前源文件？', { modal: true, detail: `${t.filePath}\n原内容会被替换（可撤销），保存后可直接运行测试。` }, '覆盖');
-  if (pick !== '覆盖') return false;
+  if (!active() || pick !== '覆盖') return false;
   try {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(t.filePath));
+    if (!active()) return false;
     const edit = new vscode.WorkspaceEdit();
     edit.replace(doc.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), String(code || ''));
     const applied = await vscode.workspace.applyEdit(edit);

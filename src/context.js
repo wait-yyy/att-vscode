@@ -1,6 +1,7 @@
 'use strict';
 
 // 窗口级组合入口。保留显式原型方法，允许命令、视图与测试替换单个协作者。
+const { TaskScope } = require('./application/tasks');
 const { initState } = require('./application/state');
 const vscode = require('vscode');
 const path = require('node:path');
@@ -79,7 +80,10 @@ class Context {
     initState(this, extContext);
   }
 
+  get tasks() { return this._tasks ??= new TaskScope(); }
+
   log(message) {
+    if (this._disposed) return;
     const now = new Date();
     const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
     this.output.appendLine(`[${stamp}] ${message}`);
@@ -91,6 +95,11 @@ class Context {
   }
 
   set currentTarget(target) {
+    const old = this._target;
+    if (target?.key !== old?.key || target?.problem?.source_url !== old?.problem?.source_url) {
+      this.tasks.changeTarget();
+      if (this.aiState?.status === 'start') this.aiState = null;
+    }
     if (target) {
       this._recentTargets.delete(target.key);
       this._recentTargets.set(target.key, target);
@@ -165,8 +174,8 @@ class Context {
   randomProblem() { return problems.randomProblem(this); }
   deleteProblem(arg) { return problems.deleteProblem(this, arg); }
 
-  runTests(options) { return judgeActions.runTests(this, options); }
-  compileCheck() { return judgeActions.compileCheck(this); }
+  runTests(options) { return this.tasks.run(null, () => judgeActions.runTests(this, options)); }
+  compileCheck() { return this.tasks.run('compile', () => judgeActions.compileCheck(this)); }
   applyDiagnostics(target, result) { return judgeActions.applyDiagnostics(this, target, result); }
   clearDiagnosticsIfMatch(doc) { return judgeActions.clearDiagnosticsIfMatch(this, doc); }
 
@@ -185,14 +194,14 @@ class Context {
 
   renderKouhuSummary(result) { return kouhu.renderKouhuSummary(this, result); }
   renderKouhuMarkdown(result) { return kouhu.renderKouhuMarkdown(this, result); }
-  generateKouhu(options) { return kouhu.generateKouhu(this, options); }
+  generateKouhu(options) { return this.tasks.run('kouhu', () => kouhu.generateKouhu(this, options)); }
   openKouhuInteractive() { return kouhu.openKouhuInteractive(this); }
   runKouhu(narration) { return kouhu.runKouhu(this, narration); }
   overwriteCurrentSource(code, language) { return kouhu.overwriteCurrentSource(this, code, language); }
 
   cookieForOj(oj) { return login.cookieForOj(this, oj); }
 
-  browserLoginInteractive(oj, options) { return browserLogin.browserLoginInteractive(this, oj, options); }
+  browserLoginInteractive(oj, options) { return this.tasks.run(null, () => browserLogin.browserLoginInteractive(this, oj, options)); }
   browserLoginUrlLooksDone(session, meta) { return browserLogin.browserLoginUrlLooksDone(this, session, meta); }
 
   ensureLoggedIn(oj, options) { return login.ensureLoggedIn(this, oj, options); }
@@ -206,7 +215,7 @@ class Context {
   setCookiesInteractive(preselectedOj) { return accounts.setCookiesInteractive(this, preselectedOj); }
   loginInteractive(preselectedOj) { return accounts.loginInteractive(this, preselectedOj); }
 
-  submitAuto(t) { return submit.submitAuto(this, t); }
+  submitAuto(t) { return this.tasks.run(null, () => submit.submitAuto(this, t)); }
 
   cphSubmit() { return companion.cphSubmit(this); }
 
@@ -214,7 +223,7 @@ class Context {
 
   crawlInteractive() { return crawl.crawlInteractive(this); }
   crawlTranslateOptions() { return crawl.crawlTranslateOptions(this); }
-  crawl(rawText) { return crawl.crawl(this, rawText); }
+  crawl(rawText) { return this.tasks.run(null, () => crawl.crawl(this, rawText)); }
   normalizeCrawled(problem) { return crawl.normalizeCrawled(this, problem); }
   importProblems() { return crawl.importProblems(this); }
 
@@ -231,7 +240,7 @@ class Context {
   afterCompanion(problem) { return companion.afterCompanion(this, problem); }
 
   refetchStatement() { return crawl.refetchStatement(this); }
-  enrichProblem(problemId, options) { return crawl.enrichProblem(this, problemId, options); }
+  enrichProblem(problemId, options) { return this.tasks.run('enrich:' + problemId, () => crawl.enrichProblem(this, problemId, options)); }
 
   buildSettingsState() { return settings.buildSettingsState(this); }
   saveSettings(values) { return settings.saveSettings(this, values); }
