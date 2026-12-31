@@ -58,3 +58,7 @@
 ## 第二阶段 · 契约保护
 
 新增 6 项，test/context.test.js 与 compatibility.test.js 合计 24 项在旧实现通过。快照由 514ee52 生成，覆盖原型和方法替换、清单、OJ 导出。开始拆分 Context。
+
+## 第三阶段 · 职责抽取
+
+21 个控制器和生命周期分组逐步提取，每组 Context 与兼容测试 24 项通过。src/core/target.js 单独负责文件识别，状态初始化见 application/state.js。保留 Context 的原型入口。下一步补充任务生命周期和目标校验。

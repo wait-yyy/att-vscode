@@ -101,6 +101,7 @@ class AttCodeLensProvider {
 }
 
 function activate(extContext) {
+  if (ctx && !ctx._disposed) return;
   ctx = new Context(extContext);
   extContext.subscriptions.push(ctx);
 
@@ -142,7 +143,7 @@ function activate(extContext) {
   ctx.refreshTree();
   ctx.syncActive();
   ctx.updateStatusBar();
-  ctx.refreshAiStatus().catch(() => {});
+  ctx.refreshAiStatus().catch((error) => ctx?.log('AI 状态读取失败：' + error.message));
 
   ctx.configureCompanion();
   ctx.log(`ATT 算法训练助手已激活；数据目录：${ctx.storageRoot}`);
