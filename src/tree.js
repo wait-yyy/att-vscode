@@ -71,6 +71,10 @@ class ProblemTreeProvider {
     this._emitter.fire();
   }
 
+  dispose() {
+    this._emitter.dispose();
+  }
+
   config() {
     const problems = this.ctx.store.problems();
     const view = this.ctx.problemViewConfig();

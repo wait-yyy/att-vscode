@@ -34,6 +34,14 @@
   --att-shadow-md: 0 6px 20px -4px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+  --att-border: var(--vscode-contrastBorder, currentColor);
+  --att-border-soft: var(--att-border);
+  --att-border-strong: var(--att-border);
+  --att-muted: var(--att-fg);
+}
+
 * {
   box-sizing: border-box;
 }

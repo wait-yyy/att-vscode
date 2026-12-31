@@ -58,7 +58,7 @@ function buildState(ctx) {
     group: isPlain ? '' : sourceGroupOf(t.problem),
     statementMarkdown: markdown,
     statementZoom: ctx.statementZoom,
-    tests: t.tests,
+    testCount: t.tests.length,
     language: t.language,
     languageLabel: judge.languageLabel(t.language),
     fileName: path.basename(t.filePath),
@@ -70,6 +70,7 @@ function buildState(ctx) {
 }
 
 function pushState(ctx) {
+  if (ctx._disposed) return;
   ctx.testsView.update(ctx.buildTestsViewState());
   if (ctx.kouhuPanel.exists) ctx.kouhuPanel.syncContext();
   if (!ctx.panel.exists) return;

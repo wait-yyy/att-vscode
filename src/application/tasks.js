@@ -21,6 +21,7 @@ class TaskScope {
     this.generation++;
     this.cancel('ai');
     this.cancel('compile');
+    this.cancel('kouhu');
   }
 
   cancel(key) {

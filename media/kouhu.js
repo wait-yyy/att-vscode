@@ -3,7 +3,7 @@
   'use strict';
 
   const vscode = acquireVsCodeApi();
-  const post = (message) => vscode.postMessage(message);
+  const post = (message) => vscode.postMessage({ ...message, key: C?.key });
   const esc = (value) => window.ATTUtil.escapeHtml(value);
   const $ = (id) => document.getElementById(id);
 
@@ -304,6 +304,11 @@
         render();
         break;
       }
+      case 'cancelled':
+        busy = false;
+        progressText = '';
+        render();
+        break;
       case 'progress':
         busy = true;
         lastError = '';

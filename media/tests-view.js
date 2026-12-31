@@ -66,8 +66,18 @@
   let pending = 0;
   let saveTimer = 0;
   let seenWaTs = null;
-  // 切题可能早于宿主确认保存。只在当前视图内保留待确认和失败的编辑。
   const drafts = new Map();
+  // 视图重建时旧回执可能丢失。先恢复成待核对草稿，绝不自动覆盖磁盘。
+  const restored = vscode.getState?.()?.drafts;
+  for (const item of Array.isArray(restored) ? restored : []) {
+    if (typeof item?.key !== 'string' || !Number.isSafeInteger(item.seq) || !Array.isArray(item.tests)) continue;
+    drafts.set(item.key, { ...item, failed: true });
+    sequence = Math.max(sequence, item.seq);
+  }
+
+  function keepDrafts() {
+    vscode.setState?.({ drafts: Array.from(drafts, ([key, draft]) => ({ ...draft, key })) });
+  }
 
   function cloneTests(list) {
     return (Array.isArray(list) ? list : []).map((item) => ({
@@ -91,6 +101,7 @@
     pending = ++sequence;
     const draft = { tests: cloneTests(tests), revision, seq: pending };
     drafts.set(S.key, draft);
+    keepDrafts();
     post({ type: 'save', ...draft, previous });
     updateHint();
   }
@@ -100,6 +111,7 @@
     if (saveFailed) {
       // 暂停期间继续编辑同一份草稿，同时使先前发出的读取请求失效。
       sequence++;
+      keepDrafts();
       return;
     }
     if (immediate) return flushSave();
@@ -132,11 +144,6 @@
 
   function metricBlock(key, value) {
     return `<div class="metric"><span class="metric-k">${esc(key)}</span><span class="metric-v">${esc(value)}</span></div>`;
-  }
-
-  function caseFor(index) {
-    if (!S || !S.result || !Array.isArray(S.result.cases)) return null;
-    return S.result.cases.find((item) => item.index === index) || null;
   }
 
   function caseStatus(item) {
@@ -335,8 +342,9 @@
     return blocks.map((item) => item.html).join('');
   }
 
-  function render() {
+  function render(preserve = true) {
     const app = $('app');
+    const scroll = preserve ? (document.scrollingElement?.scrollTop || 0) : 0;
     if (!S) {
       app.innerHTML = '<div class="tv tv-loading"><span class="spinner"></span><span>正在加载测试…</span></div>';
       return;
@@ -355,15 +363,17 @@
       return;
     }
 
-    const active = document.activeElement;
+    const active = preserve && document.activeElement;
     const focusInfo =
       active && active.tagName === 'TEXTAREA' && active.dataset && active.dataset.index != null
         ? { index: active.dataset.index, field: active.dataset.field, start: active.selectionStart, end: active.selectionEnd }
         : null;
 
+    const cases = new Map();
+    for (const item of S.result?.cases || []) cases.set(item.index, item);
     const cards = tests
       .map((test, index) => {
-        const status = caseFor(index);
+        const status = cases.get(index);
         const cls = status ? (status.pass ? 'pass' : 'fail') : '';
         return `<div class="test-card tv-card ${cls}" data-index="${index}">
           <div class="test-head">
@@ -423,10 +433,11 @@
       }
     </div>`;
 
-    app.querySelectorAll('textarea').forEach((textarea) => {
-      autoGrow(textarea);
-      textarea.addEventListener('input', () => autoGrow(textarea));
-    });
+    // 分离布局读取和写入，避免逐个文本框触发同步排版。
+    const fields = Array.from(app.querySelectorAll('textarea'));
+    fields.forEach(field => { field.style.height = 'auto'; });
+    const heights = fields.map(field => Math.min(Math.max(field.scrollHeight + 2, 48), 260));
+    fields.forEach((field, index) => { field.style.height = heights[index] + 'px'; });
     updateHint();
     if (S.busy) appendBusy();
     if (focusInfo) {
@@ -438,6 +449,7 @@
         } catch (_) {}
       }
     }
+    if (document.scrollingElement) document.scrollingElement.scrollTop = scroll;
   }
 
   function appendBusy() {
@@ -528,6 +540,7 @@
     const field = target.dataset.field;
     if (!Number.isInteger(index) || !tests[index] || (field !== 'input' && field !== 'output')) return;
     tests[index][field] = target.value;
+    if (target.style) autoGrow(target);
     markEdited();
   });
 
@@ -544,15 +557,30 @@
     const message = event.data;
     if (!message || typeof message !== 'object') return;
     if (message.type === 'reloaded') {
-      if (message.state.key !== S?.key || !saveFailed || message.seq !== sequence) return;
+      if (!message.state || message.state.key !== S?.key || !saveFailed || message.seq !== sequence) return;
       post({ type: 'reloadApplied', seq: drafts.get(S.key).seq });
       drafts.delete(S.key);
+      keepDrafts();
       dirty = false;
       saveFailed = false;
     }
     if (message.type === 'state' || message.type === 'reloaded') {
+      if (!message.state || typeof message.state.key !== 'string') return;
       const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
       const newKey = message.state.empty ? '__empty__' : message.state.key;
+      // 测试正文由 revision 标识。重复推送或仅忙碌提示变更时保留原输入框与选区。
+      if (message.type === 'state' && prevKey === newKey && S.revision && S.revision === message.state.revision) {
+        const summary = ({ tests, busy, result, ...rest }) => JSON.stringify([result?.ts, rest]);
+        if (summary(S) === summary(message.state)) {
+          if (S.busy !== message.state.busy) {
+            S = message.state;
+            $('tv-busy')?.remove();
+            if (S.busy) appendBusy();
+            updateHint();
+          }
+          return;
+        }
+      }
       if (prevKey !== newKey) flushSave();
       S = message.state;
       if (newKey !== prevKey) {
@@ -569,7 +597,7 @@
         revision = S.revision;
         tests = cloneTests(S.tests);
       }
-      render();
+      render(newKey === prevKey);
     } else if (message.type === 'saved') {
       const draft = drafts.get(message.key);
       if (!draft || draft.seq !== message.seq) return;
@@ -578,11 +606,15 @@
         draft.failed = true;
         draft.revision = message.revision ?? draft.revision;
       }
-      if (message.key !== S?.key || message.seq !== pending) return;
+      if (message.key !== S?.key || message.seq !== pending) {
+        keepDrafts();
+        return;
+      }
       pending = 0;
       if (message.ok) {
         revision = message.revision;
         saveFailed = false;
+        keepDrafts();
         updateHint();
         return;
       }
@@ -590,6 +622,7 @@
       window.clearTimeout(saveTimer);
       saveTimer = 0;
       draft.tests = tests;
+      keepDrafts();
       revision = draft.revision;
       saveFailed = true;
       dirty = true;
@@ -608,5 +641,5 @@
   });
 
   render();
-  post({ type: 'ready' });
+  post({ type: 'ready', drafts: Array.from(drafts, ([key, draft]) => ({ key, seq: draft.seq })) });
 })();

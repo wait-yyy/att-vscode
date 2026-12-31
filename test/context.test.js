@@ -18,6 +18,7 @@ const notify = async (text) => { messages.push(text); };
 const settings = new Map();
 const vscode = {
   window: {
+    createWebviewPanel: fakePanel,
     showWarningMessage: notify, showErrorMessage: notify, showInformationMessage: notify,
     withProgress: async (_, cb) => cb({ report() {} }),
     showOpenDialog: async () => [], showQuickPick: async () => undefined, showInputBox: async () => undefined,
@@ -532,4 +533,93 @@ test('移动工作目录后索引保存失败，回迁目录并保留源码与�
   assert.deepEqual(ctx.target(1).tests, original.tests);
   assert.deepEqual(fs.readFileSync(original.filePath), bytes);
   assert.equal(ctx.store.getProblem(1).folderId, undefined);
+});
+
+function fakePanel() {
+  const posted = [];
+  const events = new Map();
+  const listen = name => fn => {
+    events.set(name, fn);
+    return { dispose() { events.delete(name); } };
+  };
+  return {
+    posted, events, onDidDispose: listen('close'), onDidChangeVisibility: listen('visible'),
+    dispose() { events.get('close')?.(); },
+    webview: {
+      cspSource: 'https://example.org', asWebviewUri: uri => uri, onDidReceiveMessage: listen('message'),
+      async postMessage(data) { posted.push(data); },
+    },
+  };
+}
+
+test('设置读取乱序与关闭重开时，只刷新同一面板最后发起的请求', async t => {
+  const { SettingsPanel } = require('../src/settings-panel');
+  const ctx = makeContext(t);
+  ctx.extensionUri = __dirname;
+  const pending = [];
+  ctx.buildSettingsState = () => new Promise(resolve => pending.push(resolve));
+  const settings = new SettingsPanel(ctx);
+  settings.ensure(false, 1);
+  const old = settings.panel;
+  const a = settings.sendState();
+  const b = settings.sendState();
+  pending[1]('new');
+  await b;
+  pending[0]('old');
+  await a;
+  assert.deepEqual(old.posted.map(x => x.state), ['new']);
+  const last = settings.sendState();
+  old.dispose();
+  assert.equal(old.events.size, 0);
+  settings.ensure(false, 1);
+  pending[2]('late');
+  await last;
+  assert.equal(settings.panel.posted.length, 0);
+  settings.dispose();
+  assert.equal(settings.exists, false);
+});
+
+test('口胡切题或关闭后返回的生成结果不会进入历史或新面板', async t => {
+  const ctx = makeContext(t);
+  ctx.extensionUri = __dirname;
+  let resolve;
+  ctx.generateKouhu = () => new Promise(done => { resolve = done; });
+  const panel = new KouhuPanel(ctx);
+  panel.addHistory = () => assert.fail('过期结果写入历史');
+  for (const close of [false, true]) {
+    panel.ensure(false, 1);
+    const work = panel.generate('示例', 'auto');
+    if (close) {
+      panel.dispose();
+      panel.ensure(false, 1);
+    } else {
+      ctx.currentTarget = ctx.target(2);
+      ctx.currentTarget = ctx.target(1);
+    }
+    resolve({ result: { code: 'example' } });
+    await work;
+    assert.deepEqual(panel.panel.posted.map(m => m.type), close ? [] : ['progress', 'cancelled']);
+    assert.equal(panel.busy, false);
+    panel.dispose();
+  }
+});
+
+test('重复解析侧栏释放旧的消息、可见性和关闭监听，恢复草稿继续阻止旧测试运行', async t => {
+  const ctx = makeContext(t);
+  ctx.extensionUri = __dirname;
+  const { TestsSidebarProvider } = require('../src/tests-view');
+  const view = ctx.testsView = new TestsSidebarProvider(ctx);
+  const old = fakePanel(), current = fakePanel();
+  view.resolveWebviewView(old);
+  const late = old.events.get('message');
+  view.resolveWebviewView(current);
+  assert.equal(old.events.size, 0);
+  ctx.runTests = () => assert.fail('不可运行磁盘旧版本');
+  const key = ctx.currentTarget.key;
+  await late({ type: 'run', key });
+  await current.events.get('message')({ type: 'ready', drafts: [{ key, seq: 88 }] });
+  assert.equal(ctx._failedTestSaves.get(key), 88);
+  await current.events.get('message')({ type: 'run', key });
+  view.dispose();
+  assert.equal(current.events.size, 0);
 });

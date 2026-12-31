@@ -2,16 +2,10 @@
 
 // 题面 / AI 面板（Webview）。只负责生命周期与 HTML 骨架，业务由 Context 处理。
 
+const { page, WebviewSession } = require('./ui/webview');
 const vscode = require('vscode');
 const config = require('./config');
 const { buildThemeCss } = require('./ui-theme');
-
-function makeNonce() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let text = '';
-  for (let i = 0; i < 32; i++) text += chars.charAt(Math.floor(Math.random() * chars.length));
-  return text;
-}
 
 class AttPanel {
   /** @param {import('./context').Context} ctx */
@@ -43,12 +37,13 @@ class AttPanel {
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] },
     );
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
-    panel.webview.onDidReceiveMessage((message) => this.ctx.handleWebviewMessage(message));
-    panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
-    panel.onDidDispose(() => {
-      if (this.panel === panel) this.panel = null;
-    });
     this.panel = panel;
+    this.session = new WebviewSession(panel, this.ctx, message => this.ctx.handleWebviewMessage(message), () => {
+      this.panel = null;
+      this.ctx.tasks?.cancel('ai');
+      if (this.ctx.aiState?.status === 'start') this.ctx.aiState = null;
+    });
+    panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     // 「题面在左、代码在右」直接点开面板时，把当前源文件挪到右侧，保证仍是左右并排。
     if (this.ctx.panelLayout() === 'left' && column === vscode.ViewColumn.One) {
       const editor = vscode.window.activeTextEditor;
@@ -59,8 +54,13 @@ class AttPanel {
   }
 
   post(message) {
-    if (!this.panel) return;
-    this.panel.webview.postMessage(message).then(undefined, () => {});
+    return this.session?.post(message);
+  }
+
+  dispose() {
+    const panel = this.panel;
+    this.session?.dispose();
+    panel?.dispose();
   }
 
   showTab(tab) {
@@ -73,28 +73,9 @@ class AttPanel {
   }
 
   buildHtml(webview, mediaRoot) {
-    const uri = (name) => webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, name)).toString();
-    const nonce = makeNonce();
-    const csp = [
-      "default-src 'none'",
-      `img-src ${webview.cspSource} https: data:`,
-      `style-src ${webview.cspSource} 'unsafe-inline'`,
-      `font-src ${webview.cspSource}`,
-      `script-src 'nonce-${nonce}'`,
-    ].join('; ');
-    return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<link rel="stylesheet" href="${uri('vendor/katex/katex.min.css')}">
-<link rel="stylesheet" href="${uri('webview.css')}">
-<style>:root{${buildThemeCss(config.uiSettings())}}</style>
-<title>ATT</title>
-</head>
-<body>
-<div id="app">
+    return page(webview, mediaRoot, {
+      title: 'ATT', script: 'webview.js', rich: true,
+      body: `<div id="app">
   <div id="busy-bar" hidden><span class="spinner"></span><span id="busy-label"></span></div>
   <header id="header"></header>
   <nav id="tabs" class="tabs" hidden></nav>
@@ -104,22 +85,8 @@ class AttPanel {
   </main>
   <section id="empty" hidden></section>
   <div id="toasts"></div>
-</div>
-<script nonce="${nonce}">
-  window.ATTUtil = {
-    escapeHtml: function (value) {
-      return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-      });
-    }
-  };
-</script>
-<script nonce="${nonce}" src="${uri('vendor/markdown-it/markdown-it.min.js')}"></script>
-<script nonce="${nonce}" src="${uri('vendor/katex/katex.min.js')}"></script>
-<script nonce="${nonce}" src="${uri('rich-text.js')}"></script>
-<script nonce="${nonce}" src="${uri('webview.js')}"></script>
-</body>
-</html>`;
+</div>`,
+    });
   }
 }
 

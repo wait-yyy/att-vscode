@@ -49,7 +49,7 @@
 
   let S = null; // 扩展推送的完整状态
   let activeTab = 'statement';
-  let tests = [];
+  let testCount = 0;
   let ai = null;
   let busy = '';
   let statementKey = null;
@@ -64,13 +64,6 @@
 
   const $ = (id) => document.getElementById(id);
   const esc = (value) => window.ATTUtil.escapeHtml(value);
-
-  function cloneTests(list) {
-    return (Array.isArray(list) ? list : []).map((item) => ({
-      input: String((item && item.input) != null ? item.input : ''),
-      output: String((item && item.output) != null ? item.output : ''),
-    }));
-  }
 
   // ===== 忙碌条 =====
 
@@ -107,7 +100,7 @@
     const auto = canAutoSubmit();
     const isCph = S.canCphSubmit;
     const ojName = S.ojLabel || 'OJ';
-    const canRun = tests.length > 0;
+    const canRun = testCount > 0;
 
     const diffKey = String(S.difficulty || '');
     const diffLabel = S.difficultyLabel || diffs[diffKey] || '未分级';
@@ -163,7 +156,7 @@
             </div>
           </div>
           <div class="header-tools">
-            <button class="icon-btn" id="btn-tests" title="在侧边栏管理测试（${tests.length} 组）" aria-label="在侧边栏管理测试">${icon('flask', 17)}</button>
+            <button class="icon-btn" id="btn-tests" title="在侧边栏管理测试（${testCount} 组）" aria-label="在侧边栏管理测试">${icon('flask', 17)}</button>
             <div class="menu-wrap">
               <button class="icon-btn" id="btn-more" title="更多操作" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">${icon('more', 18)}</button>
               <div class="menu" id="more-menu" role="menu" hidden>
@@ -178,7 +171,7 @@
           </div>
         </div>
         <div class="action-bar">
-          <button class="btn primary" id="btn-run" ${canRun ? '' : 'disabled'} title="编译并运行全部测试，结果在侧边栏「测试」中查看（Ctrl+Alt+R）">${icon('play', 13)}<span>运行测试</span>${tests.length ? `<span class="btn-count">${tests.length}</span>` : ''}</button>
+          <button class="btn primary" id="btn-run" ${canRun ? '' : 'disabled'} title="编译并运行全部测试，结果在侧边栏「测试」中查看（Ctrl+Alt+R）">${icon('play', 13)}<span>运行测试</span>${testCount ? `<span class="btn-count">${testCount}</span>` : ''}</button>
           ${submitBtn}
         </div>
       </div>`;
@@ -630,7 +623,7 @@
   // ===== 动作 =====
 
   function runAll() {
-    if (!tests.length) return;
+    if (!testCount) return;
     post({ type: 'run' });
   }
 
@@ -801,16 +794,15 @@
         const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
         const prevOj = S ? S.oj : '';
         S = message.state;
+        testCount = S.testCount ?? S.tests?.length ?? 0;
         const newKey = S.empty ? '__empty__' : S.key;
         if (newKey !== prevKey) {
           activeTab = 'statement';
           statementKey = null;
           statementSource = null;
           aiControlsKey = null;
-          tests = cloneTests(S.tests);
           ai = S.ai || null;
         } else if (!S.empty) {
-          tests = cloneTests(S.tests);
           if (S.ai) ai = S.ai;
         }
         if (prevOj && prevOj !== S.oj) aiControlsKey = null;
@@ -820,7 +812,7 @@
         break;
       }
       case 'tests':
-        tests = cloneTests(message.tests);
+        testCount = message.tests?.length || 0;
         renderHeader();
         break;
       case 'toast':

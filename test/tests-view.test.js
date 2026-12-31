@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function sidebar() {
+function sidebar(memory = {}) {
   const events = {};
   const sent = [];
   const runButton = { id: 'tv-run' };
@@ -26,18 +26,63 @@ function sidebar() {
     setTimeout: (fn) => { events.timer = fn; return 1; },
     clearTimeout: () => { delete events.timer; },
   };
-  const acquireVsCodeApi = () => ({ postMessage: (data) => sent.push(structuredClone(data)) });
+  const acquireVsCodeApi = () => ({
+    getState: () => structuredClone(memory.state),
+    setState: (state) => { memory.state = structuredClone(state); },
+    postMessage: (data) => sent.push(structuredClone(data)),
+  });
   const source = fs.readFileSync(path.join(__dirname, '../media/tests-view.js'), 'utf8');
   vm.runInNewContext(source, { window, document, acquireVsCodeApi });
-  assert.equal(sent.pop().type, 'ready');
+  const ready = sent.pop();
+  assert.equal(ready.type, 'ready');
   const receive = (data) => events.message({ data });
   const show = (key, input, cphSource) => receive({
     type: 'state', state: { key, revision: key + input, tests: [{ input, output: 'ok' }], cphSource },
   });
   const edit = (value) => events.input({ target: { tagName: 'TEXTAREA', dataset: { field: 'input', index: '0' }, value } });
   const click = (id, dataset = {}) => events.click({ target: { closest: (s) => s === 'button' ? { id, dataset } : null } });
-  return { app, sent, events, receive, show, edit, click, hint, recovery, runButton };
+  return { app, sent, events, receive, show, edit, click, hint, recovery, runButton, ready };
 }
+
+test('侧栏重建恢复未确认草稿，禁止自动重放，重试成功后清理缓存', () => {
+  const memory = {};
+  const initial = sidebar(memory);
+  initial.show('a', 'old');
+  initial.edit('draft');
+  initial.events.pagehide();
+  const v = sidebar(memory);
+  assert.deepEqual(v.ready.drafts, [{ key: 'a', seq: initial.sent[0].seq }]);
+  v.show('a', 'disk');
+  assert.match(v.app.innerHTML, /draft/);
+  assert.equal(v.runButton.disabled, true);
+  v.edit('next');
+  v.events.blur();
+  assert.equal(v.sent.length, 0);
+  const reopened = sidebar(memory);
+  reopened.show('a', 'disk');
+  assert.match(reopened.app.innerHTML, /next/);
+  reopened.click('tv-retry');
+  const save = reopened.sent[0];
+  assert.equal(save.revision, 'aold');
+  reopened.receive({ type: 'saved', key: 'a', seq: save.seq, ok: true, revision: 'new' });
+  assert.deepEqual(memory.state.drafts, []);
+});
+
+test('重复的测试状态保留编辑控件，新版本刷新，判题结果依序号对应', () => {
+  const v = sidebar();
+  v.show('a', 'old');
+  let writes = 0;
+  let html = '';
+  Object.defineProperty(v.app, 'innerHTML', { set(value) { writes++; html = value; } });
+  v.show('a', 'old');
+  assert.equal(writes, 0);
+  v.show('a', 'new');
+  assert.equal(writes, 1);
+  v.receive({ type: 'state', state: { key: 'a', revision: 'anew', tests: [{ input: 'new' }],
+    result: { ts: 10, total: 1, passed: 1, cases: [{ index: 0, pass: true, timeMs: 5 }] } } });
+  assert.match(html, /tv-card pass/);
+  assert.equal(writes, 2);
+});
 
 test('实际侧栏脚本在切题前向原文件保存，失败草稿能跨题恢复，失焦不重复提交', () => {
   const v = sidebar();

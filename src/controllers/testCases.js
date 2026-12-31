@@ -125,6 +125,9 @@ async function handleTestsViewMessage(ctx, message) {
   switch (message.type) {
     case 'ready':
       ctx._failedTestSaves.clear();
+      for (const item of Array.isArray(message.drafts) ? message.drafts : []) {
+        if (typeof item?.key === 'string' && Number.isSafeInteger(item.seq)) ctx._failedTestSaves.set(item.key, item.seq);
+      }
       ctx.testsView.refresh();
       break;
     case 'run':
