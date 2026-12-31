@@ -41,7 +41,10 @@ class AttPanel {
     this.session = new WebviewSession(panel, this.ctx, message => this.ctx.handleWebviewMessage(message), () => {
       this.panel = null;
       this.ctx.tasks?.cancel('ai');
-      if (this.ctx.aiState?.status === 'start') this.ctx.aiState = null;
+      if (this.ctx.aiState?.status === 'start') {
+        this.ctx.aiState = null;
+        this.ctx.updateStatusBar();
+      }
     });
     panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     // 「题面在左、代码在右」直接点开面板时，把当前源文件挪到右侧，保证仍是左右并排。

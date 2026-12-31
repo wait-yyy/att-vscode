@@ -26,12 +26,14 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   const ref = ojCore.parseProblemUrl(url);
   if (!ref) {
     const pick = await vscode.window.showWarningMessage('当前题目没有可识别的 OJ 链接，无法自动提交。', '浏览器提交（复制代码）');
+    if (!active()) return;
     if (pick) await ctx.submitBrowser(t);
     return;
   }
   const label = ojCore.ojLabel(ref.oj);
   if (!ojCore.supportsAutoSubmit(ref.oj)) {
     const pick = await vscode.window.showInformationMessage(`${label} 暂不支持 Cookie 自动提交（题面/提交由前端脚本加载），可以复制代码并打开提交页手动提交。`, '浏览器提交');
+    if (!active()) return;
     if (pick) await ctx.submitBrowser(t);
     return;
   }
@@ -42,6 +44,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   const spec = ojCore.languageSpecFor(ref.oj, t.language);
   if (!spec) {
     const pick = await vscode.window.showWarningMessage(`${label} 自动提交不支持当前语言（${judge.languageLabel(t.language)}）。`, '浏览器提交');
+    if (!active()) return;
     if (pick) await ctx.submitBrowser(t);
     return;
   }
@@ -49,6 +52,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   if (!active()) return;
   if (!cookie) {
     const login = await ctx.ensureLoggedIn(ref.oj, { reason: `尚未登录 ${label}（没有可用 Cookie），无法自动提交` });
+    if (!active()) return;
     if (login.browserSubmit) {
       await ctx.submitBrowser(t);
       return;
@@ -130,9 +134,11 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     } finally {
       ctx._submitBusy = false;
       ctx._busyLabel = '';
-      ctx.updateStatusBar();
-      ctx.testsView.update(ctx.buildTestsViewState());
-      ctx.panel.post({ type: 'busy', busy: '' });
+      if (!ctx._disposed) {
+        ctx.updateStatusBar();
+        ctx.testsView.update(ctx.buildTestsViewState());
+        ctx.panel.post({ type: 'busy', busy: '' });
+      }
     }
   };
 
@@ -150,6 +156,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     if (active()) ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: message, error: message, resultName: '提交失败' });
     const retryAfterLogin = async () => {
       const login = await ctx.ensureLoggedIn(ref.oj, { reason: `${label} 登录已失效（${message}），请重新登录` });
+      if (!active()) return;
       if (login.browserSubmit) {
         await ctx.submitBrowser(t);
         return;
@@ -161,11 +168,12 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       } catch (error) {
         failure = error;
       }
-      if (!failure) return;
+      if (!failure || !active()) return;
       const again = failure && failure.message ? failure.message : String(failure);
       if (active()) ctx.setSubmitState(t, { phase: 'error', done: false, timeout: false, verdict: 'ERROR', verdictText: again, error: again, resultName: '提交失败' });
       ctx.log(`重新登录后提交仍失败（${label}）：${again}`);
       const next = await vscode.window.showWarningMessage(`重新登录后提交仍失败：${again}`, '重试', '浏览器提交');
+      if (!active()) return;
       if (next === '重试') {
         failure = null;
         outcome = null;
@@ -178,6 +186,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     if (isAuthFailure(failure, message)) {
       ctx.log(`提交到 ${label} 时登录状态失效：${message}`);
       const pick = await vscode.window.showWarningMessage(`${label} 登录已失效：${message}`, '重新登录并重试', '浏览器提交', '取消');
+      if (!active()) return;
       if (pick === '重新登录并重试') {
         await retryAfterLogin();
         if (!outcome || failure) return;
@@ -190,9 +199,11 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     } else {
       ctx.log(`提交失败（${label}）：${message}`);
       const action = await vscode.window.showErrorMessage(`提交到 ${label} 失败：${message}`, '重试', '重新登录', '浏览器提交');
+      if (!active()) return;
       if (action === '重试') return ctx.submitAuto(t);
       if (action === '重新登录') {
         const login = await ctx.ensureLoggedIn(ref.oj, { reason: `提交到 ${label} 失败：${message}` });
+        if (!active()) return;
         if (login.cookie) return ctx.submitAuto(t);
         if (login.browserSubmit) await ctx.submitBrowser(t);
         return;
@@ -268,6 +279,7 @@ async function submitBrowser(ctx, t = ctx.currentTarget) {
   const code = await ctx.readSource(t.filePath);
   if (!active() || ctx.currentTarget?.key !== t.key) return;
   await vscode.env.clipboard.writeText(code);
+  if (!active()) return;
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);
   const submitUrl = ref ? ojCore.submitPageUrl(ref) : url;

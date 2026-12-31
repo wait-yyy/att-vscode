@@ -623,3 +623,28 @@ test('重复解析侧栏释放旧的消息、可见性和关闭监听，恢复�
   view.dispose();
   assert.equal(current.events.size, 0);
 });
+
+test('提交失败后的选择框停留期间 A→B→A，旧重试不能再次交题', async t => {
+  const ctx = makeContext(t);
+  ctx.cookieForOj = async () => 'fixture';
+  const send = t.mock.method(engine.ojSubmit, 'submitAndPoll', async () => { throw new Error('维护中'); });
+  const dialog = t.mock.method(vscode.window, 'showErrorMessage', async () => {
+    if (send.mock.callCount() !== 1) return;
+    ctx.currentTarget = ctx.target(2);
+    ctx.currentTarget = ctx.target(1);
+    return '重试';
+  });
+  await ctx.submitAuto();
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(dialog.mock.callCount(), 1);
+});
+
+test('释放时已发起的 AI 状态读取完成后不会刷新已销毁的状态栏', async t => {
+  const ctx = makeContext(t);
+  const config = require('../src/config');
+  t.mock.method(config, 'getLLMConfig', async () => ({ provider: 'custom' }));
+  ctx.aiStatusBar = { show: () => assert.fail('已释放'), hide: () => assert.fail('已释放') };
+  const work = ctx.refreshAiStatus();
+  ctx._disposed = true;
+  await work;
+});

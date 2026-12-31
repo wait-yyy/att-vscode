@@ -285,15 +285,17 @@ test('verifyLogin：缺少提交必需 Cookie 时直接判定失败并列出缺�
 });
 
 test('verifyLogin：底层请求挂起时按 timeoutMs 返回 ok:null（不卡住）', async () => {
+  let observed;
   const started = Date.now();
   const res = await ojLogin.verifyLogin('codeforces', 'JSESSIONID=abc', {
     timeoutMs: 60,
-    requestImpl: () => new Promise(() => {}),
+    requestImpl: (_, options) => { observed = options.signal; return new Promise(() => {}); },
   });
   const elapsed = Date.now() - started;
   assert.equal(res.ok, null);
   assert.equal(res.timeout, true);
   assert.match(res.message, /校验超时/);
+  assert.equal(observed?.aborted, true);
   assert.ok(elapsed < 2000, `应在超时后立即返回，实际 ${elapsed}ms`);
 });
 

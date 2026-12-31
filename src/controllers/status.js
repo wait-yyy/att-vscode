@@ -3,6 +3,7 @@
 const config = require('../config');
 
 function refreshTree(ctx) {
+  if (ctx._disposed) return;
   ctx.treeProvider.refresh();
   ctx.updateViewDescription();
 }
@@ -20,6 +21,7 @@ function updateViewDescription(ctx) {
 }
 
 function updateStatusBar(ctx) {
+  if (ctx._disposed) return;
   if (!config.statusBarVisible()) {
     ctx.statusBar.hide();
     return;
@@ -47,7 +49,9 @@ function updateStatusBar(ctx) {
 }
 
 async function refreshAiStatus(ctx) {
+  const request = ctx._statusRequest = Symbol();
   const cfg = await config.getLLMConfig(ctx.ext);
+  if (ctx._disposed || request !== ctx._statusRequest) return;
   ctx.aiConfigured = !!(cfg.apiKey || cfg.provider === 'custom');
   if (!config.statusBarVisible()) {
     ctx.aiStatusBar.hide();
@@ -59,8 +63,7 @@ async function refreshAiStatus(ctx) {
     ctx.aiStatusBar.command = 'att.ai.setApiKey';
     ctx.aiStatusBar.show();
   }
-  ctx.kouhuPanel.syncContext();
-  if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch(() => {});
+  if (ctx.settingsPanel.exists) ctx.settingsPanel.refresh();
   ctx.pushState();
 }
 

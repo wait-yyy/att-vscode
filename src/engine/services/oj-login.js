@@ -140,7 +140,7 @@ async function verifyLoginOnce(oj, cookie, options = {}) {
     };
   }
   const get = (url, extra = {}) =>
-    requestImpl(url, { cookies: Object.assign({}, cookies), accept: 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs: 12000, ...extra });
+    requestImpl(url, { cookies: Object.assign({}, cookies), accept: 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs: 12000, ...extra, signal: options.signal });
   try {
     const site = getPlatform(oj);
     if (!site) return { ok: null, message: '该平台暂不支持登录状态校验' };
@@ -161,14 +161,16 @@ async function verifyLogin(oj, cookie, options = {}) {
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
   const parsed = parseCookieString(String(cookie || ''));
   const missing = missingCookies(oj, cookie);
+  const controller = new AbortController();
   const raw = await withTimeout(
     Promise.resolve()
-      .then(() => verifyLoginOnce(oj, cookie, options))
+      .then(() => verifyLoginOnce(oj, cookie, { ...options, signal: controller.signal }))
       .catch((error) => ({ ok: null, message: '校验请求失败：' + (error && error.message ? error.message : String(error)) })),
     timeoutMs,
     { ok: null, timeout: true, message: `校验超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒内无响应），请检查网络后重试或改用「浏览器登录」` },
   );
   const result = Object.assign({ missing, cookieCount: Object.keys(parsed).length }, raw || { ok: null, message: '校验无结果' });
+  if (raw?.timeout) controller.abort();
   if (result.ok === true && Array.isArray(result.missing) && result.missing.length && !/缺少/.test(String(result.message || ''))) {
     result.message = `${result.message || '已登录'}；但缺少关键 Cookie：${result.missing.join('、')}（可能导致提交失败）`;
   }
