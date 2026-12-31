@@ -152,8 +152,15 @@ function convertMessages(protocol, messages) {
 
 function buildChatBody(cfg, protocol, messages, maxTokens) {
   const body = { model: cfg.model, temperature: cfg.temperature };
-  if (protocol === 'responses') return { ...body, input: messages, max_output_tokens: maxTokens };
-  return { ...body, messages, max_tokens: maxTokens };
+  const hasLimit = Number.isFinite(maxTokens) && maxTokens > 0;
+  if (protocol === 'responses') {
+    return hasLimit ? { ...body, input: messages, max_output_tokens: Math.floor(maxTokens) } : { ...body, input: messages };
+  }
+  if (!hasLimit && protocol === 'messages') {
+    // Anthropic 的 messages 接口要求 max_tokens 必填，给一个宽松上限兜底；其余协议不传以使用模型默认上限
+    return { ...body, messages, max_tokens: 32000 };
+  }
+  return hasLimit ? { ...body, messages, max_tokens: Math.floor(maxTokens) } : { ...body, messages };
 }
 
 function compatibleChatBody(protocol, body, failure) {
@@ -172,6 +179,14 @@ function compatibleChatBody(protocol, body, failure) {
   if ('temperature' in updated && incompatibleTemperature) {
     delete updated.temperature;
     changed = true;
+  }
+  if (protocol === 'messages' && 'max_tokens' in updated) {
+    // Anthropic 不同模型允许的最大输出长度不同：超出时按报错里的上限重试
+    const limit = failure.detail.match(/max_tokens:\s*\d+\s*>\s*(\d+)/i);
+    if (limit && Number(limit[1]) > 0 && Number(limit[1]) < updated.max_tokens) {
+      updated.max_tokens = Number(limit[1]);
+      changed = true;
+    }
   }
   return changed ? updated : null;
 }
@@ -216,8 +231,10 @@ async function llmChat(cfg, messages, maxTokens) {
   for (const protocol of endpoints.protocols) {
     for (const url of endpoints.urls(protocol)) {
       let body = buildChatBody(cfg, protocol, convertMessages(protocol, messages), maxTokens);
+      // 不限制输出长度时放宽等待时间，避免长题解 / 推理被 90 秒超时打断
+      const timeoutMs = Number.isFinite(maxTokens) && maxTokens > 0 ? 90000 : 300000;
       while (body) {
-        const response = await llmRequest('POST', url, endpoints.headers, body, 90000);
+        const response = await llmRequest('POST', url, endpoints.headers, body, timeoutMs);
         if (response.status >= 200 && response.status < 300) {
           let parsed;
           try {
@@ -271,6 +288,7 @@ async function llmListModels(cfg) {
 module.exports = {
   convertMessageContent,
   convertMessages,
+  buildChatBody,
   normalizeLLMConfig,
   getLLMConfig,
   llmEndpoints,

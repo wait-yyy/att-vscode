@@ -15,6 +15,7 @@ const workspace = require('../src/core/workspace');
 const diagnostics = require('../src/core/diagnostics');
 const judge = require('../src/core/judge');
 const ai = require('../src/core/ai');
+const llmCore = require('../src/engine/services/llm');
 const { extractTestCaseArray } = require('../src/engine/services/test-cases');
 
 function tmpDir(prefix) {
@@ -348,6 +349,27 @@ test('ai: 提示词包含题面、代码与级别约束', () => {
   const parsed = extractTestCaseArray('```json\n[{"input":"1 1","output":"2"},{"input":"2 2","output":"4"}]\n```');
   assert.equal(parsed.length, 2);
   assert.equal(parsed[0].output, '2');
+});
+
+test('ai: 默认不限制输出长度（请求体不写 max_tokens）', async () => {
+  let seenMaxTokens = 'unset';
+  const stub = {
+    llmChat: async (config, messages, maxTokens) => {
+      seenMaxTokens = maxTokens;
+      return { text: '完整题解', stopReason: 'stop' };
+    },
+  };
+  const text = await ai.chat(stub, { provider: 'openai', apiKey: 'test' }, [{ role: 'user', content: '写题解' }]);
+  assert.equal(text, '完整题解');
+  assert.equal(seenMaxTokens, undefined);
+
+  const messages = [{ role: 'user', content: 'x' }];
+  const cfg = { model: 'deepseek-flash', temperature: 0.7 };
+  assert.equal('max_tokens' in llmCore.buildChatBody(cfg, 'chat/completions', messages), false);
+  assert.equal('max_output_tokens' in llmCore.buildChatBody(cfg, 'responses', messages), false);
+  assert.equal(llmCore.buildChatBody(cfg, 'chat/completions', messages, 8192).max_tokens, 8192);
+  assert.equal(llmCore.buildChatBody(cfg, 'responses', messages, 8192).max_output_tokens, 8192);
+  assert.ok(llmCore.buildChatBody({ ...cfg, anthropic: true }, 'messages', messages).max_tokens > 0);
 });
 
 test('judge: 语言识别与编译选项', () => {

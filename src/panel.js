@@ -1,6 +1,6 @@
 'use strict';
 
-// 题面 / 测试 / 结果 / AI 面板（Webview）。只负责生命周期与 HTML 骨架，业务由 Context 处理。
+// 题面 / AI 面板（Webview）。只负责生命周期与 HTML 骨架，业务由 Context 处理。
 
 const vscode = require('vscode');
 const config = require('./config');

@@ -2,7 +2,7 @@
   "name": "algorithm-training-tool",
   "displayName": "ATT · 算法训练助手",
   "description": "在 VS Code 里做算法题的工作台：Competitive Companion 一键拉题、多 OJ 爬题（完整样例 + AI 翻译中文）、可定制分类与排序的题库（来源/自定义分类/状态/难度/标签）、侧边栏测试与无题面独立文件模式、本地编译运行（C++/C/Python/Java）、题面与代码左右分屏/同标签布局、Cookie 自动提交与多账号登录、独立口胡通道、分区设置面板与按语言自定义模板、cph-submit 与 AI 提示/找错/题解/翻译/造数据。",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "publisher": "waityyy",
   "author": "wait-yyy",
   "license": "GPL-3.0-only",

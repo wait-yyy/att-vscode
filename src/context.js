@@ -103,6 +103,11 @@ class Context {
     this.lastSubmit = null;
     this.aiState = null;
     this.aiConfigured = false;
+    const savedStatementZoom = Number(extContext.globalState.get('att.statementZoom'));
+    this.statementZoom =
+      Number.isFinite(savedStatementZoom) && savedStatementZoom >= 0.7 && savedStatementZoom <= 2.2
+        ? Math.round(savedStatementZoom * 100) / 100
+        : 1;
     this.diagUri = null;
     this._runBusy = false;
     this._submitBusy = false;
@@ -376,6 +381,7 @@ class Context {
       autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
       group: isPlain ? '' : sourceGroupOf(t.problem),
       statementMarkdown: markdown,
+      statementZoom: this.statementZoom,
       tests: t.tests,
       language: t.language,
       languageLabel: judge.languageLabel(t.language),
@@ -1623,6 +1629,14 @@ class Context {
       case 'openExternal':
         await this.openExternalUrl(message.url);
         break;
+      case 'statementZoom': {
+        const zoom = Number(message.zoom);
+        if (Number.isFinite(zoom)) {
+          this.statementZoom = Math.round(Math.min(2.2, Math.max(0.7, zoom)) * 100) / 100;
+          await this.ext.globalState.update('att.statementZoom', this.statementZoom);
+        }
+        break;
+      }
       case 'command':
         if (
           [
@@ -1733,17 +1747,17 @@ class Context {
       let codeOut = null;
       if (action === 'hint') {
         const level = Math.min(3, Math.max(1, Number(payload.level) || 1));
-        markdown = await aiCore.chat(engine.llm, cfg, aiCore.hintMessages(problem, code, level), 4096);
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.hintMessages(problem, code, level));
       } else if (action === 'debug') {
-        markdown = await aiCore.chat(engine.llm, cfg, aiCore.debugMessages(problem, code, payload.symptom || ''), 4096);
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.debugMessages(problem, code, payload.symptom || ''));
       } else if (action === 'ask') {
-        markdown = await aiCore.chat(engine.llm, cfg, aiCore.askMessages(problem, code, payload.question), 4096);
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.askMessages(problem, code, payload.question));
       } else if (action === 'editorial') {
-        markdown = await aiCore.chat(engine.llm, cfg, aiCore.editorialMessages(problem), 8192);
+        markdown = await aiCore.chat(engine.llm, cfg, aiCore.editorialMessages(problem));
       } else if (action === 'translate') {
         markdown = await this.translateCurrent(cfg);
       } else if (action === 'generateTests') {
-        const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem), 8192);
+        const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem));
         const cases = engine.testCases.extractTestCaseArray(text);
         if (!cases.length) throw new Error('模型没有返回可解析的测试用例 JSON，请重试或更换模型');
         const base = t.tests.length;

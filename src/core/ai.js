@@ -161,10 +161,10 @@ function translateTextMessages(text) {
  * @param {{ llmChat: Function }} llm engine.llm
  * @param {object} config 归一化后的 LLM 配置
  * @param {{role: string, content: string}[]} messages
- * @param {number} [maxTokens]
+ * @param {number} [maxTokens] 不传则不在请求中设置输出长度上限
  * @returns {Promise<string>} 模型正文
  */
-async function chat(llm, config, messages, maxTokens = 4096) {
+async function chat(llm, config, messages, maxTokens) {
   const result = await llmChatSafe(llm, config, messages, maxTokens);
   return result;
 }

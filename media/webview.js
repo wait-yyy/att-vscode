@@ -55,6 +55,12 @@
   let statementKey = null;
   let statementSource = null;
   let aiControlsKey = null;
+  let statementZoom = 1;
+  let wheelZoomAcc = 0;
+
+  const ZOOM_MIN = 0.7;
+  const ZOOM_MAX = 2.2;
+  const ZOOM_STEP = 0.05;
 
   const $ = (id) => document.getElementById(id);
   const esc = (value) => window.ATTUtil.escapeHtml(value);
@@ -212,6 +218,39 @@
     else if (action === 'openExternal' && S && S.sourceUrl) post({ type: 'openExternal', url: S.sourceUrl });
   }
 
+  // ===== 题面字号缩放 =====
+
+  function clampZoom(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 1;
+    return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, n)) * 100) / 100;
+  }
+
+  function applyStatementZoom() {
+    const el = $('tab-statement');
+    if (el) el.style.setProperty('--stmt-scale', String(statementZoom));
+    const valueBtn = $('stmt-zoom-reset');
+    if (valueBtn) {
+      valueBtn.textContent = `${Math.round(statementZoom * 100)}%`;
+      valueBtn.classList.toggle('active', Math.abs(statementZoom - 1) > 0.001);
+    }
+    try {
+      vscode.setState(Object.assign({}, vscode.getState() || {}, { statementZoom }));
+    } catch (_) {}
+  }
+
+  function setStatementZoom(next) {
+    const clamped = clampZoom(next);
+    if (Math.abs(clamped - statementZoom) < 0.001) return;
+    statementZoom = clamped;
+    applyStatementZoom();
+    post({ type: 'statementZoom', zoom: statementZoom });
+  }
+
+  function zoomBy(delta) {
+    setStatementZoom(statementZoom + delta);
+  }
+
   // ===== 标签页 =====
 
   function renderTabs() {
@@ -230,6 +269,14 @@
         dot: ai && ai.status === 'done' ? 'ok' : ai && ai.status === 'error' ? 'bad' : '',
       },
     ];
+    const zoomHtml =
+      activeTab === 'statement'
+        ? `<div class="stmt-zoom" title="题面字号：Ctrl + 鼠标滚轮缩放，Ctrl + +/- 调整，Ctrl+0 恢复 100%">
+            <button class="zoom-btn" id="stmt-zoom-out" aria-label="缩小题面字号" title="缩小题面字号（Ctrl+-）">${icon('minus', 13)}</button>
+            <button class="zoom-value${Math.abs(statementZoom - 1) > 0.001 ? ' active' : ''}" id="stmt-zoom-reset" title="点击恢复 100%（Ctrl+0）">${Math.round(statementZoom * 100)}%</button>
+            <button class="zoom-btn" id="stmt-zoom-in" aria-label="放大题面字号" title="放大题面字号（Ctrl++）">${icon('plus', 13)}</button>
+          </div>`
+        : '';
     tabsEl.hidden = false;
     tabsEl.innerHTML = `<div class="tabs-inner">${tabs
       .map(
@@ -238,7 +285,7 @@
             tab.badge ? `<span class="tab-badge">${esc(tab.badge)}</span>` : ''
           }${tab.dot ? `<span class="dot ${tab.dot}"></span>` : ''}</button>`,
       )
-      .join('')}</div>`;
+      .join('')}${zoomHtml}</div>`;
   }
 
   function renderActivePanel() {
@@ -571,6 +618,7 @@
     renderHeader();
     renderTabs();
     renderActivePanel();
+    applyStatementZoom();
   }
 
   // ===== Toast =====
@@ -634,11 +682,54 @@
     });
 
     $('tabs').addEventListener('click', (event) => {
+      const zoomBtn = event.target.closest('#stmt-zoom-in, #stmt-zoom-out, #stmt-zoom-reset');
+      if (zoomBtn) {
+        if (zoomBtn.id === 'stmt-zoom-in') zoomBy(ZOOM_STEP);
+        else if (zoomBtn.id === 'stmt-zoom-out') zoomBy(-ZOOM_STEP);
+        else setStatementZoom(1);
+        return;
+      }
       const tab = event.target.closest('button[data-tab]');
       if (!tab) return;
       activeTab = tab.dataset.tab;
       renderTabs();
       renderActivePanel();
+    });
+
+    // Ctrl + 鼠标滚轮调整题面字号（阻止浏览器默认整页缩放）
+    document.addEventListener(
+      'wheel',
+      (event) => {
+        if (!event.ctrlKey || activeTab !== 'statement' || !S || S.empty) return;
+        event.preventDefault();
+        const raw = Number(event.deltaY) || 0;
+        const delta = event.deltaMode === 1 ? raw * 33 : event.deltaMode === 2 ? raw * 400 : raw;
+        wheelZoomAcc += delta;
+        if (Math.abs(wheelZoomAcc) < 20) return;
+        const dir = wheelZoomAcc < 0 ? 1 : -1;
+        wheelZoomAcc = 0;
+        zoomBy(dir * ZOOM_STEP);
+      },
+      { passive: false },
+    );
+
+    // Ctrl + '+' / '-' / '0' 键盘缩放与重置；阻止冒泡到 VS Code webview 容器，避免同时触发整个 VS Code 窗口缩放
+    document.addEventListener('keydown', (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (activeTab !== 'statement' || !S || S.empty) return;
+      if (event.key === '=' || event.key === '+') {
+        event.preventDefault();
+        event.stopPropagation();
+        zoomBy(ZOOM_STEP);
+      } else if (event.key === '-' || event.key === '_') {
+        event.preventDefault();
+        event.stopPropagation();
+        zoomBy(-ZOOM_STEP);
+      } else if (event.key === '0') {
+        event.preventDefault();
+        event.stopPropagation();
+        setStatementZoom(1);
+      }
     });
 
     $('tab-statement').addEventListener('click', (event) => {
@@ -731,6 +822,7 @@
           if (S.ai) ai = S.ai;
         }
         if (prevOj && prevOj !== S.oj) aiControlsKey = null;
+        if (typeof S.statementZoom === 'number') statementZoom = clampZoom(S.statementZoom);
         busy = S.busy || '';
         renderAll();
         break;
@@ -776,6 +868,10 @@
     }
   });
 
+  try {
+    const savedPanelState = vscode.getState();
+    if (savedPanelState && typeof savedPanelState.statementZoom === 'number') statementZoom = clampZoom(savedPanelState.statementZoom);
+  } catch (_) {}
   bindEvents();
   post({ type: 'ready' });
 })();
