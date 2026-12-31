@@ -10,6 +10,9 @@ const { checkedLibraryPath } = require('../core/store');
 /** 把路径移动到新位置：优先用 WorkspaceEdit（VS Code 会同步更新已打开的编辑器标签），失败回退到 fs.renameSync。 */
 async function movePathOnDisk(ctx, oldPath, newPath) {
   if (!oldPath || !newPath || path.resolve(oldPath) === path.resolve(newPath)) return;
+  checkedLibraryPath(ctx.store.root, oldPath);
+  checkedLibraryPath(ctx.store.root, newPath);
+  if (fs.existsSync(newPath)) throw new Error('目标路径已存在：' + newPath);
   fs.mkdirSync(path.dirname(newPath), { recursive: true });
   try {
     const edit = new vscode.WorkspaceEdit();
@@ -17,7 +20,7 @@ async function movePathOnDisk(ctx, oldPath, newPath) {
     const applied = await vscode.workspace.applyEdit(edit);
     if (!applied) throw new Error('applyEdit 返回 false');
   } catch (error) {
-    if (fs.existsSync(oldPath)) fs.renameSync(oldPath, newPath);
+    if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) fs.renameSync(oldPath, newPath);
     else throw error;
   }
 }

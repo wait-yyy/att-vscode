@@ -7,7 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { problemToMarkdown } = require('./statement');
 const { cphCachePayload, problemFromAdhocJson } = require('./companion');
-const { cleanTests, checkedLibraryPath, writeJson: writeAtomicJson } = require('./store');
+const { cleanTests } = require('./problem-record');
+const { checkedLibraryPath, replaceFile } = require('../infrastructure/storage/files');
 
 const SOURCE_FILE_BY_LANGUAGE = {
   cpp: 'main.cpp',
@@ -56,18 +57,17 @@ function md5(text) {
 function writeFileIfChanged(file, content) {
   try {
     if (fs.readFileSync(file, 'utf8') === content) return false;
-  } catch {
-    /* 文件不存在 */
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content, 'utf8');
+  replaceFile(file, content);
   return true;
 }
 
 function writeJson(file, value) {
   const rendered = JSON.stringify(value, null, 2) + '\n';
   if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === rendered) return;
-  writeAtomicJson(file, value);
+  replaceFile(file, rendered);
 }
 
 function cphCachePathFor(sourcePath) {
@@ -183,6 +183,8 @@ function updateWorkdir(workDir, problem, options = {}) {
   if (!fs.existsSync(workDir)) return false;
   const problemPath = path.join(workDir, 'problem.json');
   const testsPath = path.join(workDir, 'tests.json');
+  checkedLibraryPath(workDir, problemPath);
+  checkedLibraryPath(workDir, testsPath);
   const previous = readJsonFile(problemPath);
   const record = readJsonFile(testsPath);
   const hasTests = Array.isArray(record?.tests);

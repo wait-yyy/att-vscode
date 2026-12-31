@@ -515,3 +515,21 @@ test('等待账号时离开再切回同一路径，不能继续发起自动提�
   await ctx.submitAuto();
   assert.equal(send.mock.callCount(), 0);
 });
+
+test('移动工作目录后索引保存失败，回迁目录并保留源码与自测', async (t) => {
+  const ctx = makeContext(t);
+  const folder = ctx.store.createFolder('分类');
+  const original = ctx.target(1);
+  const bytes = fs.readFileSync(original.filePath);
+  ctx.syncActive = () => {};
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === ctx.store.userFile) throw new Error('fixture');
+    return rename(from, to);
+  });
+  await ctx.moveProblemsToFolder([1], folder.id);
+  assert.equal(ctx.store.findWorkDir(1), original.workDir);
+  assert.deepEqual(ctx.target(1).tests, original.tests);
+  assert.deepEqual(fs.readFileSync(original.filePath), bytes);
+  assert.equal(ctx.store.getProblem(1).folderId, undefined);
+});

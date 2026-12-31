@@ -304,3 +304,61 @@ test('CPH 集中缓存精确匹配，同名无关 JSON 不影响读取，旧缓�
   writeJson(path.join(path.dirname(exact), '.A.cpp_2.prob'), { name: '旧二', tests: [] });
   assert.equal(workspace.readStandalone(cpp), null);
 });
+
+test('另一窗口只写进度时保留题目和 URL 索引，无整库重读', (t) => {
+  const root = temp(t);
+  const a = new Store({ root }), b = new Store({ root });
+  a.upsertProblem({ id: 1, title: 'p', source_url: 'url' });
+  const item = a.getProblem(1);
+  b.recordOpened(1);
+  const read = t.mock.method(fs, 'readFileSync');
+  assert.equal(a.refreshIfChanged(), true);
+  assert.equal(a.findBySourceUrl('url'), item);
+  assert.ok(a.lastOpenedAt(1));
+  assert.ok(!read.mock.calls.some(c => c.arguments[0] === a.userFile));
+});
+
+test('删除文件夹的第二次索引替换失败，原始目录索引逐字节恢复', (t) => {
+  const store = new Store({ root: temp(t) });
+  const folder = store.createFolder('保留');
+  store.upsertProblem({ id: 7, title: 'p', folderId: folder.id });
+  const bytes = fs.readFileSync(store.foldersFile);
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === store.userFile) throw new Error('disk full');
+    return rename(from, to);
+  });
+  assert.throws(() => store.removeFolder(folder.id), /disk full/);
+  assert.deepEqual(fs.readFileSync(store.foldersFile), bytes);
+  assert.equal(store.getProblem(7).folderId, folder.id);
+  assert.equal(store.getFolder(folder.id).name, '保留');
+  assert.deepEqual(fs.readdirSync(store.root).sort(), ['folders.json', 'problems.json']);
+});
+
+test('事务失败不会落盘，同一事务的多次变更合并为一次索引替换', (t) => {
+  const store = new Store({ root: temp(t) });
+  assert.throws(() => store.transaction(() => {
+    store.createList('undo');
+    throw new Error('cancel');
+  }), /cancel/);
+  assert.equal(fs.existsSync(store.listsFile), false);
+  const rename = t.mock.method(fs, 'renameSync');
+  store.transaction(() => {
+    store.createList('a');
+    store.createList('b');
+  });
+  assert.deepEqual(readJson(store.listsFile).map(v => v.name), ['a', 'b']);
+  assert.equal(rename.mock.callCount(), 1);
+});
+
+test('没有读取版本时阻止全量覆写已有文件，失败进度不污染已读对象', (t) => {
+  const root = temp(t);
+  const store = new Store({ root });
+  store.recordOpened(1);
+  assert.throws(() => new Store({ root }).saveProgress({}), /另一个窗口/);
+  const progress = store.loadProgress();
+  t.mock.method(fs, 'renameSync', () => { throw new Error('locked'); });
+  assert.throws(() => store.recordRun({ problemId: 1, verdict: 'AC' }), /locked/);
+  assert.deepEqual(progress, store.loadProgress());
+  assert.equal(progress.problems[1].attempts, 0);
+});

@@ -8,15 +8,17 @@ const fs = require('node:fs');
 async function moveProblemsToFolder(ctx, ids, folderId) {
   const targetId = folderId && ctx.store.getFolder(folderId) ? folderId : '';
   const targetLabel = targetId ? ctx.store.folderLabel(targetId) : '未归档';
+  if (folderId && !targetId) throw new Error('目标文件夹已变动，请刷新后重试');
   const uniqueIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
   if (!uniqueIds.length) return;
+  const index = ctx.store.indexWorkDirs();
   const moved = [];
   const skipped = [];
   for (const id of uniqueIds) {
     const problem = ctx.store.getProblem(id);
     if (!problem) continue;
     if ((problem.folderId || '') === targetId) continue;
-    const oldDir = ctx.store.findWorkDir(problem.id);
+    const oldDir = ctx.store.findWorkDir(problem.id, { index, problem });
     const candidate = { ...problem, folderId: targetId };
     const newDir = ctx.store.workDirFor(candidate);
     const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
@@ -32,11 +34,27 @@ async function moveProblemsToFolder(ctx, ids, folderId) {
         ctx.log(`移动工作目录失败（${problem.title}）：${error && error.message ? error.message : error}`);
         continue;
       }
-      ctx.cleanupEmptyParents(oldDir, newDir);
     }
-    const updated = ctx.store.setProblemFolder(problem.id, targetId);
-    if (!updated) continue;
-    const workDir = ctx.store.findWorkDir(problem.id) || newDir;
+    let updated;
+    try {
+      updated = ctx.store.updateProblem(id, (latest) => {
+        if (latest.folderId !== problem.folderId || (targetId && !ctx.store.getFolder(targetId)) ||
+            ctx.store.workDirFor({ ...latest, folderId: targetId }) !== newDir) {
+          throw new Error('题目或目标文件夹已变动');
+        }
+        return { folderId: targetId };
+      });
+    } catch (error) {
+      if (needsMove) {
+        try { await ctx.movePathOnDisk(newDir, oldDir); }
+        catch (restore) { ctx.log('移动回滚失败，请检查 ' + newDir + '：' + restore.message); }
+      }
+      skipped.push(problem.title);
+      ctx.log('移动题目失败：' + error.message);
+      continue;
+    }
+    if (needsMove) ctx.cleanupEmptyParents(oldDir, newDir);
+    const workDir = newDir;
     if (needsMove) ctx.refreshWorkdirCaches(workDir, updated);
     moved.push(problem.title);
   }
@@ -124,8 +142,8 @@ async function moveFoldersTo(ctx, folderIds, targetParentId) {
       } catch (err) {
         try {
           ctx.store.setFolderParent(folder.id, folder.parentId || '');
-        } catch {
-          /* 忽略回滚失败 */
+        } catch (restore) {
+          ctx.log('移动文件夹回滚失败：' + restore.message);
         }
         failed.push(`${folder.name}（移动目录失败）`);
         continue;

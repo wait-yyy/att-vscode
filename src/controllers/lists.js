@@ -266,7 +266,8 @@ async function renameList(ctx, arg) {
   const newDir = path.join(ctx.store.workRoot, newFolder);
   const folderChanged = newFolder !== oldFolder;
 
-  if (folderChanged && oldDir && fs.existsSync(oldDir)) {
+  const moving = folderChanged && oldDir && fs.existsSync(oldDir);
+  if (moving) {
     try {
       await ctx.movePathOnDisk(oldDir, newDir);
     } catch (error) {
@@ -274,16 +275,26 @@ async function renameList(ctx, arg) {
       return;
     }
   }
-  ctx.store.transaction(() => {
-    const nextLists = ctx.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
-    const problems = ctx.store.problems();
-    ctx.store.saveLists(nextLists);
-    // 整批只写一次索引，保留其他窗口对题目所做的改动。
-    if (problems.some((item) => item.listKey === list.key)) {
-      ctx.store.saveProblems(problems.map((item) =>
-        item.listKey === list.key ? { ...item, listName: clean, listFolder: newFolder } : item));
+  try {
+    ctx.store.transaction(() => {
+      const latest = ctx.store.getList(list.key);
+      if (!latest || latest.folder !== list.folder || latest.name !== list.name) throw new Error('题单已变化，请刷新后重试');
+      const nextLists = ctx.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
+      const problems = ctx.store.problems();
+      ctx.store.saveLists(nextLists);
+      // 整批只写一次索引，保留其他窗口对题目所做的改动。
+      if (problems.some((item) => item.listKey === list.key)) {
+        ctx.store.saveProblems(problems.map((item) =>
+          item.listKey === list.key ? { ...item, listName: clean, listFolder: newFolder } : item));
+      }
+    });
+  } catch (error) {
+    if (moving) {
+      try { await ctx.movePathOnDisk(newDir, oldDir); }
+      catch (restore) { ctx.log("题单移动回滚失败，请核对 " + newDir + "：" + restore.message); }
     }
-  });
+    throw error;
+  }
   const affected = ctx.store.problems().filter((problem) => {
     if (problem.listKey === list.key) return true;
     if (problem.listKey) return false;

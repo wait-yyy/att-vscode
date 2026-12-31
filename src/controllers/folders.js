@@ -1,5 +1,6 @@
 'use strict';
 
+const { descendantIds } = require('../core/folders');
 const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -39,30 +40,20 @@ function folderDiskDirFor(ctx, parentId, name, scope = '') {
 }
 
 function folderAndDescendantIds(ctx, folderId) {
-  const ids = new Set([folderId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const folder of ctx.store.folders()) {
-      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-        ids.add(folder.id);
-        changed = true;
-      }
-    }
-  }
-  return [...ids];
+  return [...descendantIds(ctx.store.folders(), folderId)];
 }
 
 /** 文件夹重命名 / 移动后，刷新归属其中题目的 .cph 缓存（路径变了）。 */
 function refreshFolderWorkdirCaches(ctx, folderIds) {
   const ids = new Set(Array.isArray(folderIds) ? folderIds : [folderIds]);
   if (!ids.size) return;
+  const index = ctx.store.indexWorkDirs();
   for (const problem of ctx.store.problems()) {
     if (!problem.folderId) continue;
     if (!ctx.store.folderChain(problem.folderId).some((folder) => ids.has(folder.id))) continue;
     const saved = ctx.store.getProblem(problem.id);
     if (!saved) continue;
-    const workDir = ctx.store.findWorkDir(saved.id) || ctx.store.workDirFor(saved);
+    const workDir = ctx.store.findWorkDir(saved.id, { index, problem: saved }) || ctx.store.workDirFor(saved);
     ctx.refreshWorkdirCaches(workDir, saved);
   }
 }
@@ -208,8 +199,8 @@ async function renameFolder(ctx, arg) {
     } catch (err) {
       try {
         ctx.store.renameFolder(folder.id, folder.name);
-      } catch {
-        /* 忽略回滚失败 */
+      } catch (restore) {
+        ctx.log('文件夹回滚失败，请核对索引和目录：' + restore.message);
       }
       vscode.window.showErrorMessage('重命名文件夹目录失败：' + (err && err.message ? err.message : err));
       return;
