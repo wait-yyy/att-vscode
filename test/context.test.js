@@ -427,3 +427,33 @@ test('比赛入口保留 Gym、团队赛与平台参数，归档沿用改名后�
   assert.ok(shared.collections.includes('cf:group:aB9:456'));
   assert.equal(shared.collections.length, 3);
 });
+
+test('Context 原型能在无构造函数、局部替身环境中调用，访问器和枚举行为兼容', async (t) => {
+  for (const name of require('./compatibility.json').context) {
+    const desc = Object.getOwnPropertyDescriptor(Context.prototype, name);
+    assert.ok(desc, name);
+    assert.equal(desc.enumerable, false, name);
+    if (name === 'currentTarget') {
+      assert.equal(typeof desc.get, 'function');
+      assert.equal(typeof desc.set, 'function');
+    } else assert.equal(typeof desc.value, 'function', name);
+  }
+  const ctx = makeContext(t);
+  const run = t.mock.method(ctx, 'runTests', async () => {});
+  await ctx.handleTestsViewMessage({ type: 'runIndex', key: ctx.currentTarget.key, index: 0 });
+  assert.deepEqual(run.mock.calls[0].arguments, [{ singleIndex: 0 }]);
+});
+
+test('评测完成前切题，不给新题标诊断或显示旧成绩，进度属于原题', async (t) => {
+  const ctx = makeContext(t);
+  ctx.applyDiagnostics = () => assert.fail('错误目标');
+  t.mock.method(require('../src/core/judge'), 'runTests', async () => {
+    ctx.currentTarget = ctx.target(2);
+    return { verdict: 'AC', total: 1, passed: 1, cases: [] };
+  });
+  await ctx.runTests();
+  assert.equal(ctx.store.isSolved(1), true);
+  assert.equal(ctx.store.isSolved(2), false);
+  assert.equal(ctx.lastResult, undefined);
+  assert.equal(ctx._runBusy, false);
+});

@@ -54,3 +54,7 @@
 ## 架构重构 · 独立本地分支 refactor/att-architecture
 
 起点 514ee52，原工作区干净，旧交接的未提交状态已过期。原包仅核验。基线 verify 219 通过，test:vsix 59 文件、四场景通过。审计和路线见 docs/ARCHITECTURE-AUDIT.md 与 REFACTORING-PLAN.md。日志和独立基线副本在 .temp/arch-514ee52。下一步保护 Context 和数据契约。
+
+## 第二阶段 · 契约保护
+
+新增 6 项，test/context.test.js 与 compatibility.test.js 合计 24 项在旧实现通过。快照由 514ee52 生成，覆盖原型和方法替换、清单、OJ 导出。开始拆分 Context。
