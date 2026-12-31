@@ -1,7 +1,6 @@
 'use strict';
 
-const http = require('node:http');
-const https = require('node:https');
+const { request } = require('../utils/http-request');
 
 function normalizeLLMConfig(values = {}) {
   const provider = values.provider || (values.anthropic ? 'anthropic' : 'openai');
@@ -66,28 +65,10 @@ function llmEndpoints(cfg) {
 }
 
 function llmRequest(method, url, headers, body, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const transport = url.protocol === 'https:' ? https : http;
-    const payload = body === null ? null : JSON.stringify(body);
-    const req = transport.request(
-      url,
-      {
-        method,
-        headers: payload ? { ...headers, 'Content-Length': Buffer.byteLength(payload) } : headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      },
-      (res) => {
-        let data = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          data += chunk;
-        });
-        res.on('error', reject);
-        res.on('end', () => resolve({ status: res.statusCode, data }));
-      },
-    );
-    req.on('error', (err) => reject(err.name === 'AbortError' ? new Error('模型接口请求超时') : err));
-    req.end(payload);
+  // 模型接口不跟随重定向，只有协议层可以显式回退。
+  return request(url, {
+    method, headers, timeoutMs, redirect: 'manual', responseType: 'text',
+    maxBytes: 32 * 1024 * 1024, ...(body === null ? {} : { json: body }),
   });
 }
 

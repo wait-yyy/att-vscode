@@ -2,6 +2,7 @@
 
 // 窗口级组合入口。保留显式原型方法，允许命令、视图与测试替换单个协作者。
 const { TaskScope } = require('./application/tasks');
+const { redact } = require('./infrastructure/logging');
 const { initState } = require('./application/state');
 const vscode = require('vscode');
 const path = require('node:path');
@@ -86,7 +87,7 @@ class Context {
     if (this._disposed) return;
     const now = new Date();
     const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
-    this.output.appendLine(`[${stamp}] ${message}`);
+    this.output.appendLine(`[${stamp}] ${redact(message)}`);
   }
 
   // webview 的最后一次防抖保存可能晚于编辑器切换。仅允许写回宿主曾解析过的目标。

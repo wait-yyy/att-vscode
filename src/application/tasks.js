@@ -1,10 +1,6 @@
 'use strict';
 
-const { AsyncLocalStorage } = require('node:async_hooks');
-
-// 只传播当前异步调用的取消信号。旧平台函数及测试替身不需要增加位置参数。
-const signals = new AsyncLocalStorage();
-const taskSignal = () => signals.getStore();
+const { taskSignal, withSignal } = require('../infrastructure/operation');
 
 class TaskScope {
   constructor() {
@@ -39,7 +35,7 @@ class TaskScope {
     const controller = new AbortController();
     this.running.set(key, controller);
     try {
-      return await signals.run(controller.signal, operation);
+      return await withSignal(controller.signal, operation);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { request } = require('../utils/http-request');
+const { limited } = require('../../infrastructure/network/policy');
 const http2 = require('node:http2');
 const llm = require('./llm');
 const { sliceBalancedArray, sliceBalancedObject } = require('../utils/balanced-json');
@@ -172,12 +174,12 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
 
   async function getBingConfig() {
     if (bingConfig && Date.now() - bingConfig.ts < bingConfig.expiry) return bingConfig;
-    const home = await globalThis.fetch('https://cn.bing.com/translator', {
+    const home = await request('https://cn.bing.com/translator', {
       headers: { 'User-Agent': BING_UA },
-      signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
     });
-    if (!home.ok) throw new Error('Bing 翻译页面获取失败（HTTP ' + home.status + '）');
-    const html = await home.text();
+    if (home.status < 200 || home.status >= 300) throw new Error('Bing 翻译页面获取失败（HTTP ' + home.status + '）');
+    const html = home.data;
     const IG = html.match(/IG:"([^"]+)"/)?.[1];
     const IID = html.match(/data-iid="([^"]+)"/)?.[1];
     const ap = html.match(/params_AbusePreventionHelper\s?=\s?\[([^\]]+)\]/)?.[1];
@@ -188,19 +190,20 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
   }
 
   function bingH2Post(path, body, extraHeaders = {}) {
-    return new Promise((resolve, reject) => {
+    return limited({ timeoutMs: 15000 }, signal => new Promise((resolve, reject) => {
       const session = http2.connect('https://cn.bing.com');
       let settled = false;
       const finish = (fn) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
         try {
-          session.close();
+          session.destroy();
         } catch {}
         fn();
       };
-      const timer = setTimeout(() => finish(() => reject(new Error('Bing 翻译请求超时'))), 15000);
+      const abort = () => finish(() => reject(signal.reason));
+      signal.addEventListener('abort', abort, { once: true });
       // 会话级错误必须接住，否则 unhandled 'error' 会直接终止进程
       session.on('error', (e) => finish(() => reject(e)));
       session.on('goaway', () => finish(() => reject(new Error('Bing 会话被关闭（GOAWAY）'))));
@@ -213,14 +216,19 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
         ...extraHeaders,
       });
       const chunks = [];
-      req.on('data', (c) => chunks.push(c));
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > 8 * 1024 * 1024) return finish(() => reject(new Error('翻译响应过大')));
+        chunks.push(c);
+      });
       req.on('end', () => {
         const text = Buffer.concat(chunks).toString();
         finish(() => resolve(text));
       });
       req.on('error', (e) => finish(() => reject(e)));
       req.end(body);
-    });
+    }));
   }
 
   async function translateWithBing(text, sourceLang, targetLang) {
@@ -265,12 +273,12 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
       params.toString() +
       '&q=' +
       encodeURIComponent(String(text ?? '').slice(0, 15000));
-    const res = await globalThis.fetch(url, {
-      signal: AbortSignal.timeout(15000),
+    const res = await request(url, {
+      timeoutMs: 15000,
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
     });
-    if (!res.ok) throw new Error('Google 翻译请求失败（HTTP ' + res.status + '）');
-    const data = await res.json();
+    if (res.status < 200 || res.status >= 300) throw new Error('Google 翻译请求失败（HTTP ' + res.status + '）');
+    const data = JSON.parse(res.data);
     const segments = Array.isArray(data?.[0])
       ? data[0].map((seg) => (Array.isArray(seg) ? String(seg[0] ?? '') : '')).join('')
       : '';
@@ -289,12 +297,12 @@ function createTranslator({ llmChat = llm.llmChat } = {}) {
     for (const piece of pieces) {
       if (!piece.trim()) continue;
       const params = new URLSearchParams({ q: piece, langpair: `${from}|${to}` });
-      const res = await globalThis.fetch(`https://api.mymemory.translated.net/get?${params.toString()}`, {
+      const res = await request(`https://api.mymemory.translated.net/get?${params.toString()}`, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-        signal: AbortSignal.timeout(15000),
+        timeoutMs: 15000,
       });
-      if (!res.ok) throw new Error('MyMemory 翻译请求失败（HTTP ' + res.status + '）');
-      const data = await res.json();
+      if (res.status < 200 || res.status >= 300) throw new Error('MyMemory 翻译请求失败（HTTP ' + res.status + '）');
+      const data = JSON.parse(res.data);
       const translated = data && data.responseData && data.responseData.translatedText;
       if (data && data.responseStatus && Number(data.responseStatus) >= 400) {
         throw new Error('MyMemory 翻译被拒绝（' + (data.responseDetails || data.responseStatus) + '）');

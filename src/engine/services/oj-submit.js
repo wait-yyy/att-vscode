@@ -4,7 +4,8 @@ const oj = require('../../core/oj');
 const { getHiddenInputs, parseSelects, parseFormAround, buildMultipart, normalizeVerdict } = require('../../platforms/submit-common');
 
 const { adapters, getPlatform } = require('../../platforms');
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { setTimeout: delay } = require('node:timers/promises');
+const { taskSignal } = require('../../infrastructure/operation');
 
 function supportsOj(ojName) {
   return !!getPlatform(ojName)?.submission;
@@ -27,17 +28,25 @@ async function pollOj(params) {
 }
 
 async function submitAndPoll(params, { send = submitToOj, poll = pollOj } = {}) {
+  const signal = params.signal || taskSignal();
+  signal?.throwIfAborted();
   const submit = await send(params);
   if (params.onUpdate) params.onUpdate({ phase: 'submitted', id: submit.id, url: submit.url });
   const started = Date.now();
   const timeoutMs = Number(params.pollTimeoutMs) > 0 ? Number(params.pollTimeoutMs) : 120000;
   const intervalMs = Number(params.pollIntervalMs) > 0 ? Number(params.pollIntervalMs) : 3000;
-  const wait = typeof params.sleepFn === 'function' ? params.sleepFn : sleep;
+  const wait = typeof params.sleepFn === 'function' ? params.sleepFn : ms => delay(ms, undefined, { signal });
   let last = null;
   let lastError = '';
   while (Date.now() - started < timeoutMs) {
     const remaining = timeoutMs - (Date.now() - started);
-    await wait(Math.min(intervalMs, remaining));
+    try {
+      await wait(Math.min(intervalMs, remaining));
+      signal?.throwIfAborted();
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+      return { ...submit, done: false, verdict: 'PENDING', timeout: true, verdictText: '已停止查询，请在原站查看这次提交' };
+    }
     if (Date.now() - started >= timeoutMs) break;
     try {
       last = await poll({ ...params, id: submit.id, extra: submit.info });
