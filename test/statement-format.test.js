@@ -106,8 +106,6 @@ test('牛客旧布局夹具：常规 h2 + pre、描述不残留缩进与公式�
 });
 
 test('statement：旧题面中的牛客公式图片在渲染前转换为 KaTeX 公式', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
   const loaded = statement.problemToMarkdown(
     {
       title: 'B-A+B(2)',

@@ -64,10 +64,23 @@ function writeFileIfChanged(file, content) {
   return true;
 }
 
-function writeJson(file, value) {
+function writeJson(file, value, snapshot) {
   const rendered = JSON.stringify(value, null, 2) + '\n';
-  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === rendered) return;
-  replaceFile(file, rendered);
+  if (!snapshot) return writeFileIfChanged(file, rendered);
+  if (snapshot.text !== rendered) replaceFile(file, rendered);
+}
+
+// 更新工作目录时必须区分文件不存在与文件损坏。保留已读文本供写前比较。
+function readSnapshot(file, validate) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    const value = JSON.parse(text.replace(/^\uFEFF/, ''));
+    if (!validate(value)) throw new Error('快照格式异常');
+    return { text, value };
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw new Error('无法读取快照，已保留原文件。请备份后修复 ' + file, { cause: error });
+  }
 }
 
 function cphCachePathFor(sourcePath) {
@@ -89,16 +102,16 @@ function refreshCphCache(workDir, problem, sourcePath, options = {}) {
   if (!sourcePath || options.writeCphCache === false || !Array.isArray(problem.tests)) return false;
   try {
     const target = checkedLibraryPath(workDir, cphCachePathFor(sourcePath));
-    if (fs.existsSync(target)) {
-      const previous = readJsonFile(target);
-      if (!previous) return false;
+    const snapshot = readSnapshot(target, value => value && typeof value === 'object');
+    if (snapshot.value) {
+      const previous = snapshot.value;
       const { attSnapshot, ...payload } = previous;
       if (!attSnapshot || attSnapshot !== snapshotOf(payload)) return false;
     } else if (!problem.tests.length) {
       return false;
     }
     const payload = cphPayloadFor(problem, sourcePath);
-    writeJson(target, { ...payload, attSnapshot: snapshotOf(payload) });
+    writeJson(target, { ...payload, attSnapshot: snapshotOf(payload) }, snapshot);
     return true;
   } catch (error) {
     options.onWarning?.(`写入 CPH 缓存失败：${error.message}`);
@@ -185,17 +198,19 @@ function updateWorkdir(workDir, problem, options = {}) {
   const testsPath = path.join(workDir, 'tests.json');
   checkedLibraryPath(workDir, problemPath);
   checkedLibraryPath(workDir, testsPath);
-  const previous = readJsonFile(problemPath);
-  const record = readJsonFile(testsPath);
-  const hasTests = Array.isArray(record?.tests);
+  const problemSnapshot = readSnapshot(problemPath, value => value && typeof value === 'object' && !Array.isArray(value));
+  const testsSnapshot = readSnapshot(testsPath, value => Array.isArray(value?.tests));
+  const previous = problemSnapshot.value;
+  const record = testsSnapshot.value;
+  const hasTests = !!record;
   const unedited = hasTests && Array.isArray(previous?.tests)
     && JSON.stringify(cleanTests(previous.tests)) === JSON.stringify(cleanTests(record.tests));
   let effectiveTests = cleanTests(hasTests ? record.tests : problem.tests);
-  if (options.syncTests || unedited || !fs.existsSync(testsPath)) {
+  if (options.syncTests || unedited || !hasTests) {
     effectiveTests = cleanTests(problem.tests);
-    writeJson(testsPath, { tests: effectiveTests });
+    writeJson(testsPath, { tests: effectiveTests }, testsSnapshot);
   }
-  writeJson(problemPath, problem);
+  writeJson(problemPath, problem, problemSnapshot);
   writeFileIfChanged(checkedLibraryPath(workDir, path.join(workDir, 'statement.md')), problemToMarkdown(problem));
 
   // 刷新 .cph 缓存（找到目录里的源文件）

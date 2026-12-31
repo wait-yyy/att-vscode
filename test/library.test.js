@@ -362,3 +362,33 @@ test('没有读取版本时阻止全量覆写已有文件，失败进度不污�
   assert.deepEqual(progress, store.loadProgress());
   assert.equal(progress.problems[1].attempts, 0);
 });
+
+test('同一实例分批导入时识别期间恢复的工作目录，不能复用旧代码编号', t => {
+  const store = new Store({ root: temp(t) });
+  store.upsertProblem({ id: 1, title: 'A' });
+  const orphan = path.join(store.workRoot, '旧题', '2_restored');
+  fs.mkdirSync(orphan, { recursive: true });
+  fs.writeFileSync(path.join(orphan, 'main.cpp'), 'old');
+  const result = store.upsertProblem({ id: 2, title: 'B' });
+  assert.notEqual(result.problem.id, 2);
+  assert.equal(fs.readFileSync(path.join(orphan, 'main.cpp'), 'utf8'), 'old');
+});
+
+test('工作目录重复准备时只读一次每个快照且不重写，损坏的旧快照保留', t => {
+  const root = temp(t);
+  const files = seed(root, 9, 'Old', '');
+  const problem = new Store({ root }).getProblem(9);
+  const reads = new Map();
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    reads.set(file, 1 + (reads.get(file) || 0));
+    return read(file, ...args);
+  });
+  const writes = t.mock.method(fs, 'writeFileSync');
+  workspace.scaffoldWorkdir(files.workDir, problem);
+  assert.equal(writes.mock.calls.length, 0);
+  for (const file of [files.testsPath, files.problemPath]) assert.equal(reads.get(file), 1);
+  fs.writeFileSync(files.problemPath, '{broken');
+  assert.throws(() => workspace.scaffoldWorkdir(files.workDir, problem), /保留/);
+  assert.equal(read(files.problemPath, 'utf8'), '{broken');
+});

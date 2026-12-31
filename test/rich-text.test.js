@@ -2,7 +2,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 
 // 在 Node 中加载浏览器端的 markdown-it / KaTeX 供 rich-text.js 使用
 globalThis.markdownit = require('../media/vendor/markdown-it/markdown-it.min.js');

@@ -78,7 +78,6 @@ class Store {
     if (!file || file === this.userFile) {
       this._problems = null;
       this._index = null;
-      this._workIds = null;
     }
     if (!file || file === this.progressFile) this._progress = null;
     if (!file || file === this.listsFile) this._lists = null;
@@ -147,8 +146,9 @@ class Store {
   reservedProblemIds(workDirs) {
     const progress = this.loadProgress();
     if (this.repository.errors.has(this.progressFile)) throw this.repository.errors.get(this.progressFile);
-    this._workIds ??= new Set((workDirs || this.indexWorkDirs()).keys());
-    return new Set([...this._workIds, ...Object.keys(progress.problems).map(Number)]);
+    // 目录可能由用户恢复，四份 JSON 的版本无法代表磁盘目录状态。每批只扫描一次。
+    const directories = workDirs || this.indexWorkDirs();
+    return new Set([...directories.keys(), ...Object.keys(progress.problems).map(Number)]);
   }
 
   upsertProblem(problem) {
@@ -232,7 +232,6 @@ class Store {
       const list = this.problems().filter((p) => p.id !== Number(id));
       if (list.length === this.problems().length) return false;
       this.saveProblems(list);
-      this._workIds = null;
       return true;
     });
   }

@@ -84,7 +84,7 @@ test('设置项 schema 与 package.json contributes.configuration 保持同步',
     assert.ok(prop, `package.json 缺少配置项 att.${key}`);
     assert.deepEqual(prop.default, SETTING_DEFAULTS[key], `配置项 att.${key} 的默认值与 schema 不一致`);
   }
-  for (const [name, prop] of Object.entries(properties)) {
+  for (const name of Object.keys(properties)) {
     const fieldKey = name.replace(/^att\./, '');
     if (FIELDS_BY_KEY.has(fieldKey)) continue;
     // 动作项对应的不是配置项；其余配置都必须能在设置面板中找到入口。
