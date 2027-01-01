@@ -151,3 +151,31 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 续查 · 真实调用链与迁移
 
 `src/controller-ports.js` 按方法提供服务，库控制器和生命周期改用专用接口。`src/application/organization.js` 统一单题和目录移动的校验及回迁，`results.js` 在本地全测登记前核对原题和用例。关闭窗口不再继续迁移，部分页面释放失败仍清理其余资源。`test/architecture.test.js` 从激活入口验证 126 个运行时模块均可达且静态无环。`npm run verify` 307 项通过，零失败和跳过。`npm run test:host` 四场景通过，含双窗口共享判题、高对比度及浅色主题和 CPH 2077.0.0。下一步刷新分支测量、文档和临时包验收记录。
+
+## 2027-01-01 · ATT 架构重构本地复验完成
+
+### 当前总目标与验收标准
+
+在 `refactor/att-architecture` 保留 `514ee52` 的扩展、数据和平台接口，按七阶段计划完成分层，并通过激活依赖、自动回归、性能对照、源码及临时 VSIX 宿主验收。以下记录取代前面的阶段性待办，独立的正式发布与市场同步记录仍保留。
+
+### 已完成改动清单
+
+- 受测运行时 `050d3a2`，前一阶段 `990bb6d`。从上一轮接手的 293 项扩展到 307 项。`src/context.js` 保留 118 个原型条目，`src/controller-ports.js` 为命令、21 组交互控制器、库控制器和生命周期提供独立接口。四个页面和树由 `src/application/view-ports.js` 组装。
+- `src/application/organization.js`、`workdirs.js`、`library.js`、`results.js` 与 `src/infrastructure/storage/` 处理目录回迁、创建失败、同题争写、迁移关闭和成绩核验。移除未接入的旧工具。完善 `test/context.test.js`、`test/architecture.test.js`、`test/platforms.test.js` 和隔离宿主主题检查。
+- 更新 [审计](docs/ARCHITECTURE-AUDIT.md)、[计划](docs/REFACTORING-PLAN.md)、[报告](docs/REFACTORING-REPORT.md)、[性能](docs/PERFORMANCE.md)、[架构](docs/ARCHITECTURE.md)、[模块](docs/MODULES.md)、[数据流](docs/DATA-FLOW.md)、[开发](docs/DEVELOPMENT.md)和[验证](docs/VERIFICATION.md)文档。
+
+### 已运行验证与真实结果
+
+- `npm run verify` 307 项通过，0 失败、0 取消、0 跳过。126 个运行时模块均可从激活入口到达，静态无环。清单及锁文件与基线一致。另核对 166 个自有 JS 的语法、文档链接和锚点、3 个 JSON 与 2 个开发指南示例。差异检查通过。
+- `node scripts/benchmark.js .temp/att-audit-1a8c7843/base 5` 万题冷读 76.21 → 45.01 ms，回收后堆增量均为 6.26 MiB。切换源文件 200 次多 3.19 ms，模拟开关面板 500 次多 0.42 ms。完整表见性能文档。
+- 设置 `CPH_DIR` 指向仓库的可信 CPH 测试副本后，`npm run test:host`、`npm run package -- --out .temp/att-audit-1a8c7843/att-candidate.vsix`、`npm run test:vsix -- .temp/att-audit-1a8c7843/att-candidate.vsix` 均通过。候选 866,726 字节，66 个文件，SHA-256 `5D6C939482409EF83BE552EEC5FB409DB5639E4ED95BA8165079E85C332DC991`。本轮日志见 `.temp/att-audit-1a8c7843/verify-end.log`、`host.log`、`bench-final.log`、`package.log` 和 `vsix.log`。
+- 两轮均验证 VS Code 1.151.1 双项目共享 Python 判题、空窗口、高对比度和浅色主题，以及 CPH 2077.0.0 共存。8 份宿主日志未发现 ATT 页面策略、题库树或扩展异常。每轮空窗口有两条内置 Git 提示，退出后各一条 `Canceled: Canceled`，两次栈均定位到 VS Code 内置 `typescript-language-features` 的释放过程。
+- 未在两个真实侧栏同时手工输入，冲突由独立 Node 进程验证。未执行远端双系统 CI、真实登录与交题、付费模型、浏览器按钮、逐像素界面检查或发布。
+
+### 未完成事项与下一步第一条指令
+
+本地重构已验收。如继续做发布前验证，先运行 `git status --short --branch` 并核对上方候选包摘要。随后按验证清单在两个隔离侧栏同时编辑同题，确认冲突副本与草稿恢复，再检查窄侧栏、焦点和缩放。经维护者确定集成目标后保留 main 的双渠道流程，在实际发布提交上运行双系统 CI。
+
+### 关键约束与已排雷结论
+
+保留原有 `.gitignore`、`.vscodeignore`、`AGENTS.md` 及交接文件中独立的发布记录，未将这些改动混入架构提交。未替换根目录旧包、日常安装或用户题库，未推送、移动标签或发布。本次同版本临时包仅供验证。正式市场同步按 main 的 RELEASING.md 核对 GitHub 最新正式版原件，禁止使用本候选代替。多文件补偿不能保证断电恢复，迁移前仍需完整备份。
