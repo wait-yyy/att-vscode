@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-**ATT 2.2.0** 把拉题、写代码、跑样例、自动对拍和赛后复盘放在 VS Code 里。在[模板与算法库](docs/CODE-LIBRARY.md)选择新题框架，写题时用「ATT: 插入算法片段」搜索并插入常用代码。同一台电脑上的同一个扩展运行环境共用一份题库。你可以从「训练中心」筛选题目、组建模拟赛，或在「自动对拍」中找到反例、缩减输入并启动调试。[下载最新正式版](https://github.com/wait-yyy/att-vscode/releases/latest) · [查看更新记录](CHANGELOG.md)
+**ATT 2.2.1** 把拉题、写代码、跑样例、自动对拍和赛后复盘放在 VS Code 里。在[模板与算法库](docs/CODE-LIBRARY.md)选择新题框架，写题时用「ATT: 插入算法片段」搜索并插入常用代码。同一台电脑上的同一个扩展运行环境共用一份题库。你可以从「训练中心」筛选题目、组建模拟赛，或在「自动对拍」中找到反例、缩减输入并启动调试。[下载最新正式版](https://github.com/wait-yyy/att-vscode/releases/latest) · [查看更新记录](CHANGELOG.md)
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |

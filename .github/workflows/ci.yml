@@ -101,4 +101,9 @@ jobs:
       - name: Sync GitHub stable VSIX and verify Marketplace version
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: node scripts/publish-marketplace.js
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && git log -1 --format=%B | grep -Fxq "Marketplace: manual"; then
+            echo "Marketplace upload reserved for manual publication."
+            exit 0
+          fi
+          node scripts/publish-marketplace.js

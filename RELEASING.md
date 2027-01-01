@@ -82,6 +82,8 @@
 
    正式标签的 `release` 任务成功后，`marketplace` 下载 GitHub 最新正式版附件，核验标签、大小、SHA-256 和包内发布者、扩展名、版本，再把原文件提交给市场，最长等待约 10 分钟确认公开版本。主分支推送通过测试后也会检查最新正式版并补发。版本相同则跳过，市场版本更高则停止。主分支构建包不会直接上传。
 
+   需要手动上传市场时，在发布提交正文单独写一行 `Marketplace: manual`。该提交的分支和标签推送会跳过市场上传。请从 GitHub 正式版下载并核对 VSIX 原件后上传，确认市场公开版本。手动运行同步任务仍然有效。
+
    如果同步失败，保留已发布的附件和标签，按[排障步骤](docs/PAT生成与发布指南.md)检查权限和审核状态。在 [Actions → CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml) 选择 **Run workflow → main** 只重试市场同步。可用 `npm run publish:marketplace -- --dry-run` 只读检查版本差异和待发布附件。
 
 7. **发布后检查**
