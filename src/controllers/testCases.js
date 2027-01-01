@@ -1,36 +1,47 @@
 'use strict';
 
 const vscode = require('vscode');
-const path = require('node:path');
-const fs = require('node:fs');
+const outputDiff = require('../application/output-diff');
 const workspaceCore = require('../core/workspace');
-const { cleanTests, withLibraryLock, checkedLibraryPath, readJson, writeJson, MAX_TESTS } = require('../core/store');
+const { cleanTests } = require('../core/problem-record');
+const testFiles = require('../application/test-cases');
+const { restoreLegacyDraft } = require('../application/state');
+
+function testAccess(ctx) {
+  return {
+    root: ctx.storageRoot,
+    resolve: file => ctx.resolveTarget(vscode.Uri.file(file)),
+    workdirOptions: () => ctx.workdirOptions(),
+  };
+}
+
+async function importCph(ctx) {
+  ctx.refreshActiveFile();
+  const target = ctx.currentTarget;
+  if (!target?.cphSource || !target.tests.length) {
+    return vscode.window.showInformationMessage('请先打开带有 CPH 样例的源文件。');
+  }
+  if (ctx._failedTestSaves.has(target.key)) return ctx.toast('warn', '请先解决侧栏测试保存冲突。');
+  const { problem, created } = ctx.importCphSnapshot(target);
+  ctx.refreshTree();
+  const message = created ? `已将「${problem.title}」和 ${problem.tests.length} 组用例存入 ATT，不复制源码。` :
+    `ATT 已有「${problem.title}」，保留原有题面、用例和源码。`;
+  if (await vscode.window.showInformationMessage(message, '打开 ATT 题目') === '打开 ATT 题目') {
+    await ctx.openProblem(problem.id);
+  }
+}
 
 async function followCphTests(ctx) {
   const t = ctx.currentTarget;
   if (t?.cphSource !== 'override') return;
+  const active = ctx.tasks.capture();
   const revision = workspaceCore.testsRevision(t.tests);
   const pick = await vscode.window.showWarningMessage('重新跟随 CPH 的样例？', {
     modal: true, detail: `当前 ${t.tests.length} 组 ATT 用例会备份到全局目录 standalone/backups/。CPH 原文件保持不变。\n${t.filePath}`,
   }, '备份并跟随');
-  if (pick !== '备份并跟随' || ctx.currentTarget?.key !== t.key) return;
+  if (pick !== '备份并跟随' || !active() || ctx.currentTarget?.key !== t.key) return;
   try {
-    const backup = withLibraryLock(ctx.storageRoot, () => {
-      const current = ctx.resolveTarget(vscode.Uri.file(t.filePath));
-      if (current?.cphSource !== 'override' || current.dataPath !== t.dataPath ||
-          workspaceCore.testsRevision(current.tests) !== revision) {
-        throw new Error('用例或来源已变化，请刷新后重试');
-      }
-      const file = checkedLibraryPath(ctx.storageRoot, t.testsPath);
-      const original = readJson(file, undefined);
-      if (original !== undefined && !Array.isArray(original?.tests)) throw new Error('原测试文件格式异常，请先备份修复');
-      const copy = checkedLibraryPath(ctx.storageRoot, path.join(ctx.storageRoot, 'standalone', 'backups',
-        `${Date.now()}-${process.pid}-${path.basename(file)}`));
-      writeJson(copy, original || { filePath: t.filePath, tests: current.tests });
-      // 标记也能越过旧版源码旁的覆盖文件，无需修改或删除旧版文件。
-      writeJson(file, { filePath: t.filePath, followCph: true });
-      return copy;
-    });
+    const backup = testFiles.followCph(testAccess(ctx), t, revision);
     ctx.refreshActiveFile();
     vscode.window.showInformationMessage('已跟随 CPH 样例，原 ATT 用例备份在 ' + backup);
   } catch (error) {
@@ -38,37 +49,18 @@ async function followCphTests(ctx) {
   }
 }
 
-function saveTargetTests(ctx, rawTests, t = ctx.currentTarget, revision) {
-  if (!t) throw new Error('没有对应的源文件');
-  if (!Array.isArray(rawTests) || rawTests.length > MAX_TESTS) throw new Error(`测试应为数组且最多 ${MAX_TESTS} 组`);
-  const tests = cleanTests(rawTests);
-  withLibraryLock(ctx.storageRoot, () => {
-    if (t.kind === 'work' && !fs.existsSync(path.join(t.workDir, 'problem.json'))) {
-      throw new Error('原题工作目录已变动，请重新打开题目');
-    }
-    const disk = readJson(checkedLibraryPath(ctx.storageRoot, t.testsPath), undefined);
-    const linked = t.kind !== 'work' && disk?.followCph === true;
-    if (disk !== undefined && !linked && !Array.isArray(disk?.tests)) throw new Error('原测试文件格式异常，请先备份修复');
-    const standalone = t.kind !== 'work' && ctx.resolveTarget(vscode.Uri.file(t.filePath));
-    const written = standalone ? JSON.stringify(standalone.tests) : disk && JSON.stringify(cleanTests(disk.tests));
-    const changedOnDisk = written !== undefined && written !== JSON.stringify(t.tests);
-    const staleEditor = revision && revision !== workspaceCore.testsRevision(t.tests);
-    if ((changedOnDisk || staleEditor) && written !== JSON.stringify(tests)) {
-      const copy = checkedLibraryPath(ctx.storageRoot, path.join(ctx.storageRoot, 'conflicts', `tests-${Date.now()}-${process.pid}.json`));
-      writeJson(copy, { filePath: t.filePath, tests });
-      throw new Error(`另一个窗口已修改测试，本次编辑保存在 ${copy}，请核对后合并`);
-    }
-    if (t.kind === 'work') {
-      workspaceCore.saveWorkdirTests(t.workDir, tests);
-      workspaceCore.refreshCphCache(t.workDir, { ...t.problem, tests }, t.filePath, ctx.workdirOptions());
-    } else {
-      workspaceCore.saveStandaloneTests(t.filePath, tests, ctx.storageRoot);
-      if (t.cphSource) t.cphSource = 'override';
-    }
-  });
+function invalidateTests(ctx, key) {
+  ctx.tasks.invalidateTests(key);
+  if (ctx.lastResult?.key === key) ctx.lastResult = null;
+  if (ctx.currentTarget?.key === key) ctx.tasks.cancel('diffDebug');
+}
+
+function saveTargetTests(ctx, rawTests, t = ctx.currentTarget, revision, appendOnly) {
+  const tests = testFiles.saveTests(testAccess(ctx), t, rawTests, revision, appendOnly);
+  if (t.kind !== 'work' && t.cphSource) t.cphSource = 'override';
   t.tests = tests;
   t.problem = { ...t.problem, tests };
-  if (ctx.lastResult?.key === t.key) ctx.lastResult = null;
+  invalidateTests(ctx, t.key);
   ctx.lensesChanged.fire();
   return tests;
 }
@@ -88,17 +80,53 @@ function handleSaveTests(ctx, rawTests, announce, t = ctx.currentTarget, revisio
   }
 }
 
-function appendTests(ctx, target, newTests) {
+function appendTests(ctx, target, newTests, revision) {
   const appended = cleanTests(newTests);
   if (!appended.length) return 0;
-  ctx.saveTargetTests([...target.tests, ...appended], target);
+  ctx.saveTargetTests([...target.tests, ...appended], target, revision, true);
   if (target === ctx.currentTarget) ctx.pushState();
   return appended.length;
 }
 
+async function handleDifference(ctx, message) {
+  const { key, index, cursor, action } = message;
+  if (key !== ctx.currentTarget?.key || ctx._failedTestSaves.has(key)) return;
+  const item = outputDiff.matchSelection(ctx.lastResult, message);
+  if (!item) return;
+  const current = () => outputDiff.matchSelection(ctx.lastResult, message) === item && !ctx._failedTestSaves.has(key);
+  if (action === 'edit') {
+    // 防抖保存之前，面板中的结果已经失效。
+    ctx.tasks.cancel('diffDebug');
+  } else if (action === 'next') {
+    ctx.testsView.post({ type: 'difference', key, index, cursor, diff: outputDiff.nextSelection(item) });
+  } else if (action === 'copy') {
+    const active = ctx.tasks.capture();
+    try {
+      await vscode.env.clipboard.writeText(outputDiff.formatDifference(item));
+      if (active() && current()) ctx.toast('ok', '已复制当前差异');
+    } catch {
+      if (active() && current()) ctx.toast('error', '复制差异失败，请检查剪贴板权限。');
+    }
+  } else if (action === 'debug') {
+    await ctx.runAi('debug', { symptom: outputDiff.debugSymptom(item) }, current);
+  } else if (action === 'hunt') {
+    await ctx.runAi('findCounterexamples', { index });
+  }
+}
+
 async function handleTestsViewMessage(ctx, message) {
   if (!message || typeof message !== 'object') return;
+  // 侧栏在防抖期即占用当前版本。正常保存回执会清除此标记或换成失败序号。
+  if (message.type === 'editing') {
+    invalidateTests(ctx, message.key);
+    if (ctx._recentTargets.has(message.key) && !ctx._failedTestSaves.has(message.key)) {
+      ctx._failedTestSaves.set(message.key, 0);
+    }
+    return;
+  }
   if (message.type === 'save') {
+    // 增删用例直接发 save。即使写盘失败，也已经编辑了当轮用例。
+    invalidateTests(ctx, message.key);
     const target = ctx._recentTargets.get(message.key);
     if (!target) {
       ctx._failedTestSaves.set(message.key, message.seq);
@@ -120,14 +148,18 @@ async function handleTestsViewMessage(ctx, message) {
     if (ok && target === ctx.currentTarget) ctx.pushState();
     return;
   }
-  if (['run', 'runIndex', 'submit', 'followCph'].includes(message.type) &&
+  if (['run', 'runIndex', 'submit', 'followCph', 'importCph'].includes(message.type) &&
       (message.key !== ctx.currentTarget?.key || ctx._failedTestSaves.has(message.key))) return;
   switch (message.type) {
+    case 'difference':
+      return handleDifference(ctx, message);
     case 'ready':
       ctx._failedTestSaves.clear();
       for (const item of Array.isArray(message.drafts) ? message.drafts : []) {
         if (typeof item?.key === 'string' && Number.isSafeInteger(item.seq)) ctx._failedTestSaves.set(item.key, item.seq);
       }
+      restoreLegacyDraft(ctx._failedTestSaves, ctx.currentTarget);
+      for (const key of ctx._failedTestSaves.keys()) invalidateTests(ctx, key);
       ctx.testsView.refresh();
       break;
     case 'run':
@@ -136,20 +168,21 @@ async function handleTestsViewMessage(ctx, message) {
     case 'followCph':
       await ctx.followCphTests();
       break;
+    case 'importCph':
+      await ctx.importCph();
+      break;
     case 'reloadTests': {
       const t = ctx.currentTarget;
       if (!t || message.key !== t.key || !ctx._failedTestSaves.has(t.key)) return;
+      const active = ctx.tasks.capture();
       const failedSeq = ctx._failedTestSaves.get(t.key);
       const pick = await vscode.window.showWarningMessage('放弃侧栏未保存的编辑并读取磁盘版本？', {
         modal: true, detail: '请先复制需要保留的内容。已有的冲突副本会保留。\n' + t.filePath,
       }, '读取磁盘版本');
-      if (pick !== '读取磁盘版本' || ctx.currentTarget?.key !== t.key ||
+      if (pick !== '读取磁盘版本' || !active() || ctx.currentTarget?.key !== t.key ||
           !ctx._failedTestSaves.has(t.key) || ctx._failedTestSaves.get(t.key) !== failedSeq) return;
       try {
-        const disk = readJson(t.testsPath, undefined);
-        if (disk !== undefined && !Array.isArray(disk?.tests) && !(t.kind !== 'work' && disk?.followCph === true)) {
-          throw new Error('测试文件格式异常，请备份并修复 ' + t.testsPath);
-        }
+        testFiles.readTests(ctx.storageRoot, t);
         const target = ctx.resolveTarget(vscode.Uri.file(t.filePath));
         if (target?.key !== t.key) throw new Error('原文件已变动，请重新打开题目');
         ctx.currentTarget = target;
@@ -203,6 +236,7 @@ async function openTestsView(ctx) {
 }
 
 module.exports = {
+  importCph,
   followCphTests,
   saveTargetTests,
   handleSaveTests,

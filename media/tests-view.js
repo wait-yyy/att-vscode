@@ -67,6 +67,8 @@
   let saveTimer = 0;
   let seenWaTs = null;
   const drafts = new Map();
+  const diffOptions = new Map();
+  const outputDiff = window.ATTOutputDiff;
   // 视图重建时旧回执可能丢失。先恢复成待核对草稿，绝不自动覆盖磁盘。
   const restored = vscode.getState?.()?.drafts;
   for (const item of Array.isArray(restored) ? restored : []) {
@@ -83,6 +85,8 @@
     return (Array.isArray(list) ? list : []).map((item) => ({
       input: String((item && item.input) != null ? item.input : ''),
       output: String((item && item.output) != null ? item.output : ''),
+      ...(['ai', 'manual', 'reference'].includes(item?.answerSource) ? { answerSource: item.answerSource, verified: false } : {}),
+      ...(item?.verified && item.reference?.binding ? { verified: true, reference: { ...item.reference } } : {}),
     }));
   }
 
@@ -107,6 +111,19 @@
   }
 
   function markEdited(immediate = false) {
+    // 任意增删都可能改变用例序号。编辑后立即撤下旧结果，保留输入框、光标和保存队列。
+    if (S.result) {
+      const item = S.result.cases?.find(row => row.diff);
+      if (item) post({ type: 'difference', action: 'edit', index: item.index, cursor: item.diff.cursor });
+      S.result = null;
+      diffOptions.clear();
+      $('app').querySelectorAll('.tv-card-failure, [data-run-result]').forEach(el => el.remove());
+      $('app').querySelectorAll('.tv-card').forEach(card => {
+        card.classList.remove('pass', 'fail');
+        card.querySelector('.tv-card-status').textContent = '';
+      });
+    }
+    if (!dirty && !immediate) post({ type: 'editing' });
     dirty = true;
     if (saveFailed) {
       // 暂停期间继续编辑同一份草稿，同时使先前发出的读取请求失效。
@@ -127,7 +144,7 @@
       S?.cphSource === 'override' ? '当前使用 ATT 用例，CPH 原文件保持不变' : `编辑自动保存到 ${S?.testsFile || '全局题库'}`;
     const recovery = $('tv-recovery');
     if (recovery) recovery.hidden = !saveFailed;
-    $('app').querySelectorAll('#tv-run, #tv-submit, #tv-cph, [data-action="run"]').forEach((button) => {
+    $('app').querySelectorAll('#tv-run, #tv-submit, #tv-cph, #tv-import-cph, [data-action="run"]').forEach((button) => {
       button.disabled = saveFailed || !!S.busy || (button.id === 'tv-run' && !tests.length);
     });
     hint.textContent = saveFailed ? '保存失败，已暂停自动保存和运行。可继续编辑，核对 ATT 输出后再重试。' :
@@ -146,8 +163,13 @@
     return `<div class="metric"><span class="metric-k">${esc(key)}</span><span class="metric-v">${esc(value)}</span></div>`;
   }
 
+  function unverifiedMatch(item) {
+    return item?.pass && tests[item.index]?.answerSource && !tests[item.index].verified;
+  }
+
   function caseStatus(item) {
     if (!item) return '';
+    if (unverifiedMatch(item)) return '<span class="chip warn">匹配 · 未验证</span>';
     if (item.pass) return `<span class="chip ok">PASS</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
     if (item.timeOut) return `<span class="chip warn">TLE</span><span class="case-time">${esc(item.timeMs)} ms</span>`;
     if (item.outputExceeded) return '<span class="chip warn">OLE</span>';
@@ -176,25 +198,21 @@
 
   // ===== 完整运行结果 =====
 
-  function shorten(text, max) {
-    const value = String(text == null ? '' : text);
-    return value.length > max ? value.slice(0, max - 1) + '…' : value;
+  function optionsFor(item) {
+    if (!diffOptions.has(item.index)) diffOptions.set(item.index, {});
+    return diffOptions.get(item.index);
   }
 
-  function diffHint(expected, actual) {
-    const exp = String(expected == null ? '' : expected);
-    const act = String(actual == null ? '' : actual);
-    if (exp === act) return '';
-    const e = exp.split('\n');
-    const a = act.split('\n');
-    const n = Math.max(e.length, a.length);
-    for (let i = 0; i < n; i++) {
-      if (e[i] === a[i]) continue;
-      if (e[i] === undefined) return `多输出了第 ${i + 1} 行`;
-      if (a[i] === undefined) return `缺少第 ${i + 1} 行输出`;
-      return `第 ${i + 1} 行不同：期望「${shorten(e[i], 18)}」实际「${shorten(a[i], 18)}」`;
+  function refreshDiff(item, action) {
+    const container = $('od-' + item.index);
+    if (!container) return;
+    const focused = container.contains(document.activeElement);
+    container.innerHTML = outputDiff.render(item, optionsFor(item));
+    outputDiff.center(container);
+    if (focused) {
+      const control = container.querySelector(`[data-diff="${action}"]`) || container.querySelector('[data-diff="expand"]');
+      control?.focus({ preventScroll: true });
     }
-    return '输出不同';
   }
 
   function caseFailureHtml(status, limitMs) {
@@ -202,28 +220,35 @@
     const parts = [];
     if (status.timeOut) {
       parts.push(`<div class="note warn">超出时限（限时 ${esc(limitMs)} ms）${status.exitCode !== 0 ? ` · 退出码 ${esc(status.exitCode)}` : ''}</div>`);
+    } else if (status.outputExceeded) {
+      parts.push('<div class="note warn">标准输出超过 2 MiB，已截断并停止运行</div>');
     } else if (status.exitCode !== 0) {
       parts.push(`<div class="note bad">程序退出码 ${esc(status.exitCode)}${status.signal ? `（信号 ${esc(status.signal)}）` : ''}</div>`);
     }
-    const hint = diffHint(status.expected, status.actual);
-    if (hint) parts.push(`<div class="tv-diff-hint">${icon('alert', 12)}<span>${esc(hint)}</span></div>`);
-    const actual = String(status.actual == null ? '' : status.actual);
-    const actualBody = actual === '' ? '<span class="empty-output">（空）</span>' : esc(actual);
-    parts.push(`<div class="tv-actual"><div class="tv-actual-label">实际输出</div><pre class="code-block">${actualBody}</pre></div>`);
+    if (status.diff && !status.timeOut && !status.outputExceeded && status.exitCode === 0) {
+      parts.push(`<section class="output-diff" id="od-${status.index}" aria-label="第 ${status.index + 1} 组输出差异">${outputDiff.render(status, optionsFor(status))}</section>`);
+    } else {
+      const actual = String(status.actual ?? '');
+      const body = actual ? esc(actual.slice(0, 4096)) : '<span class="empty-output">（空输出）</span>';
+      parts.push(`<div class="tv-actual"><div class="tv-actual-label">实际输出${actual.length > 4096 ? '（预览已截断）' : ''}</div><pre class="code-block">${body}</pre></div>`);
+    }
     if (status.stderr) parts.push(`<div class="tv-actual"><div class="tv-actual-label">stderr</div><pre class="code-block">${esc(status.stderr)}</pre></div>`);
-    if (status.truncated) parts.push('<div class="note muted">输出流超过 2 MiB，已截断</div>');
+    if (status.truncated && !status.outputExceeded) parts.push('<div class="note muted">标准错误超过 2 MiB，已截断</div>');
     return `<div class="tv-card-failure">${parts.join('')}</div>`;
   }
 
   function renderRunResult() {
     const r = S && S.result;
     if (!r) return '';
-    const info = RUN_VERDICTS[r.verdict] || { label: r.verdict || '—', text: '', cls: 'muted', icon: 'minus' };
+    const provisional = r.cases?.some(unverifiedMatch);
+    const info = provisional && r.verdict === 'AC'
+      ? { label: '匹配', text: '含未验证的期望值', cls: 'warn', icon: 'alert' }
+      : RUN_VERDICTS[r.verdict] || { label: r.verdict || '—', text: '', cls: 'muted', icon: 'minus' };
     const kindLabel = r.kind === 'compile' ? '编译检查' : r.singleIndex != null ? `单测 #${r.singleIndex + 1}` : '运行全部测试';
     const isCompile = r.kind === 'compile';
     const metrics = [];
     if (!isCompile) {
-      metrics.push(metricBlock('通过', `${r.passed}/${r.total}`));
+      metrics.push(metricBlock(provisional ? '匹配' : '通过', `${r.passed}/${r.total}`));
       metrics.push(metricBlock('总耗时', `${r.timeMs} ms`));
     }
     metrics.push(metricBlock('语言', LANG_NAMES[r.language] || (S && S.languageLabel) || r.language || '—'));
@@ -251,7 +276,7 @@
       parts.push('<div class="note muted">没有测试用例</div>');
     }
     const time = formatTime(r.ts);
-    return `<section class="tv-section">${sectionHead('activity', '运行结果', time)}${parts.join('')}</section>`;
+    return `<section class="tv-section" data-run-result>${sectionHead('activity', '运行结果', time)}${parts.join('')}</section>`;
   }
 
   function sectionHead(ico, label, time) {
@@ -374,7 +399,7 @@
     const cards = tests
       .map((test, index) => {
         const status = cases.get(index);
-        const cls = status ? (status.pass ? 'pass' : 'fail') : '';
+        const cls = status && !unverifiedMatch(status) ? (status.pass ? 'pass' : 'fail') : '';
         return `<div class="test-card tv-card ${cls}" data-index="${index}">
           <div class="test-head">
             <span class="test-index">#${index + 1}</span>
@@ -384,8 +409,9 @@
               <button class="btn ghost tiny icon-only danger" data-action="delete" data-index="${index}" title="删除这组测试" aria-label="删除第 ${index + 1} 组测试">${icon('trash', 13)}</button>
             </span>
           </div>
-          <label class="io"><span class="io-name">输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="2">${esc(test.input)}</textarea></label>
-          <label class="io"><span class="io-name">期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="2">${esc(test.output)}</textarea></label>
+          <label class="io"><span class="io-name">输入</span><textarea data-index="${index}" data-field="input" spellcheck="false" rows="2">\n${esc(test.input)}</textarea></label>
+          ${test.answerSource ? `<span class="tv-answer-source" id="tv-answer-${index}">${esc(answerLabel(test))}</span>` : ''}
+          <label class="io"><span class="io-name">期望输出</span><textarea data-index="${index}" data-field="output" spellcheck="false" rows="2">\n${esc(test.output)}</textarea></label>
           ${caseFailureHtml(status, S.result && S.result.timeLimitMs)}
         </div>`;
       })
@@ -404,7 +430,7 @@
         <div class="tv-title" title="${esc(S.title)}">${icon('flask', 14)}<span>${esc(S.title)}</span></div>
         <div class="tv-meta">
           <span class="meta-chip">${esc(S.languageLabel || '')}</span>
-          ${S.ojLabel ? `<span class="meta-chip">${esc(S.ojLabel)}</span>` : ''}
+          ${S.ojLabel ? `<span class="meta-chip" data-oj="${esc(S.ojLabel)}">${esc(S.ojLabel)}</span>` : ''}
           ${submitSummaryHtml()}
         </div>
       </div>
@@ -420,6 +446,7 @@
         <button class="btn tonal small" id="tv-retry">重试保存</button>
         <button class="btn ghost small" id="tv-reload">读取磁盘版本</button>
       </div>
+      ${S.cphSource ? '<button class="btn tonal small" id="tv-import-cph" title="将题目和当前用例复制到 ATT，保留已有题目和外部源码">存入 ATT 题库</button>' : ''}
       ${S.cphSource === 'override' ? '<button class="btn ghost small" id="tv-cph">备份并重新跟随 CPH 样例</button>' : ''}
       ${renderResults()}
       ${
@@ -438,6 +465,7 @@
     fields.forEach(field => { field.style.height = 'auto'; });
     const heights = fields.map(field => Math.min(Math.max(field.scrollHeight + 2, 48), 260));
     fields.forEach((field, index) => { field.style.height = heights[index] + 'px'; });
+    app.querySelectorAll('.output-diff').forEach(container => outputDiff.center(container));
     updateHint();
     if (S.busy) appendBusy();
     if (focusInfo) {
@@ -507,7 +535,22 @@
     }
     if (btn.id === 'tv-reload') return post({ type: 'reloadTests', seq: sequence });
     if (btn.disabled || (saveFailed && (btn.id === 'tv-submit' || btn.id === 'tv-cph' || btn.dataset.action === 'run'))) return;
+    if (btn.dataset.diff) {
+      const index = Number(event.target.closest('.tv-card')?.dataset.index);
+      const item = S.result?.cases?.find(row => row.index === index);
+      if (!item?.diff || dirty || pending || saveFailed) return;
+      const action = btn.dataset.diff;
+      if (outputDiff.change(optionsFor(item), action)) refreshDiff(item, action);
+      else if (['next', 'copy', 'debug', 'hunt'].includes(action)) {
+        post({ type: 'difference', action, index, cursor: item.diff.cursor });
+      }
+      return;
+    }
     if (btn.id === 'tv-run') return runAll();
+    if (btn.id === 'tv-import-cph') {
+      flushSave();
+      return post({ type: 'importCph' });
+    }
     if (btn.id === 'tv-cph') {
       flushSave();
       post({ type: 'followCph' });
@@ -533,13 +576,27 @@
     }
   });
 
+  function answerLabel(test) {
+    const source = { ai: 'AI', manual: '手动修改', reference: '参考解' }[test.answerSource];
+    return '答案来源 · ' + source + (test.verified && test.reference ?
+      ' · 已核验 · ' + test.reference.name + ' @ ' + test.reference.version.slice(0, 10) : ' · 未验证');
+  }
+
   document.addEventListener('input', (event) => {
     const target = event.target;
     if (!target || target.tagName !== 'TEXTAREA') return;
     const index = Number(target.dataset.index);
     const field = target.dataset.field;
     if (!Number.isInteger(index) || !tests[index] || (field !== 'input' && field !== 'output')) return;
-    tests[index][field] = target.value;
+    const test = tests[index];
+    if (test.answerSource && test[field] !== target.value) {
+      test.verified = false;
+      delete test.reference;
+      if (field === 'output') test.answerSource = 'manual';
+      const label = $('tv-answer-' + index);
+      if (label) label.textContent = answerLabel(test);
+    }
+    test[field] = target.value;
     if (target.style) autoGrow(target);
     markEdited();
   });
@@ -556,6 +613,15 @@
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (!message || typeof message !== 'object') return;
+    if (message.type === 'difference') {
+      if (message.key !== S?.key || !message.diff || dirty || pending || saveFailed) return;
+      const item = S.result?.cases?.find(row => row.index === message.index);
+      if (!item?.diff || message.cursor !== item.diff.cursor) return;
+      optionsFor(item).wrapped = message.diff.number === 1 ? item.diff.number : 0;
+      item.diff = message.diff;
+      refreshDiff(item, 'next');
+      return;
+    }
     if (message.type === 'reloaded') {
       if (!message.state || message.state.key !== S?.key || !saveFailed || message.seq !== sequence) return;
       post({ type: 'reloadApplied', seq: drafts.get(S.key).seq });
@@ -568,9 +634,16 @@
       if (!message.state || typeof message.state.key !== 'string') return;
       const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
       const newKey = message.state.empty ? '__empty__' : message.state.key;
+      const legacy = message.state.legacyKey;
+      const restoredLegacy = legacy && drafts.has(legacy) && !drafts.has(newKey);
+      if (restoredLegacy) {
+        drafts.set(newKey, drafts.get(legacy));
+        drafts.delete(legacy);
+        keepDrafts();
+      }
       // 测试正文由 revision 标识。重复推送或仅忙碌提示变更时保留原输入框与选区。
       if (message.type === 'state' && prevKey === newKey && S.revision && S.revision === message.state.revision) {
-        const summary = ({ tests, busy, result, ...rest }) => JSON.stringify([result?.ts, rest]);
+        const summary = ({ tests, busy, result, ...rest }) => JSON.stringify([result?.ts, result?.cases?.map(item => item.diff?.cursor), rest]);
         if (summary(S) === summary(message.state)) {
           if (S.busy !== message.state.busy) {
             S = message.state;
@@ -582,8 +655,9 @@
         }
       }
       if (prevKey !== newKey) flushSave();
+      if (newKey !== prevKey || S?.result?.ts !== message.state.result?.ts) diffOptions.clear();
       S = message.state;
-      if (newKey !== prevKey) {
+      if (newKey !== prevKey || restoredLegacy) {
         window.clearTimeout(saveTimer);
         saveTimer = 0;
         const draft = drafts.get(newKey);
@@ -597,6 +671,7 @@
         revision = S.revision;
         tests = cloneTests(S.tests);
       }
+      if (dirty || pending || saveFailed) S.result = null;
       render(newKey === prevKey);
     } else if (message.type === 'saved') {
       const draft = drafts.get(message.key);

@@ -1,12 +1,15 @@
 'use strict';
 
+const { descriptionFor, isCoach } = require('../core/idea-coach');
+
 const path = require('node:path');
 const config = require('../config');
 const statement = require('../core/statement');
 const ojCore = require('../core/oj');
 const workspaceCore = require('../core/workspace');
 const judge = require('../core/judge');
-const { sourceGroupOf } = require('../core/store');
+const { sourceGroupOf } = require('../core/problem-record');
+const { selectionOf } = require('../application/output-diff');
 
 function buildState(ctx) {
   const summary = ctx.store.getProgressSummary();
@@ -17,7 +20,7 @@ function buildState(ctx) {
     busy: ctx._runBusy ? ctx._busyLabel || '运行中…' : '',
   };
   const t = ctx.currentTarget;
-  if (!t) return { ...base, empty: true };
+  if (!t) return { ...base, empty: true, ai: isCoach(ctx.aiState?.action) ? ctx.aiState : null };
 
   const isPlain = t.kind === 'plain';
   const plainMarkdown = isPlain
@@ -41,6 +44,7 @@ function buildState(ctx) {
   return {
     ...base,
     empty: false,
+    needsStatement: !descriptionFor(t),
     key: t.key,
     kind: t.kind,
     problemId: t.problem.id > 0 ? t.problem.id : 0,
@@ -54,7 +58,7 @@ function buildState(ctx) {
     oj,
     ojLabel: oj ? ojCore.ojLabel(oj) : '',
     autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
-    canCphSubmit: oj === 'codeforces' && ctx.canCphSubmit(),
+    canCphSubmit: ojCore.supportsCphSubmit(oj) && ctx.canCphSubmit(),
     group: isPlain ? '' : sourceGroupOf(t.problem),
     statementMarkdown: markdown,
     statementZoom: ctx.statementZoom,
@@ -66,6 +70,7 @@ function buildState(ctx) {
     panelLayout: config.panelSettings().layout,
     solved: t.problem.id > 0 ? ctx.store.isSolved(t.problem.id) : false,
     ai: ctx.aiState,
+    chat: ctx.conversations.view(t, ctx.lastResult),
   };
 }
 
@@ -102,6 +107,7 @@ function buildTestsViewState(ctx) {
   return {
     empty: false,
     key: t.key,
+    legacyKey: t.legacyKey,
     title: t.problem.title,
     testsFile: t.kind === 'work' ? 'tests.json' : '全局目录 standalone/',
     cphSource: t.cphSource,
@@ -116,7 +122,7 @@ function buildTestsViewState(ctx) {
     result: result
       ? {
           ...result,
-          cases: (Array.isArray(result.cases) ? result.cases : []).map((item) => ({ ...item })),
+          cases: (Array.isArray(result.cases) ? result.cases : []).map(item => ({ ...item, diff: selectionOf(item) })),
         }
       : null,
     submission: submission ? { ...submission } : null,

@@ -29,7 +29,7 @@ class JsonRepository {
   }
 
   read(file, fallback, validate) {
-    if (this.pending?.has(file)) return this.pending.get(file);
+    if (this.pending?.has(file)) return this.pending.get(file).value;
     const stamp = revision(file);
     this.versions.set(file, stamp);
     try {
@@ -50,8 +50,27 @@ class JsonRepository {
   }
 
   write(file, value) {
-    if (this.pending) this.pending.set(file, value);
-    else this.transaction(() => this.pending.set(file, value));
+    if (this.pending) this.pending.set(file, { value });
+    else this.transaction(() => this.write(file, value));
+  }
+
+  // 独立预检不推进缓存版本，也不把读取失败降级为空库。恢复保留原缩进和 BOM。
+  snapshot(file) {
+    checkedLibraryPath(this.root, file);
+    const version = revision(file);
+    const text = version ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file)) : '';
+    if (revision(file) !== version) throw new Error('读取期间题库已更新，请重新预览。');
+    return { version, text };
+  }
+
+  writeSnapshot(file, expected, text) {
+    if (!this.pending || this.pending.has(file)) throw new Error('需要独立的题库事务。');
+    const current = this.snapshot(file);
+    if (!current.version || current.version !== expected.version || current.text !== expected.text) {
+      throw new Error('题库已更新，请重新预览。');
+    }
+    this.versions.set(file, current.version);
+    this.pending.set(file, { text, value: JSON.parse(text.replace(/^\uFEFF/, '')) });
   }
 
   transaction(operation) {
@@ -80,21 +99,29 @@ class JsonRepository {
     }
     const undo = [];
     try {
-      for (const [file, value] of this.pending) {
+      for (const [file, { value, text }] of this.pending) {
         const original = this.pending.size > 1 && this.versions.get(file) ? fs.readFileSync(file) : null;
-        writeJson(file, value);
+        if (text === undefined) writeJson(file, value);
+        else replaceFile(file, text);
         if (this.pending.size > 1) undo.push({ file, original });
         this.versions.set(file, revision(file));
       }
     } catch (error) {
+      const failures = [];
+      const unrestored = [];
       for (const { file, original } of undo.reverse()) {
         try {
           if (revision(file) !== this.versions.get(file)) throw new Error('恢复前文件已有新版本');
           if (original) replaceFile(file, original);
           else fs.unlinkSync(file);
         } catch (restore) {
-          throw new AggregateError([error, restore], '索引恢复失败，请保留备份并检查 ' + file);
+          failures.push(restore);
+          unrestored.push(file);
         }
+      }
+      this.invalidate();
+      if (failures.length) {
+        throw new AggregateError([error, ...failures], '索引恢复失败，请保留备份并检查 ' + unrestored.join('、'));
       }
       throw error;
     }

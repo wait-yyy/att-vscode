@@ -1,30 +1,29 @@
 'use strict';
 
 const vscode = require('vscode');
-const config = require('../config');
-const engine = require('../engine');
 const ojCore = require('../core/oj');
+const { siteIcons } = require('../ui/site-icons');
 
 /** 单个 OJ 的账号管理：登录 / 粘贴 Cookie / 切换已保存账号 / 删除 / 清除 Cookie。 */
 async function manageAccountForOj(ctx, oj) {
   const label = ojCore.ojLabel(oj);
-  const accounts = await config.getAccountsFor(ctx.ext, oj);
-  const active = await config.getActiveAccount(ctx.ext, oj);
-  const legacyCookie = (await config.getSubmitCookies(ctx.ext))[oj] || '';
+  const accounts = await ctx.getAccountsFor(oj);
+  const active = await ctx.getActiveAccount(oj);
+  const legacyCookie = (await ctx.getSubmitCookies())[oj] || '';
   const items = [];
-  const guide = engine.ojLogin.cookieGuide(oj);
+  const guide = ctx.ojLogin.cookieGuide(oj);
   const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
-  const coverage = active && active.cookie ? engine.ojLogin.describeCookieCoverage(oj, active.cookie) : null;
+  const coverage = active && active.cookie ? ctx.ojLogin.describeCookieCoverage(oj, active.cookie) : null;
   const cookieStatus = coverage
     ? coverage.missing.length
       ? `已保存 ${coverage.total} 个 Cookie，但缺少关键项：${coverage.missing.join('、')}`
       : `已保存 ${coverage.total} 个 Cookie（关键项齐全：${coverage.present.join('、') || '完整 Cookie'}）`
     : '当前账号无 Cookie';
   items.push({ label: '$(globe) 浏览器登录（自动获取 Cookie，推荐）', description: `打开本机浏览器登录 ${label}，自动抓取全部 Cookie（含 HttpOnly），无需手动复制`, action: 'browserLogin' });
-  if (engine.ojLogin.supportsPasswordLogin(oj)) {
-    items.push({ label: '$(sign-in) 账号密码登录', description: engine.ojLogin.loginMeta(oj).hint, action: 'login' });
+  if (ctx.ojLogin.supportsPasswordLogin(oj)) {
+    items.push({ label: '$(sign-in) 账号密码登录', description: ctx.ojLogin.loginMeta(oj).hint, action: 'login' });
   } else {
-    items.push({ label: '$(info) 该平台不支持账号密码直连', description: engine.ojLogin.loginMeta(oj).hint, action: 'hint' });
+    items.push({ label: '$(info) 该平台不支持账号密码直连', description: ctx.ojLogin.loginMeta(oj).hint, action: 'hint' });
   }
   items.push({
     label: '$(key) 粘贴浏览器 Cookie',
@@ -53,7 +52,7 @@ async function manageAccountForOj(ctx, oj) {
     return;
   }
   if (pick.action === 'hint') {
-    const again = await vscode.window.showInformationMessage(engine.ojLogin.loginMeta(oj).hint, '查看需要哪些 Cookie', '浏览器登录', '粘贴 Cookie');
+    const again = await vscode.window.showInformationMessage(ctx.ojLogin.loginMeta(oj).hint, '查看需要哪些 Cookie', '浏览器登录', '粘贴 Cookie');
     if (again === '查看需要哪些 Cookie') await ctx.showCookieGuide(oj);
     else if (again === '浏览器登录') await ctx.browserLoginInteractive(oj);
     else if (again === '粘贴 Cookie') await ctx.pasteCookieInteractive(oj);
@@ -69,13 +68,13 @@ async function manageAccountForOj(ctx, oj) {
   }
   if (pick.action === 'clear') {
     if (!active) return;
-    await config.saveAccount(ctx.ext, oj, { id: active.id, username: active.username, cookie: '' });
+    await ctx.saveAccount(oj, { id: active.id, username: active.username, cookie: '' });
     vscode.window.showInformationMessage(`已清除 ${label} 账号「${active.username || active.id}」的 Cookie。`);
     ctx.pushState();
     return;
   }
   if (pick.action === 'clearLegacy') {
-    await config.setSubmitCookie(ctx.ext, oj, '');
+    await ctx.setSubmitCookie(oj, '');
     vscode.window.showInformationMessage(`已清除 ${label} 旧版 Cookie。`);
     return;
   }
@@ -85,9 +84,9 @@ async function manageAccountForOj(ctx, oj) {
       { title: `${label} · 切换账号` },
     );
     if (!chosen) return;
-    await config.setActiveAccountId(ctx.ext, oj, chosen.id);
+    await ctx.setActiveAccountId(oj, chosen.id);
     if (!chosen.description.startsWith('已保存 Cookie')) await ctx.cookieForOj(oj);
-    const now = await config.getActiveAccount(ctx.ext, oj);
+    const now = await ctx.getActiveAccount(oj);
     vscode.window.showInformationMessage(`已将 ${label} 当前账号切换为「${now ? now.username || now.id : chosen.id}」。`);
     ctx.pushState();
     if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch(() => {});
@@ -101,7 +100,7 @@ async function manageAccountForOj(ctx, oj) {
     if (!chosen || !chosen.length) return;
     const ok = await vscode.window.showWarningMessage(`删除 ${label} 的 ${chosen.length} 个本地账号？`, { modal: true, detail: chosen.map((item) => item.label).join('、') }, '删除');
     if (ok !== '删除') return;
-    for (const item of chosen) await config.removeAccount(ctx.ext, oj, item.id);
+    for (const item of chosen) await ctx.removeAccount(oj, item.id);
     vscode.window.showInformationMessage(`已删除 ${chosen.length} 个 ${label} 账号。`);
     ctx.pushState();
     if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch(() => {});
@@ -110,22 +109,24 @@ async function manageAccountForOj(ctx, oj) {
 
 /** 账号与登录管理入口：选择 OJ → 管理该平台的多个本地账号。 */
 async function accountsInteractive(ctx) {
-  const accounts = await config.getAccounts(ctx.ext);
+  const accounts = await ctx.getAccounts();
   const items = [];
+  const icons = siteIcons(ctx.resourceRoot);
   for (const id of ojCore.OJ_ORDER) {
     const list = accounts[id] || [];
-    const active = list.length ? await config.getActiveAccount(ctx.ext, id) : null;
-    const activeCoverage = active && active.cookie ? engine.ojLogin.describeCookieCoverage(id, active.cookie) : null;
+    const active = list.length ? await ctx.getActiveAccount(id) : null;
+    const activeCoverage = active && active.cookie ? ctx.ojLogin.describeCookieCoverage(id, active.cookie) : null;
     const activeNote = activeCoverage
       ? activeCoverage.missing.length
         ? `当前 Cookie 缺少 ${activeCoverage.missing.join('、')}`
         : '当前 Cookie 有效'
       : '当前账号无 Cookie';
     items.push({
+      iconPath: icons.get(id),
       label: `${ojCore.ojLabel(id)}${active ? ` · ${active.username || active.id}` : ''}`,
       description: list.length
         ? `${list.length} 个账号 · ${activeNote}`
-        : engine.ojLogin.supportsPasswordLogin(id)
+        : ctx.ojLogin.supportsPasswordLogin(id)
           ? '未保存账号 · 可用浏览器登录 / 账号密码 / 粘贴 Cookie'
           : '未保存账号 · 用浏览器登录自动获取 Cookie，或粘贴 Cookie',
       oj: id,
@@ -152,10 +153,12 @@ async function setCookiesInteractive(ctx, preselectedOj) {
 async function loginInteractive(ctx, preselectedOj) {
   let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
   if (!oj) {
+    const icons = siteIcons(ctx.resourceRoot);
     const pick = await vscode.window.showQuickPick(
       ojCore.OJ_ORDER.map((id) => ({
+        iconPath: icons.get(id),
         label: ojCore.ojLabel(id),
-        description: engine.ojLogin.supportsPasswordLogin(id) ? '浏览器登录（推荐）/ 账号密码 / 粘贴 Cookie' : '浏览器登录自动获取 Cookie（推荐）/ 粘贴 Cookie',
+        description: ctx.ojLogin.supportsPasswordLogin(id) ? '浏览器登录（推荐）/ 账号密码 / 粘贴 Cookie' : '浏览器登录自动获取 Cookie（推荐）/ 粘贴 Cookie',
         oj: id,
       })),
       { title: 'ATT · 登录 OJ 账号', placeHolder: '选择要登录的平台（保存后可自动用于爬题与提交）' },

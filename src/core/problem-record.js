@@ -1,5 +1,7 @@
 'use strict';
 
+const catalog = require('../platforms/catalog');
+
 const MAX_TESTS = 500;
 
 function validProblems(value) {
@@ -27,33 +29,69 @@ function slugify(text, fallback = 'problem') {
   return (ascii || fallback).slice(0, 40).replace(/-+$/g, '') || fallback;
 }
 
+// 绑定精确输入、期望、来源和参考版本。摘要用于发现过期数据，不能用于认证外部文件。
+function verifiedTest({ input, output, answerSource }, { name, version }) {
+  const text = JSON.stringify([input, output, answerSource, name, version]);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  const binding = (hash >>> 0).toString(16);
+  return { input, output, answerSource, verified: true, reference: { name, version, binding } };
+}
+
+function cleanTest(test) {
+  const input = String(test.input ?? '');
+  const output = String(test.output ?? '');
+  const { answerSource, reference } = test;
+  if (!['ai', 'manual', 'reference'].includes(answerSource)) return { input, output };
+  if (test.verified === true && answerSource !== 'manual' && typeof reference?.name === 'string' &&
+      /^[^/\\\x00-\x1f]{1,255}$/.test(reference.name) && typeof reference.version === 'string' && /^[a-f0-9]{64}$/.test(reference.version)) {
+    const checked = verifiedTest({ input, output, answerSource }, reference);
+    if (checked.reference.binding === reference.binding) return checked;
+  }
+  return { input, output, answerSource, verified: false };
+}
+
 function cleanTests(tests) {
   return (Array.isArray(tests) ? tests : [])
     .filter((test) => test && typeof test === 'object')
-    .map((test) => ({
-      input: String(test.input == null ? '' : test.input),
-      output: String(test.output == null ? '' : test.output),
-    }))
+    .map(cleanTest)
     .slice(0, MAX_TESTS);
 }
 
 // 去掉 undefined 等不可序列化字段，并保证基础字段类型正确。
 function cleanProblem(problem) {
-  const raw = JSON.parse(JSON.stringify(problem || {}));
-  const record = {
-    ...raw,
-    id: Number(raw.id),
-    title: String(raw.title == null ? '' : raw.title).trim() || '未命名题目',
-    difficulty: ['easy', 'medium', 'hard'].includes(raw.difficulty) ? raw.difficulty : 'medium',
-    tags: Array.isArray(raw.tags) ? [...new Set(raw.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [],
-    description: String(raw.description == null ? '' : raw.description),
-    input_format: String(raw.input_format == null ? '' : raw.input_format),
-    output_format: String(raw.output_format == null ? '' : raw.output_format),
-    constraints: String(raw.constraints == null ? '' : raw.constraints),
-    time_limit: Number(raw.time_limit) > 0 ? Math.round(Number(raw.time_limit)) : 2000,
-    memory_limit: Number(raw.memory_limit) > 0 ? Math.round(Number(raw.memory_limit)) : 256,
-    tests: cleanTests(raw.tests),
-  };
+  return normalizeRecord(JSON.parse(JSON.stringify(problem || {})));
+}
+
+// 已经从 JSON 解析的记录由仓储独占；与外部传入的对象共用字段规范化。
+function normalizeRecord(raw) {
+  // 输入是仓储解析结果或 cleanProblem 的私有副本，避免再创建一份万题对象数组。
+  const record = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { ...raw };
+  record.id = Number(raw.id);
+  record.title = String(raw.title == null ? '' : raw.title).trim() || '未命名题目';
+  // 保留站内原分。没有难度的旧记录不能在第一次保存后变成中等题。
+  const level = String(raw.difficulty ?? '').trim().toLowerCase();
+  const score = /^\d+(?:\.\d+)?$/.test(level) ? level : raw.rating;
+  if (score != null && /^\d+(?:\.\d+)?$/.test(String(score).trim()) && Number.isFinite(Number(score))) {
+    record.rating = Number(score);
+  } else delete record.rating;
+  record.difficulty = ['easy', 'medium', 'hard'].includes(level) ? level : '';
+  if (!record.difficulty && record.rating != null) {
+    const site = catalog.detect(raw.source_url || '')?.id || raw.source;
+    if (site === 'codeforces' && record.rating > 0) {
+      record.difficulty = record.rating <= 1200 ? 'easy' : record.rating <= 1900 ? 'medium' : 'hard';
+    } else if (site === 'luogu' && Number.isInteger(record.rating) && record.rating >= 1 && record.rating <= 10) {
+      record.difficulty = record.rating <= 3 ? 'easy' : record.rating <= 5 ? 'medium' : 'hard';
+    }
+  }
+  record.tags = Array.isArray(raw.tags) && raw.tags.length ? [...new Set(raw.tags.map((tag) => String(tag ?? '').trim()).filter(Boolean))] : [];
+  record.description = String(raw.description == null ? '' : raw.description);
+  record.input_format = String(raw.input_format == null ? '' : raw.input_format);
+  record.output_format = String(raw.output_format == null ? '' : raw.output_format);
+  record.constraints = String(raw.constraints == null ? '' : raw.constraints);
+  record.time_limit = Number(raw.time_limit) > 0 ? Math.round(Number(raw.time_limit)) : 2000;
+  record.memory_limit = Number(raw.memory_limit) > 0 ? Math.round(Number(raw.memory_limit)) : 256;
+  record.tests = cleanTests(raw.tests);
   if (raw.source_url) record.source_url = String(raw.source_url).trim();
   if (raw.source) record.source = String(raw.source);
   for (const key of ['listKey', 'listName', 'listKind', 'listUrl', 'listFolder', 'folderId']) {
@@ -80,15 +118,12 @@ function sourceGroupOf(problem) {
   const source = String((problem && problem.source) || '');
   const url = String((problem && problem.source_url) || '');
   if (source === 'companion') return 'Companion';
-  if (source === 'codeforces' || /codeforces\./i.test(url)) return 'Codeforces';
-  if (source === 'atcoder' || /atcoder\.jp/i.test(url)) return 'AtCoder';
-  if (source === 'luogu' || /luogu\./i.test(url)) return '洛谷';
-  if (source === 'nowcoder' || /nowcoder\.com/i.test(url)) return '牛客';
-  if (source === 'vjudge' || /vjudge\.net/i.test(url)) return 'VJudge';
-  if (source === 'qoj' || /qoj\.ac/i.test(url)) return 'QOJ';
-  if (source === 'hdu' || /hdu\.edu\.cn/i.test(url)) return 'HDU';
+  if (source === 'cph') return 'CPH';
+  if (source === 'att-example') return 'ATT 入门';
+  const site = catalog.detect(url) || catalog.byId(source);
+  if (site) return site.meta.label;
   if (source === 'import') return '导入';
   return '其他';
 }
 
-module.exports = { validProblems, cleanProblem, cleanTests, slugify, isPositiveId, MAX_TESTS, sourceGroupOf };
+module.exports = { verifiedTest, validProblems, cleanProblem, normalizeRecord, cleanTests, slugify, isPositiveId, MAX_TESTS, sourceGroupOf };

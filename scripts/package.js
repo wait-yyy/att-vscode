@@ -7,7 +7,7 @@
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const { verifyVsix, defaultVsix } = require('./vsix');
+const { verifyVsix, verifyPackageList, defaultVsix } = require('./vsix');
 
 const root = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -41,6 +41,9 @@ async function main() {
 
   runBuild();
 
+  const files = await vsce.listFiles({ cwd: root, packageManager: vsce.PackageManager.None });
+  verifyPackageList(files);
+  console.log('[package] 打包前已核对 ' + files.length + ' 个文件');
   const started = Date.now();
   await vsce.createVSIX({
     cwd: root,

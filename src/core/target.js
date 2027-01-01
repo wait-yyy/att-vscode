@@ -2,9 +2,16 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const workspaceCore = require('./workspace');
 const judge = require('./judge');
 const { samePath, includesPath } = require('./library');
+
+// 文件可能换题。页面回执和未保存草稿按来源隔离，改名或编辑样例不改变身份。
+function targetKey(prefix, file, { problem, dataPath, sourceKey }) {
+  const identity = JSON.stringify([problem.id, problem.source_url || '', problem.source_url ? dataPath : sourceKey || dataPath]);
+  return prefix + ':' + file + '#' + createHash('sha256').update(identity).digest('hex').slice(0, 24);
+}
 
 // 题库、外部样例、独立文件按原顺序识别。工作目录无需读取独立文件设置。
 function resolveFile(filename, root, cphSettings, standaloneSettings) {
@@ -33,7 +40,7 @@ function resolveFile(filename, root, cphSettings, standaloneSettings) {
     if (!data) return null;
     return {
       kind: 'work',
-      key: `work:${filePath}`,
+      key: targetKey('work', filePath, data),
       workDir,
       problem: data.problem,
       tests: data.tests,
@@ -51,13 +58,14 @@ function resolveFile(filename, root, cphSettings, standaloneSettings) {
   if (standalone) {
     return {
       kind: 'standalone',
-      key: `file:${filePath}`,
+      key: targetKey('file', filePath, standalone),
       workDir: path.dirname(filePath),
       problem: standalone.problem,
       tests: standalone.tests,
       statementMarkdown: standalone.statementMarkdown,
       testsPath: standalone.testsPath,
       dataPath: standalone.dataPath,
+      sourceKey: standalone.sourceKey,
       cphSource: standalone.cphSource,
       filePath,
       language,

@@ -1,12 +1,10 @@
 'use strict';
 
-const vscode = require('vscode');
-const config = require('../config');
 const { samePath } = require('../core/library');
 
 /** 保存源文件后自动运行测试（att.tests.autoRunOnSave 开启时）。 */
-async function handleDocumentSaved(ctx, doc) {
-  if (!config.testsSettings().autoRunOnSave) return;
+async function handleDocumentSaved(ctx, doc, autoRunOnSave) {
+  if (!autoRunOnSave || (doc && ctx.kouhuSave === doc)) return;
   const t = ctx.currentTarget;
   if (!t || !doc || doc.uri.scheme !== 'file') return;
   if (ctx._runBusy) return;
@@ -20,16 +18,30 @@ function handleWorkspaceFoldersChanged(ctx) {
   ctx.library.refresh(true);
 }
 
-async function handleConfigurationChanged(ctx, event) {
+async function handleConfigurationChanged(ctx, event, { notify, hasEditor }) {
   if (event.affectsConfiguration('att.storage.path')) {
-    vscode.window.showInformationMessage('全局数据目录设置已更改。请重载全部 VS Code 窗口后生效，旧题库可用「迁移旧题库到全局目录」复制。');
+    ctx.conversations?.invalidate();
+    ctx.tasks.cancel('chat');
+    ctx.tasks.cancel('kouhu');
+    ctx.stressLibraryChanged = true;
+    ctx.tasks.cancel('calibration');
+    ctx.tasks.cancel('stress');
+    ctx.tasks.cancel('stressAi');
+    ctx.tasks.cancel('stressAnalysis');
+    ctx.stressResult = null;
+    ctx.stressPanel.reset(true);
+    ctx.clearTrainingPreviews();
+    ctx.tasks.cancel('diffDebug');
+    ctx.tasks.cancel('ai');
+    if (ctx.aiState) ctx.pushAi(null);
+    notify('全局数据目录设置已更改。请重载全部 VS Code 窗口后生效，旧题库可用「迁移旧题库到全局目录」复制。');
   }
   if (event.affectsConfiguration('att.companion.enabled')) ctx._receiverOverride = null;
   if (event.affectsConfiguration('att.companion.port') || event.affectsConfiguration('att.companion.enabled')) ctx.configureCompanion();
   if (event.affectsConfiguration('att.editor.codeLens') || event.affectsConfiguration('att.standalone') ||
       event.affectsConfiguration('cph.general.saveLocation')) {
     ctx.lensesChanged.fire();
-    if (vscode.window.activeTextEditor) ctx.syncActive();
+    if (hasEditor) ctx.syncActive();
   }
   if (event.affectsConfiguration('att')) {
     ctx.panel.refreshTheme();
@@ -39,6 +51,7 @@ async function handleConfigurationChanged(ctx, event) {
   }
   if (event.affectsConfiguration('att.problems')) ctx.refreshTree();
   if (event.affectsConfiguration('att.ai') || event.affectsConfiguration('att.statusBar')) await ctx.refreshAiStatus();
+  if (ctx._disposed) return;
   ctx.updateStatusBar();
   ctx.pushState();
 }
@@ -46,22 +59,26 @@ async function handleConfigurationChanged(ctx, event) {
 function dispose(ctx) {
   if (ctx._disposed) return;
   ctx._disposed = true;
-  ctx.tasks.dispose();
-  if (ctx._loginBrowser) {
-    const session = ctx._loginBrowser;
-    ctx._loginBrowser = null;
-    Promise.resolve(session.close()).catch((error) => console.warn('ATT 登录窗口关闭失败', error.name));
+  ctx.conversations?.dispose();
+  ctx.stressResult = null;
+  const session = ctx._loginBrowser;
+  ctx._loginBrowser = null;
+  const failed = error => console.warn('ATT 释放窗口资源失败', error?.name);
+  // 某个页面抛错也不能阻止余下资源关闭。同步释放宿主资源，异步关闭登录窗口。
+  const steps = [
+    () => session?.close(), ctx.panel.dispose, ctx.settingsPanel.dispose, ctx.training.dispose, ctx.stressPanel.dispose,
+    ctx.kouhuPanel.dispose, ctx.testsView.dispose, ctx.treeProvider.dispose,
+    ctx.library.dispose, ctx.companion.stop, ctx.lensesChanged.dispose,
+    ctx.statusBar.dispose, ctx.aiStatusBar.dispose, ctx.output.dispose, ctx.diagnostics.dispose,
+  ];
+  let drained;
+  try { drained = Promise.resolve(ctx.tasks.dispose()).catch(failed); }
+  catch (error) { failed(error); }
+  for (const close of steps) {
+    try { Promise.resolve(close()).catch(failed); }
+    catch (error) { failed(error); }
   }
-  for (const view of [ctx.panel, ctx.settingsPanel, ctx.kouhuPanel, ctx.testsView, ctx.treeProvider]) {
-    view?.dispose?.();
-  }
-  ctx.library.dispose();
-  ctx.companion.stop();
-  ctx.lensesChanged.dispose();
-  ctx.statusBar.dispose();
-  ctx.aiStatusBar.dispose();
-  ctx.output.dispose();
-  ctx.diagnostics.dispose();
+  return drained;
 }
 
 module.exports = {

@@ -9,10 +9,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { listFolderForKey, safeDirName, siteScopeDirName, siteLabelOf } = require('./problem-origin');
+const { listRegistry, listFolderForKey, safeDirName, siteScopeDirName, siteLabelOf } = require('./problem-origin');
 const { readJson, writeJson, checkedLibraryPath, withLibraryLock } = require('../infrastructure/storage/files');
 const { JsonRepository } = require('../infrastructure/storage/json-repository');
-const { validProblems, cleanProblem, cleanTests, slugify, sourceGroupOf, isPositiveId, MAX_TESTS } = require('./problem-record');
+const { validProblems, cleanProblem, normalizeRecord, cleanTests, slugify, sourceGroupOf, isPositiveId, MAX_TESTS } = require('./problem-record');
 const { validProgress, todayKey, computeStreak, recordRun, MAX_RUNS } = require('./progress');
 const { normalizeFolders, descendantIds } = require('./folders');
 const { indexWorkDirs } = require('./work-index');
@@ -51,7 +51,9 @@ class Store {
     }
   }
 
-  refreshIfChanged() {
+  refreshIfChanged({ work = true } = {}) {
+    // 工作目录不在四份 JSON 仓储中。切回窗口或显式刷新时由检索按文件版本复核。
+    if (work) this.workRevision = (this.workRevision || 0) + 1;
     const changed = this.repository.changed();
     for (const file of changed) this.invalidate(file);
     return changed.length > 0;
@@ -60,7 +62,7 @@ class Store {
   transaction(operation) {
     try {
       return this.repository.transaction(() => {
-        this.refreshIfChanged();
+        this.refreshIfChanged({ work: false });
         return operation();
       });
     } catch (error) {
@@ -103,9 +105,11 @@ class Store {
   problems() {
     if (this._problems) return this._problems;
     const list = this._read(this.userFile, [], validProblems);
-    this._problems = (Array.isArray(list) ? list : [])
-      .filter((item) => item && isPositiveId(Number(item.id)))
-      .map((item) => cleanProblem({ ...item, source: item.source || 'user' }));
+    this._problems = list.map(item => {
+      const record = normalizeRecord(item);
+      if (!record.source) record.source = 'user';
+      return record;
+    });
     return this._problems;
   }
 
@@ -148,7 +152,8 @@ class Store {
     if (this.repository.errors.has(this.progressFile)) throw this.repository.errors.get(this.progressFile);
     // 目录可能由用户恢复，四份 JSON 的版本无法代表磁盘目录状态。每批只扫描一次。
     const directories = workDirs || this.indexWorkDirs();
-    return new Set([...directories.keys(), ...Object.keys(progress.problems).map(Number)]);
+    const contestIds = progress.contests.flatMap(contest => contest.problems.map(p => p.id));
+    return new Set([...directories.keys(), ...Object.keys(progress.problems).map(Number), ...contestIds]);
   }
 
   upsertProblem(problem) {
@@ -196,6 +201,7 @@ class Store {
           if (!url || candidate.source_url === url) index = ids.get(id);
         }
         const existing = list[index];
+        if (!existing && incoming.source === 'import' && !incoming.tags) incoming.tags = ['导入'];
         if (existing && fromCrawl) {
           // 一个 URL 可以出现在多份训练题单里。已有工作目录和主归属保持不变。
           if (incoming.listKey && existing.listKey && existing.listKey !== incoming.listKey) {
@@ -264,9 +270,16 @@ class Store {
     return this._lists;
   }
 
+  // 题库树、悬停提示和检索共用同一版键名映射。
+  listRegistry() {
+    const lists = this.lists();
+    if (this._registry?.lists !== lists) this._registry = { lists, map: listRegistry(lists) };
+    return this._registry.map;
+  }
+
   saveLists(list) {
     this._write(this.listsFile, Array.isArray(list) ? list : []);
-    this._lists = Array.isArray(list) ? list : [];
+    this._lists = Array.isArray(list) ? list.slice() : [];
     return this._lists;
   }
 
@@ -551,6 +564,15 @@ class Store {
 
   // ===== 做题记录 =====
 
+  progressSnapshot() {
+    return this.repository.snapshot(this.progressFile);
+  }
+
+  writeProgressSnapshot(expected, text) {
+    this.repository.writeSnapshot(this.progressFile, expected, text);
+    this._progress = null;
+  }
+
   loadProgress() {
     if (this._progress) return this._progress;
     const raw = this._read(this.progressFile, null, validProgress);
@@ -558,6 +580,7 @@ class Store {
       ...(raw?.migrations ? { migrations: raw.migrations } : {}),
       problems: raw && typeof raw.problems === 'object' && raw.problems ? raw.problems : {},
       runs: Array.isArray(raw && raw.runs) ? raw.runs : [],
+      contests: raw?.contests || [],
       activity: raw && typeof raw.activity === 'object' && raw.activity ? raw.activity : {},
     };
     return this._progress;
@@ -565,7 +588,7 @@ class Store {
 
   saveProgress(progress) {
     this._write(this.progressFile, progress);
-    this._progress = progress;
+    this._progress = { ...progress };
   }
 
   /**

@@ -8,6 +8,8 @@ const os = require('node:os');
 const { Store, readJson, writeJson } = require('../src/core/store');
 const { migrateLibrary, libraryRoot, legacyRoot, migrationReport } = require('../src/core/library');
 const workspace = require('../src/core/workspace');
+const { recordRun, todayKey, MAX_RUNS } = require('../src/core/progress');
+const { activityHeatmap } = require('../src/core/activity');
 
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'att-library-'));
@@ -22,6 +24,34 @@ function seed(root, id, title, source_url, code = title) {
   s.recordRun({ problemId: id, title, verdict: 'AC', passed: 1, total: 1 });
   return files;
 }
+
+test('验收 · 目录被另一题占用时重开不会先写模板、题面或样例', t => {
+  const root = temp(t);
+  const files = seed(root, 1, 'Original', 'https://example.org/A');
+  const original = readJson(files.problemPath);
+  for (const patch of [{ id: 2 }, { source_url: 'https://example.org/B' }]) {
+    const other = { ...original, ...patch, tests: [] };
+    assert.throws(() => workspace.scaffoldWorkdir(files.workDir, other, { language: 'python' }), /题目|来源/);
+    assert.equal(fs.existsSync(path.join(files.workDir, 'main.py')), false);
+    assert.deepEqual(readJson(files.problemPath), original);
+    assert.deepEqual(readJson(files.testsPath).tests, original.tests);
+  }
+});
+
+test('验收 · 同 URL 的精简导入不清空已有题面、样例、限制与标签', t => {
+  const store = new Store({ root: temp(t) });
+  const url = 'https://example.org/A';
+  const { importRecords } = require('../src/application/imports');
+  importRecords(store, { url, title: 'A', description: '题面', timeLimit: 3500, tests: [{ input: '1' }], tags: ['dp'] });
+  const original = store.findBySourceUrl(url);
+  importRecords(store, { url, title: 'A2' });
+  const next = store.findBySourceUrl(url);
+  assert.equal(next.title, 'A2');
+  for (const key of ['description', 'tests', 'time_limit', 'tags']) assert.deepEqual(next[key], original[key], key);
+  importRecords(store, { url, name: 'A3', samples: [{ input: '2' }], timeLimitMs: 800 });
+  assert.equal(store.findBySourceUrl(url).tests[0].input, '2');
+  assert.equal(store.findBySourceUrl(url).time_limit, 800);
+});
 
 test('全局目录仅由主目录或绝对路径决定，跨窗口写题和进度不丢失', (t) => {
   const home = temp(t);
@@ -91,6 +121,194 @@ test('合并旧库按 URL 去重，同号异题重新编号，源文件与快照
   assert.equal(new Store({ root: dest }).loadProgress().runs.length, 3);
   assert.throws(() => migrateLibrary(dest, dest), /相同/);
   assert.throws(() => migrateLibrary(path.join(old, 'nested'), old), /包含/);
+});
+
+function progressLibrary(root, id, runs, url = 'https://example.org/shared') {
+  const store = new Store({ root });
+  store.upsertProblem({ id, title: '同名', source_url: url });
+  let progress = store.loadProgress();
+  for (const [at, verdict = 'AC', channel = 'local'] of runs) {
+    progress = recordRun(progress, { problemId: id, verdict, channel }, at).progress;
+  }
+  store.saveProgress(progress);
+  return store;
+}
+
+for (const sourceFirst of [true, false]) {
+  test(`跨年合并按本地首过日去重，${sourceFirst ? '源库' : '目标库'}更早，重试和报告恢复均幂等`, t => {
+    const dir = temp(t);
+    const early = new Date(2024, 11, 31, 23, 59);
+    const late = new Date(2025, 0, 1, 0, 1);
+    const dest = progressLibrary(path.join(dir, 'dest'), 7, [[sourceFirst ? late : early]]);
+    const old = progressLibrary(path.join(dir, 'old'), 42, [[sourceFirst ? early : late, 'AC', 'oj']]);
+    const sourceBefore = fs.readFileSync(old.progressFile);
+    const report = migrateLibrary(dest.root, old.root);
+    assert.deepEqual(report.ids, { 42: 7 });
+    assert.deepEqual([report.added, report.merged], [0, 1]);
+    const file = migrationReport(dest.root, fs.realpathSync(old.root));
+    const key = path.basename(path.dirname(file));
+    const store = new Store({ root: dest.root });
+    const p = store.loadProgress();
+    assert.deepEqual(p.migrations[key], report);
+    assert.deepEqual(readJson(file), report);
+    assert.equal(store.problems().length, 1);
+    assert.equal(p.problems[7].attempts, 2);
+    assert.equal(p.problems[7].solvedAt, early.toISOString());
+    assert.equal(p.problems[7].lastAt, late.toISOString());
+    assert.deepEqual(p.runs.map(r => r.problemId), ['7', '7']);
+    assert.deepEqual(p.runs.map(r => r.channel), sourceFirst ? ['oj', 'local'] : ['local', 'oj']);
+    assert.equal(store.getProgressSummary(early).todaySolved, 1);
+    assert.equal(store.getProgressSummary(late).todaySolved, 0);
+    for (const [date, solved] of [[early, 1], [late, 0]]) {
+      const cal = activityHeatmap(p.activity, date.getFullYear());
+      assert.deepEqual(cal.days.find(d => d.date === todayKey(date)), { date: todayKey(date), runs: 1, solved });
+      assert.deepEqual(cal.months[date.getMonth()], { month: date.getMonth() + 1, runs: 1, solved, activeDays: 1 });
+      assert.deepEqual(cal.totals, { runs: 1, solved, activeDays: 1 });
+    }
+    for (const lostReport of [false, true]) {
+      if (lostReport) fs.unlinkSync(file);
+      assert.deepEqual(migrateLibrary(dest.root, old.root), { ...report, repeated: true });
+      assert.deepEqual(readJson(file), report);
+      assert.deepEqual(new Store({ root: dest.root }).loadProgress(), p);
+    }
+    assert.deepEqual(fs.readFileSync(old.progressFile), sourceBefore);
+  });
+}
+
+test('同一时刻的两次 AC 都保留，同日同名异题独立计首过，后续失败只更新最近状态', t => {
+  const dir = temp(t);
+  const at = new Date(2024, 1, 29, 10);
+  const later = new Date(2024, 1, 29, 11);
+  const dest = progressLibrary(path.join(dir, 'dest'), 1, [[at]]);
+  const old = progressLibrary(path.join(dir, 'old'), 2, [[at], [later, 'WA']]);
+  progressLibrary(old.root, 1, [[at]], 'https://example.org/other');
+  const report = migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.equal(report.ids[2], 1);
+  assert.notEqual(report.ids[1], 1);
+  assert.equal(p.problems[1].attempts, 3);
+  assert.equal(p.problems[1].solved, true);
+  assert.equal(p.problems[1].lastVerdict, 'WA');
+  assert.equal(p.problems[1].lastAt, later.toISOString());
+  assert.deepEqual(p.runs.map(r => r.problemId), ['1', '1', String(report.ids[1]), '1']);
+  assert.deepEqual(p.activity[todayKey(at)], { runs: 4, solved: 2 });
+});
+
+test('首过明细已淘汰或缺失仍按每题时间去重，保留更早汇总和最新 500 条记录', t => {
+  const dir = temp(t);
+  const first = new Date(2019, 3, 1);
+  const other = new Date(2020, 4, 1);
+  const recent = new Date(2025, 5, 1);
+  const dest = progressLibrary(path.join(dir, 'dest'), 7, [[first]]);
+  const prior = dest.loadProgress();
+  prior.runs = [];
+  prior.activity['2018-03-02'] = { runs: 9, solved: 4 };
+  const newest = new Date(+recent + MAX_RUNS);
+  dest.saveProgress(recordRun(prior, { problemId: 7, verdict: 'TLE' }, newest).progress);
+  const failures = Array.from({ length: MAX_RUNS }, (_, i) => [new Date(+recent + i), 'WA']);
+  const old = progressLibrary(path.join(dir, 'old'), 42, [[other], ...failures]);
+  assert.ok(old.loadProgress().runs.every(r => r.verdict === 'WA'));
+  migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.equal(p.problems[7].attempts, MAX_RUNS + 3);
+  assert.equal(p.problems[7].solvedAt, first.toISOString());
+  assert.deepEqual(p.activity, {
+    '2018-03-02': { runs: 9, solved: 4 }, '2019-04-01': { runs: 1, solved: 1 },
+    '2020-05-01': { runs: 1, solved: 0 }, '2025-06-01': { runs: MAX_RUNS + 1, solved: 0 },
+  });
+  assert.equal(p.runs.length, MAX_RUNS);
+  assert.ok(p.runs.every(r => r.problemId === '7'));
+  assert.equal(p.runs[0].at, new Date(+recent + 1).toISOString());
+  assert.equal(p.runs.at(-1).verdict, 'TLE');
+  assert.equal(p.problems[7].lastVerdict, 'TLE');
+});
+
+test('迁移按实际时刻比较带偏移的时间，运行记录与最近状态一致', t => {
+  const dir = temp(t);
+  const early = '2025-01-01T01:00:00+08:00';
+  const late = '2024-12-31T23:00:00Z';
+  const dest = progressLibrary(path.join(dir, 'dest'), 1, [[new Date(late)], [new Date(+new Date(late) + 1), 'WA']]);
+  const old = progressLibrary(path.join(dir, 'old'), 9, [[new Date(early)]]);
+  const source = old.loadProgress();
+  Object.assign(source.problems[9], { solvedAt: early, lastAt: early, lastOpenedAt: early });
+  source.runs[0].at = early;
+  old.saveProgress(source);
+  const target = dest.loadProgress();
+  target.problems[1].lastOpenedAt = late;
+  dest.saveProgress(target);
+  migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.equal(p.problems[1].solvedAt, early);
+  assert.equal(p.problems[1].lastVerdict, 'WA');
+  assert.equal(p.problems[1].lastOpenedAt, late);
+  assert.equal(p.runs[0].at, early);
+  assert.equal(p.activity[todayKey(new Date(early))].solved, 1);
+  assert.equal(Object.values(p.activity).reduce((n, d) => n + d.solved, 0), 1);
+});
+
+test('跨时区迁移沿用首过明细保存的本地自然日，不能扣掉相邻日期的其他首过', t => {
+  const dir = temp(t);
+  const dest = progressLibrary(path.join(dir, 'dest'), 1, [[new Date(2024, 11, 20)]]);
+  const old = progressLibrary(path.join(dir, 'old'), 9, [[new Date(2025, 0, 2, 0, 5)]]);
+  const source = old.loadProgress();
+  // 原机比当前时区慢一小时。相邻日期还有仅保留在日汇总中的历史题。
+  source.runs[0].date = '2025-01-01';
+  source.activity = { '2025-01-01': { runs: 1, solved: 1 }, '2025-01-02': { runs: 3, solved: 1 } };
+  old.saveProgress(source);
+  migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.deepEqual(p.activity['2025-01-01'], { runs: 1, solved: 0 });
+  assert.deepEqual(p.activity['2025-01-02'], { runs: 3, solved: 1 });
+});
+
+test('无明细且时间损坏时保留有效状态，不推测重复日期或改写既有日汇总', t => {
+  const dir = temp(t);
+  const first = new Date(2024, 0, 1);
+  const dest = progressLibrary(path.join(dir, 'dest'), 1, [[first]]);
+  const old = progressLibrary(path.join(dir, 'old'), 9, [[new Date(2024, 1, 1)]]);
+  const source = old.loadProgress();
+  Object.assign(source.problems[9], { solvedAt: '0000', lastAt: 'zzz', lastVerdict: 'WA', lastOpenedAt: 'bad' });
+  source.runs = [];
+  old.saveProgress(source);
+  migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.equal(p.problems[1].solvedAt, first.toISOString());
+  assert.equal(p.problems[1].lastAt, first.toISOString());
+  assert.equal(p.problems[1].lastVerdict, 'AC');
+  assert.equal(p.problems[1].lastOpenedAt, undefined);
+  assert.equal(p.problems[1].attempts, 2);
+  assert.deepEqual(p.activity, { '2024-01-01': { runs: 1, solved: 1 }, '2024-02-01': { runs: 1, solved: 1 } });
+});
+
+test('同日首过数不足时不挪用别题或另一库的计数', t => {
+  const dir = temp(t);
+  const day = new Date(2024, 6, 15);
+  const dest = progressLibrary(path.join(dir, 'dest'), 1, [[day]]);
+  progressLibrary(path.join(dir, 'old'), 1, [[day]]);
+  const old = progressLibrary(path.join(dir, 'old'), 2, [[day]], 'https://example.org/other');
+  const source = old.loadProgress();
+  source.activity[todayKey(day)].solved = 1;
+  old.saveProgress(source);
+  migrateLibrary(dest.root, old.root);
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.deepEqual(p.activity[todayKey(day)], { runs: 3, solved: 2 });
+});
+
+test('旧索引多个题号映射到同题，没有逐次明细仍保留唯一最早首过', t => {
+  const dir = temp(t);
+  const dest = progressLibrary(path.join(dir, 'dest'), 3, [[new Date(2025, 2, 1)]]);
+  const root = path.join(dir, 'old');
+  progressLibrary(root, 5, [[new Date(2025, 0, 1)]]);
+  const old = progressLibrary(root, 7, [[new Date(2025, 1, 1)]], 'https://example.org/other');
+  old.saveProblems(old.problems().map(item => ({ ...item, source_url: dest.getProblem(3).source_url })));
+  for (const store of [dest, old]) store.saveProgress({ ...store.loadProgress(), runs: [] });
+  assert.deepEqual(migrateLibrary(dest.root, root).ids, { 5: 3, 7: 3 });
+  const p = new Store({ root: dest.root }).loadProgress();
+  assert.equal(p.problems[3].attempts, 3);
+  assert.deepEqual(p.runs, []);
+  assert.deepEqual(p.activity, {
+    '2025-01-01': { runs: 1, solved: 1 }, '2025-02-01': { runs: 1, solved: 0 }, '2025-03-01': { runs: 1, solved: 0 },
+  });
 });
 
 test('非法索引保留，修复后可继续使用，兼容 UTF-8 BOM', (t) => {
@@ -391,4 +609,108 @@ test('工作目录重复准备时只读一次每个快照且不重写，损坏�
   fs.writeFileSync(files.problemPath, '{broken');
   assert.throws(() => workspace.scaffoldWorkdir(files.workDir, problem), /保留/);
   assert.equal(read(files.problemPath, 'utf8'), '{broken');
+});
+
+test('三份索引最后写入失败且中间恢复失败时，仍逐字节恢复第一份索引', t => {
+  const root = temp(t);
+  const store = new Store({ root });
+  store.upsertProblem({ id: 1, title: '题目一' });
+  store.ensureList({ key: 'one', name: '原名' });
+  const bytes = fs.readFileSync(store.userFile);
+  const rename = fs.renameSync;
+  let listWrites = 0;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === store.progressFile) throw new Error('fixture commit');
+    if (to === store.listsFile && ++listWrites === 2) throw new Error('fixture undo');
+    return rename(from, to);
+  });
+  assert.throws(() => store.transaction(() => {
+    store.updateProblem(1, { title: '未完成' });
+    store.ensureList({ key: 'one', name: '新名' });
+    store.recordOpened(1);
+  }), error => error instanceof AggregateError && error.errors.length === 2 && error.message.includes('lists.json'));
+  assert.deepEqual(fs.readFileSync(store.userFile), bytes);
+  assert.equal(store.getProblem(1).title, '题目一');
+  assert.equal(store.getList('one').name, '新名');
+  assert.equal(fs.existsSync(path.join(root, '.write.lock')), false);
+});
+
+test('两个真实进程同时编辑同题和写入进度，保留冲突副本与全部尝试', { timeout: 20000 }, async t => {
+  const { fork } = require('node:child_process');
+  const { once } = require('node:events');
+  const root = temp(t);
+  const store = new Store({ root });
+  const { problem } = store.upsertProblem({ id: 1, title: 'Fixture', tests: [{ input: 'base', output: '42' }] });
+  const { sourcePath, testsPath } = workspace.scaffoldWorkdir(store.workDirFor(problem), problem, { writeCphCache: false });
+  const children = ['first', 'second'].map(name => fork(path.join(__dirname, 'fixtures', 'store-writer.js'),
+    [root, sourcePath, name], { windowsHide: true, execArgv: [] }));
+  t.after(() => { for (const child of children) if (child.exitCode === null) child.kill(); });
+  const exits = children.map(child => once(child, 'exit'));
+  const ready = await Promise.all(children.map(child => once(child, 'message')));
+  assert.deepEqual(ready.map(([message]) => message), ['ready', 'ready']);
+  const results = children.map(child => once(child, 'message'));
+  for (const child of children) child.send('go');
+  const outcomes = (await Promise.all(results)).map(([row]) => row);
+  for (const [code] of await Promise.all(exits)) assert.equal(code, 0);
+  assert.equal(outcomes.filter(item => item.saved).length, 1);
+  const conflicts = fs.readdirSync(path.join(root, 'conflicts'));
+  assert.equal(conflicts.length, 1);
+  assert.equal(readJson(testsPath).tests[0].input, outcomes.find(item => item.saved).name);
+  assert.equal(readJson(path.join(root, 'conflicts', conflicts[0])).tests[0].input, outcomes.find(item => !item.saved).name);
+  const progress = new Store({ root }).loadProgress();
+  assert.equal(progress.problems[1].attempts, 16);
+  assert.equal(progress.problems[1].solved, true);
+  for (const name of ['first', 'second']) assert.equal(progress.runs.filter(run => run.language === name).length, 8);
+  assert.equal(fs.existsSync(path.join(root, '.write.lock')), false);
+});
+
+test('工作目录不跨越联接，拒绝编辑器等待期间替换的父级，外部内容保留', async t => {
+  const root = temp(t);
+  const disk = require('../src/infrastructure/storage/work-tree').workTree(root);
+  const source = path.join(root, 'work', 'source');
+  const parent = path.join(root, 'work', 'next');
+  const outside = path.join(root, 'other');
+  fs.mkdirSync(outside);
+  disk.create(source);
+  await assert.rejects(disk.move(source, path.join(parent, 'child'), async () => {
+    fs.rmdirSync(parent);
+    fs.symlinkSync(outside, parent, 'junction');
+    return false;
+  }), /符号链接|联接/);
+  assert.throws(() => disk.prune(parent), /符号链接|联接/);
+  assert.throws(() => disk.create(outside), /路径/);
+  assert.ok(fs.existsSync(source));
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('模板默认路径和指定路径均不覆盖原文件，导入解析失败不回显正文', async t => {
+  const root = temp(t);
+  const { ensureTemplate } = require('../src/application/workdirs');
+  const { readImport } = require('../src/infrastructure/storage/files');
+  const file = ensureTemplate(root, 'python');
+  assert.equal(file, path.join(root, 'templates', 'main.py'));
+  fs.writeFileSync(file, 'fixture-text');
+  assert.equal(ensureTemplate(root, 'python', file), file);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'fixture-text');
+  await assert.rejects(readImport(file), error => !error.message.includes('fixture-text') && /JSON/.test(error.message));
+});
+
+test('整库冷读只解析一次 JSON，保留规范化与外部记录深拷贝', t => {
+  const root = temp(t);
+  const store = new Store({ root });
+  const input = Array.from({ length: 100 }, (_, i) => ({
+    id: String(i + 1), title: '  测试  ', tags: ['a', 'a'], tests: [{ input: 4 }], extra: { notes: ['old'] },
+  }));
+  writeJson(store.userFile, input);
+  const parse = t.mock.method(JSON, 'parse');
+  const row = store.getProblem(1);
+  assert.equal(parse.mock.callCount(), 1);
+  parse.mock.restore();
+  assert.equal(row.title, '测试');
+  assert.equal(row.source, 'user');
+  assert.deepEqual(row.tags, ['a']);
+  assert.deepEqual(row.tests, [{ input: '4', output: '' }]);
+  store.saveProblems(input);
+  input[0].extra.notes.push('outside');
+  assert.deepEqual(store.getProblem(1).extra.notes, ['old']);
 });

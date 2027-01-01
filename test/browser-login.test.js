@@ -207,6 +207,18 @@ test('waitForLogin：风控且页面仍在登录页时不误判成功', async ()
   assert.equal(res.timeout, true);
 });
 
+test('验收 · 登录超时后迟到的拒绝不再执行兜底，兜底异常由调用方接收', async () => {
+  let lateFailure, count = 0;
+  const pending = new Promise((_, reject) => { lateFailure = reject; });
+  assert.equal(await browserLogin.withTimeout(pending, 10, () => ++count), 1);
+  lateFailure(new Error('late'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 1);
+  await assert.rejects(browserLogin.withTimeout(Promise.reject(new Error('fixture')), 100, () => {
+    throw new Error('fallback failed');
+  }), /fallback failed/);
+});
+
 test('withTimeout：按时返回、超时/失败用 fallback 兜底', async () => {
   assert.equal(await browserLogin.withTimeout(Promise.resolve('ok'), 200, 'fallback'), 'ok');
   const started = Date.now();

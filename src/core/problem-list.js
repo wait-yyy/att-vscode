@@ -2,14 +2,14 @@
 
 // 题库侧边栏的分类 / 排序逻辑（纯 Node，不依赖 vscode，可单测）。
 
-const { sourceGroupOf } = require('./store');
-const { originOf, listMemberships, SITE_ORDER, siteLabelOf } = require('./problem-origin');
+const { sourceGroupOf } = require('./problem-record');
+const { listRegistry, originOf, listMemberships, SITE_ORDER, siteLabelOf } = require('./problem-origin');
 
 const GROUP_MODES = ['source', 'list', 'folder', 'origin', 'category', 'status', 'difficulty', 'tag', 'none'];
 const SORT_MODES = ['recent', 'id', 'title', 'difficulty', 'tests'];
 const DIFF_ORDER = { easy: 0, medium: 1, hard: 2 };
 const DIFF_LABELS = { easy: '简单', medium: '中等', hard: '困难' };
-const SOURCE_ORDER = ['Codeforces', '洛谷', 'AtCoder', '牛客', 'QOJ', 'HDU', 'VJudge', 'Companion', '导入', '其他'];
+const SOURCE_ORDER = [...SITE_ORDER.map(siteLabelOf), 'Companion', '导入', '其他'];
 
 const GROUP_OPTIONS = [
   ['origin', '按网站来源分类（网站 › 比赛 / 题单 › 题目，默认）'],
@@ -228,9 +228,10 @@ function buildOriginGroups(sorted, lists, folders) {
     finalizeFolderNodes(roots);
   }
 
+  const registry = listRegistry(lists);
   const sites = new Map();
   for (const problem of freeProblems) {
-    const origin = originOf(problem, lists);
+    const origin = originOf(problem, registry);
     const siteId = origin.site || 'other';
     if (!sites.has(siteId)) {
       sites.set(siteId, {
@@ -294,13 +295,10 @@ function buildOriginGroups(sorted, lists, folders) {
 
 /** 题单分组：主题单（爬取来源）+ 额外保存的题单，一道题可同时出现在多个题单里。 */
 function buildListGroups(sorted, lists) {
-  const registry = new Map();
-  for (const item of Array.isArray(lists) ? lists : []) {
-    if (item && item.key) registry.set(item.key, item);
-  }
+  const registry = listRegistry(lists);
   const groups = new Map();
   for (const problem of sorted) {
-    let memberships = listMemberships(problem, lists);
+    let memberships = listMemberships(problem, registry);
     if (!memberships.length) memberships = [{ key: '__unfiled__', name: '未归类', folder: '' }];
     for (const member of memberships) {
       if (!groups.has(member.key)) {

@@ -45,6 +45,12 @@ ATT 只检查当前扩展宿主可见的 `DivyanshuAgrawal.competitive-programmi
 
 cph-submit 轮询 `http://localhost:27121/getSubmit`，通过 `cph-submit: true` 请求头取一次代码。该请求头用于协议识别，本机程序和其他浏览器扩展也可能发出同类请求。请在可信环境使用。ATT 接收器只绑定 IPv4 回环地址，允许浏览器扩展来源与无 Origin 的本地工具，普通页面携带网页 Origin 请求会被拒绝。
 
+## 如何复验双扩展共存
+
+按[验证清单](VERIFICATION.md)将 `CPH_DIR` 指向可信的已构建上游扩展目录。源码宿主、解包宿主和隔离安装宿主均可使用同一目录。确认输出中有独立的 `cph` 窗口、两扩展版本及共存检查结果。没有设置该目录时，只覆盖 ATT 单独运行的场景。
+
+联测使用合成的源码和两份 `.prob`。只读样本用于导入，退出后核对内容、文件标识和修改时间。另一份由夹具改动并恢复，观察 CodeLens 从 1 组到 2 组再回到 1 组。ATT 让出默认端口后，只向自定义回环端口发送测试题。浏览器插件收题、真实 OJ 提交和登录不在这项检查内。
+
 ## 常见冲突
 
 | 现象 | 检查与处理 |
@@ -72,7 +78,7 @@ cph-submit 轮询 `http://localhost:27121/getSubmit`，通过 `cph-submit: true`
 | 仅编译（Compile） | ✅ 面板「仅编译」、CodeLens | `src/controllers/judgeActions.js#compileCheck`、`src/core/judge.js#compileOnly` |
 | 编译错误定位（问题面板 + 波浪线） | ✅ GCC/G++、javac、Python Traceback 解析为行/列诊断 | `src/core/diagnostics.js`、`src/controllers/judgeActions.js#applyDiagnostics` |
 | 结果显示 | AC / WA / TLE / RE / CE / OLE、耗时、实际输出与标准错误 | `media/tests-view.js` |
-| 输出对比规则 | ✅ 按行去行尾空白、去首尾空行（与 CPH `strip_output` 一致的宽松行级比较） | `src/core/statement.js#normalizeOutput` |
+| 输出对比规则 | ✅ 默认统一换行，去行尾空格、Tab 和首尾空行，保留行内空白与内部空行 | `src/core/output-comparison.js#compareOutputs`，旧 `statement.normalizeOutput` 继续可用 |
 | 资源限制 | 全平台墙钟超时和输出截断，支持时使用系统内存限制，Java 使用堆上限 | `src/engine/services/evaluator.js` |
 | 多语言支持（C++/C/Python/Java） | ✅ 自动识别语言，也可用 `att.template.language` 指定新题语言 | `src/core/judge.js#detectLanguage`、`src/engine/services/evaluator.js` |
 | 编译参数 / 标准设置 | ✅ `-O2 -DONLINE_JUDGE` 起，可调 C++/C 标准、栈大小、追加参数 | `src/core/judge.js#buildCompileOptions`、`package.json` 配置 |

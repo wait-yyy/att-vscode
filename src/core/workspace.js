@@ -64,10 +64,16 @@ function writeFileIfChanged(file, content) {
   return true;
 }
 
+// 同一进程中的源码准备、用例编辑和题面刷新共用写入点。仅在落盘后通知检索复核。
+let workRevision = 0;
 function writeJson(file, value, snapshot) {
   const rendered = JSON.stringify(value, null, 2) + '\n';
-  if (!snapshot) return writeFileIfChanged(file, rendered);
-  if (snapshot.text !== rendered) replaceFile(file, rendered);
+  if (snapshot) {
+    if (snapshot.text === rendered) return false;
+    replaceFile(file, rendered);
+  } else if (!writeFileIfChanged(file, rendered)) return false;
+  if (['tests.json', 'problem.json'].includes(path.basename(file))) workRevision++;
+  return true;
 }
 
 // 更新工作目录时必须区分文件不存在与文件损坏。保留已读文本供写前比较。
@@ -134,6 +140,7 @@ function scaffoldWorkdir(workDir, problem, options = {}) {
   const statementPath = path.join(workDir, 'statement.md');
 
   fs.mkdirSync(workDir, { recursive: true });
+  const snapshots = workSnapshots(workDir, problem);
 
   let createdSource = false;
   if (!fs.existsSync(sourcePath)) {
@@ -144,7 +151,7 @@ function scaffoldWorkdir(workDir, problem, options = {}) {
 
   const createdTests = !fs.existsSync(testsPath);
   // 先比较旧题面快照再刷新。否则重开会让 .prob 与用户编辑过的 tests.json 脱节。
-  updateWorkdir(workDir, problem, options);
+  updateWorkdir(workDir, problem, options, snapshots);
 
   return {
     workDir,
@@ -185,21 +192,42 @@ function readWorkdir(workDir) {
   };
 }
 
-function saveWorkdirTests(workDir, tests) {
+// previous 仅由锁内已核对的追加调用提供，不接收页面回传的原文件。
+function testsRecord(list, previous) {
+  if (!previous) return { tests: list };
+  const count = previous.tests.length;
+  if (JSON.stringify(cleanTests(previous.tests)) !== JSON.stringify(list.slice(0, count))) {
+    throw new Error('追加不能修改已有测试');
+  }
+  return { ...previous, tests: [...previous.tests, ...list.slice(count)] };
+}
+
+function saveWorkdirTests(workDir, tests, previous) {
   const list = cleanTests(tests);
-  writeJson(path.join(workDir, 'tests.json'), { tests: list });
+  writeJson(path.join(workDir, 'tests.json'), testsRecord(list, previous));
   return list;
 }
 
-/** 题目元数据更新后刷新工作目录（problem.json / statement.md；可选同步 tests.json 与 .cph 缓存）。 */
-function updateWorkdir(workDir, problem, options = {}) {
-  if (!fs.existsSync(workDir)) return false;
+// 目录名只能用于定位。重开、刷新和迁移都要核对磁盘上的原题，写模板前也要检查。
+function workSnapshots(workDir, expected) {
   const problemPath = path.join(workDir, 'problem.json');
   const testsPath = path.join(workDir, 'tests.json');
   checkedLibraryPath(workDir, problemPath);
   checkedLibraryPath(workDir, testsPath);
   const problemSnapshot = readSnapshot(problemPath, value => value && typeof value === 'object' && !Array.isArray(value));
+  const saved = problemSnapshot.value;
+  if (saved && (Number(saved.id) !== Number(expected.id) || (saved.source_url || '') !== (expected.source_url || ''))) {
+    throw new Error('工作目录中的题目编号或来源不同，已保留原文件，请检查 ' + workDir);
+  }
   const testsSnapshot = readSnapshot(testsPath, value => Array.isArray(value?.tests));
+  return { problemPath, testsPath, problemSnapshot, testsSnapshot };
+}
+
+/** 题目元数据更新后刷新工作目录（problem.json / statement.md；可选同步 tests.json 与 .cph 缓存）。 */
+function updateWorkdir(workDir, problem, options = {}, snapshots) {
+  if (!fs.existsSync(workDir)) return false;
+  const { problemPath, testsPath, problemSnapshot, testsSnapshot } =
+    snapshots || workSnapshots(workDir, options.migrationSource || problem);
   const previous = problemSnapshot.value;
   const record = testsSnapshot.value;
   const hasTests = !!record;
@@ -228,22 +256,30 @@ function testsRevision(tests) {
   return crypto.createHash('sha256').update(JSON.stringify(cleanTests(tests))).digest('hex').slice(0, 24);
 }
 
-function standaloneTestsPath(filePath, root) {
+function standaloneTestsPath(filePath, root, sourceKey) {
   if (root) {
     const absolute = path.resolve(filePath);
     const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-    const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 24);
+    const hash = crypto.createHash('sha256').update(sourceKey ? JSON.stringify([key, sourceKey]) : key).digest('hex').slice(0, 24);
     return path.join(root, 'standalone', `${path.basename(filePath).slice(0, 64)}-${hash}.json`);
   }
   const parsed = path.parse(filePath);
   return path.join(parsed.dir, `${parsed.name}.att-tests.json`);
 }
 
-function standaloneRecord(filePath, root) {
-  const testsPath = standaloneTestsPath(filePath, root);
+function standaloneRecord(filePath, root, sourceKey = 'plain') {
+  let testsPath = standaloneTestsPath(filePath, root);
   // 原先放在源码旁的覆盖文件仅读取，首次保存后以全局副本为准。
   const legacy = standaloneTestsPath(filePath);
-  const record = readJsonFile(fs.existsSync(testsPath) ? testsPath : legacy);
+  let record = readJsonFile(fs.existsSync(testsPath) ? testsPath : legacy);
+  // 旧版没有来源标记，仍按路径读取。首次保存后绑定来源，换题另存，切回来可继续使用。
+  if (root && (!record || (record.sourceKey && record.sourceKey !== sourceKey))) {
+    const scoped = standaloneTestsPath(filePath, root, sourceKey);
+    if (record || fs.existsSync(scoped)) {
+      testsPath = scoped;
+      record = readJsonFile(testsPath);
+    }
+  }
   return { record, testsPath };
 }
 
@@ -303,7 +339,6 @@ function readStandalone(filePath, { cacheDir, root } = {}) {
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
   const stem = base.replace(/\.[^.]+$/, '');
-  const { testsPath: testsOverridePath, record: override } = standaloneRecord(filePath, root);
   const jsonPath = path.join(dir, `${stem}.json`);
   const mdPath = path.join(dir, `${stem}.md`);
 
@@ -315,6 +350,10 @@ function readStandalone(filePath, { cacheDir, root } = {}) {
   if (!primary) return null;
 
   const parsed = problemFromAdhocJson(primary.data, stem);
+  const dataPath = process.platform === 'win32' ? primary.file.toLowerCase() : primary.file;
+  const identity = JSON.stringify([dataPath, parsed.source_url || [parsed.group, parsed.title]]);
+  const sourceKey = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 24);
+  const { testsPath: testsOverridePath, record: override } = standaloneRecord(filePath, root, sourceKey);
   const hasOverride = Array.isArray(override?.tests);
   const tests = cleanTests(hasOverride ? override.tests : parsed.tests);
 
@@ -347,18 +386,22 @@ function readStandalone(filePath, { cacheDir, root } = {}) {
     testsPath: testsOverridePath,
     statementMarkdown,
     dataPath: primary.file,
+    sourceKey,
     cphSource: primary !== localJson ? (hasOverride ? 'override' : 'linked') : '',
   };
 }
 
-function saveStandaloneTests(filePath, tests, root) {
-  const overridePath = standaloneTestsPath(filePath, root);
+function saveStandaloneTests(filePath, tests, root, sourceKey, previous) {
+  const overridePath = sourceKey ? standaloneRecord(filePath, root, sourceKey).testsPath : standaloneTestsPath(filePath, root);
+  if (root) checkedLibraryPath(root, overridePath);
   const list = cleanTests(tests);
-  writeJson(overridePath, root ? { filePath: path.resolve(filePath), tests: list } : { tests: list });
+  const record = testsRecord(list, previous);
+  writeJson(overridePath, root ? { ...record, filePath: path.resolve(filePath), sourceKey } : record);
   return { testsPath: overridePath, tests: list };
 }
 
 module.exports = {
+  workRevision: () => workRevision,
   SOURCE_FILE_BY_LANGUAGE,
   DEFAULT_TEMPLATES,
   md5,

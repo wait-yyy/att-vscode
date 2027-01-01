@@ -8,6 +8,7 @@
 | --- | --- |
 | `extension.js`、`commands.js` | 激活、注册命令和 CodeLens、订阅编辑器事件。`registerCommands(ctx)` 把注册结果放进扩展订阅。分屏操作优先使用命令的 URI |
 | `context.js` | 组合窗口资源，显式转发原型方法。`currentTarget` 的 setter 管理目标代次和最近目标。保留方法替换能力，不在模块加载时创建全局窗口 |
+| `controller-ports.js`、`application/view-ports.js` | 前者为命令、交互、迁移和窗口事件提供按方法授权的接口，后者为四个页面与题库树提供读模型和动作。变更时同时检查对应接口及装配测试 |
 | `application/state.js`、`application/lifecycle.js` | `initState` 初始化状态。处理保存、工作区与配置变动。`dispose` 可重复调用，先使任务失效，再释放浏览器会话、视图、库监听、接收器、状态栏和诊断 |
 | `application/tasks.js`、`infrastructure/operation.js` | 每窗口一个 `TaskScope`。`run` 分配取消信号，`capture` 返回有效性检查函数，`defer` 管理延时操作。`withSignal` 和 `taskSignal` 通过 Node 异步上下文传递信号 |
 | `config.js`、`settings-schema.js` | 查询设置、模板和数据根目录，访问 VS Code 安全存储。设置页字段及输入校验由 `SETTINGS_SCHEMA`、`validateSettingsPayload` 管理 |
@@ -15,7 +16,7 @@
 
 ## 控制器
 
-`controllers/` 下的函数以 `ctx` 为第一个参数。现有命令调用 `Context`，控制器需要可替换的协作者时也通过 `ctx` 调用，避免控制器反向导入 `context.js`。
+`controllers/` 下的函数以 `ctx` 为第一个参数。该参数是当前控制器专用的冻结接口。嵌套的服务也按方法声明。使用 `Context` 入口转发协作调用，避免控制器之间反向引用。
 
 | 场景 | 文件 | 要维护的行为 |
 | --- | --- | --- |
@@ -27,6 +28,16 @@
 | 收题和抓取 | `companion.js`、`crawl.js` | 配置接收器、入库、交付待提交代码。解析抓取输入，导入、翻译、刷新题面和后台补全 |
 | 身份与提交 | `accounts.js`、`login.js`、`browserLogin.js`、`submit.js` | 账号选择、验证、交互式登录、自动提交、状态更新和浏览器提交。`cphSubmit` 在 `companion.js` |
 | 辅助功能 | `ai.js`、`kouhu.js`、`settings.js` | 当前题目的 AI 动作、翻译、口胡生成，设置保存与重置、模板管理 |
+
+## 应用操作
+
+| 入口 | 写入责任 |
+| --- | --- |
+| `application/imports.js`、`crawl.js` | Companion 和 JSON 导入、抓取归档。`saveCrawl` 同批保存题单和题目，`mergeStatement` 按字段保留并发编辑 |
+| `application/problem-edits.js`、`organization.js` | `changeCollection` 合并手动建单与归档。`changeProblem`、`changeFolder`、`renameList` 复用移动前后校验。删除用 `deletionPlan` 核对待处理的成员 |
+| `application/workdirs.js`、`library.js` | 准备目录、更新快照和模板。识别旧库、逐库迁移、汇总结果。迁移底层由 `core/library.js` 完成 |
+| `application/test-cases.js`、`results.js`、`translation.js` | 检查原题与用例版本、写冲突副本、登记成绩、合并未被其他窗口编辑的译文字段 |
+| `infrastructure/storage/work-tree.js`、`library-watch.js`、`kouhu-history.js` | 限制移动和空目录清理范围，合并索引变化通知，管理跨窗口口胡历史 |
 
 ## 核心与持久化
 

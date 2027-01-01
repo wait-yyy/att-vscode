@@ -4,6 +4,7 @@
 
 const { normalizeMarkdown } = require('../engine/utils/rich-text-source');
 const { reformatNowcoderSections } = require('../engine/utils/nowcoder-format');
+const { normalizeOutput } = require('./output-comparison');
 
 const DIFFICULTY_LABELS = {
   easy: '简单',
@@ -36,18 +37,6 @@ function codeFence(text) {
   const fence = '`'.repeat(longest + 1);
   const suffix = body.endsWith('\n') ? '' : '\n';
   return `${fence}\n${body}${suffix}${fence}`;
-}
-
-// 输出对比：忽略行尾空白与首尾空行（与 cph-add-tool 的 Get-NormalizedText 口径一致，不做浮点容差）。
-function normalizeOutput(text) {
-  const lines = String(text == null ? '' : text)
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+$/, ''));
-  let first = 0, end = lines.length;
-  while (first < end && !lines[first]) first++;
-  while (end > first && !lines[end - 1]) end--;
-  return lines.slice(first, end).join('\n');
 }
 
 function truncate(text, max = 4000) {

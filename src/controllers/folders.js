@@ -3,34 +3,7 @@
 const { descendantIds } = require('../core/folders');
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const problemOrigin = require('../core/problem-origin');
-
-function dirHasEntries(dir) {
-  try {
-    return fs.readdirSync(dir).length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** 自底向上删除空目录（含空子目录）；只要目录里有任何文件就保留，不碰用户代码。 */
-function removeEmptyDirTree(dir) {
-  let entries = [];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) removeEmptyDirTree(path.join(dir, entry.name));
-  }
-  try {
-    if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-  } catch {
-    /* 忽略：目录可能已不存在或无权限 */
-  }
-}
 
 /** 某个父文件夹下（或某个网站来源 / 顶层下）、使用指定名称时对应的磁盘目录（不保证存在）。 */
 function folderDiskDirFor(ctx, parentId, name, scope = '') {
@@ -100,12 +73,12 @@ async function createFolderInteractive(ctx, arg, options = {}) {
       const base = ctx.store.validateFolderName(value, { parentId, scope });
       if (base) return base;
       const diskDir = ctx.folderDiskDirFor(parentId, value, scope);
-      if (fs.existsSync(diskDir) && dirHasEntries(diskDir)) return '.att/work 下已存在同名非空文件夹';
+      if (ctx.disk.occupied(diskDir)) return '.att/work 下已存在同名非空文件夹';
       return '';
     },
     ignoreFocusOut: true,
   });
-  if (name === undefined) return null;
+  if (name === undefined || ctx._disposed) return null;
   const clean = name.trim();
   const error = ctx.store.validateFolderName(clean, { parentId, scope });
   if (error) {
@@ -113,25 +86,18 @@ async function createFolderInteractive(ctx, arg, options = {}) {
     return null;
   }
   const diskDir = ctx.folderDiskDirFor(parentId, clean, scope);
-  if (fs.existsSync(diskDir) && dirHasEntries(diskDir)) {
+  if (ctx.disk.occupied(diskDir)) {
     vscode.window.showErrorMessage(`.att/work 下已存在非空文件夹「${path.relative(ctx.store.workRoot, diskDir)}」，请换一个名称。`);
     return null;
   }
   let created;
   try {
-    created = ctx.store.createFolder(clean, parentId, scope);
+    created = ctx.createFolder({ name: clean, parentId, scope, dir: diskDir });
   } catch (err) {
     vscode.window.showErrorMessage(err.message || String(err));
     return null;
   }
-  const dir = ctx.store.folderDiskDir(created.id);
-  if (dir) {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-    } catch (err) {
-      ctx.log(`创建文件夹目录失败（${dir}）：${err && err.message ? err.message : err}`);
-    }
-  }
+  const dir = diskDir;
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.setStatusBarMessage(`$(new-folder) 已新建文件夹「${ctx.store.folderLabel(created.id)}」`, 3000);
@@ -158,7 +124,7 @@ async function renameFolder(ctx, arg) {
       if (base) return base;
       if (String(value || '').trim() === folder.name) return '';
       const diskDir = ctx.folderDiskDirFor(folder.parentId, value, folder.scope);
-      if (diskDir && path.resolve(diskDir) !== path.resolve(oldDir) && fs.existsSync(diskDir) && dirHasEntries(diskDir)) {
+      if (diskDir && path.resolve(diskDir) !== path.resolve(oldDir) && ctx.disk.occupied(diskDir)) {
         return '.att/work 下已存在同名非空文件夹';
       }
       return '';
@@ -176,35 +142,16 @@ async function renameFolder(ctx, arg) {
 
   const newDir = ctx.folderDiskDirFor(folder.parentId, clean, folder.scope);
   const diskChanged = path.resolve(oldDir) !== path.resolve(newDir);
-  if (diskChanged && fs.existsSync(newDir)) {
-    if (dirHasEntries(newDir)) {
-      vscode.window.showErrorMessage(`.att/work 下已存在非空文件夹，无法重命名：${path.relative(ctx.store.workRoot, newDir)}`);
-      return;
-    }
-    try {
-      fs.rmdirSync(newDir);
-    } catch {
-      /* 忽略 */
-    }
-  }
+  if (ctx._disposed) return;
   try {
-    ctx.store.renameFolder(folder.id, clean);
-  } catch (err) {
-    vscode.window.showErrorMessage(err.message || String(err));
-    return;
-  }
-  if (diskChanged && fs.existsSync(oldDir)) {
-    try {
-      await ctx.movePathOnDisk(oldDir, newDir);
-    } catch (err) {
-      try {
-        ctx.store.renameFolder(folder.id, folder.name);
-      } catch (restore) {
-        ctx.log('文件夹回滚失败，请核对索引和目录：' + restore.message);
-      }
-      vscode.window.showErrorMessage('重命名文件夹目录失败：' + (err && err.message ? err.message : err));
-      return;
+    if (diskChanged && ctx.disk.exists(newDir)) {
+      if (ctx.disk.occupied(newDir)) throw new Error('目标目录非空，无法重命名。');
+      ctx.disk.prune(newDir);
     }
+    await ctx.changeFolder(folder, oldDir, newDir, { name: clean });
+  } catch (err) {
+    vscode.window.showErrorMessage('重命名文件夹失败：' + err.message);
+    return;
   }
   ctx.refreshFolderWorkdirCaches(ctx.folderAndDescendantIds(folder.id));
   ctx.refreshTree();
@@ -223,21 +170,27 @@ async function deleteFolder(ctx, arg) {
     return;
   }
   const label = ctx.store.folderLabel(folder.id);
-  const allIds = ctx.folderAndDescendantIds(folder.id);
-  const problemCount = ctx.store.problems().filter((problem) => problem.folderId && allIds.includes(problem.folderId)).length;
-  const diskDir = ctx.store.folderDiskDir(folder.id);
+  const plan = ctx.deletionPlan(folder.id);
+  const { dir: diskDir, count: problemCount } = plan;
   const pick = await vscode.window.showWarningMessage(
     `删除文件夹「${label}」？`,
     {
       modal: true,
-      detail: `将移除该文件夹及其中 ${allIds.length - 1} 个子文件夹的整理结构${problemCount ? `，${problemCount} 道题回到「未归档」` : ''}；.att/work 下的代码文件不会删除${diskDir ? '（空目录会一并清理）' : ''}。`,
+      detail: `将移除该文件夹及其中 ${plan.children} 个子文件夹的整理结构${problemCount ? `，${problemCount} 道题回到「未归档」` : ''}；.att/work 下的代码文件不会删除${diskDir ? '（空目录会一并清理）' : ''}。`,
     },
     '删除',
   );
-  if (pick !== '删除') return;
-  const result = ctx.store.removeFolder(folder.id);
+  if (pick !== '删除' || ctx._disposed) return;
+  let result;
+  try {
+    result = ctx.confirmDeletion(plan);
+  } catch (error) {
+    vscode.window.showWarningMessage(error.message);
+    return;
+  }
   if (!result) return;
-  if (diskDir) removeEmptyDirTree(diskDir);
+  try { if (diskDir) ctx.disk.prune(diskDir); }
+  catch (error) { ctx.log('已移除文件夹，空目录未清理：' + error.message); }
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.setStatusBarMessage(`$(trash) 已删除文件夹「${label}」${result.cleared ? `（${result.cleared} 道题回到未归档）` : ''}`, 3000);
@@ -254,7 +207,7 @@ async function openFolderDisk(ctx, arg) {
   }
   const dir = ctx.store.folderDiskDir(folder.id);
   if (!dir) return;
-  fs.mkdirSync(dir, { recursive: true });
+  ctx.disk.create(dir);
   await vscode.env.openExternal(vscode.Uri.file(dir));
 }
 

@@ -36,7 +36,22 @@ function token(ref) {
   return ref.pid;
 }
 
+function describeList(plan) {
+  const vol = String(plan.vol || '').trim();
+  return vol ? { key: 'hdu:vol:' + vol, kind: 'volume', name: 'HDU 题单 Vol.' + vol,
+    url: 'https://acm.hdu.edu.cn/listproblem.php?vol=' + vol } : null;
+}
+
+function origin(url) {
+  const vol = /[?&]vol=(\d+)/i.exec(url)?.[1];
+  if (vol) return { plan: { target: 'hdu-volume', vol }, contestId: vol };
+  const ref = parse(url);
+  return ref ? { pid: ref.pid } : {};
+}
+
 module.exports = {
+  describeList, origin,
+  submitUsernameSetting: 'hduUsername',
   id: 'hdu', meta, languages, parse, single, input, submitPage, token,
   matches: url => /hdu\.edu\.cn/i.test(url),
   singleTarget: 'hdu-single',

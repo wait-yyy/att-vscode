@@ -14,6 +14,9 @@ const byId = new Map();
 const byTarget = new Map();
 for (const site of sites) {
   if (byId.has(site.id)) throw new Error('平台重复注册 ' + site.id);
+  if (typeof site.origin !== 'function' || (site.lists.length && typeof site.describeList !== 'function')) {
+    throw new Error('缺少平台分组规则 ' + site.id);
+  }
   byId.set(site.id, site);
   for (const target of [site.singleTarget, ...site.lists]) {
     if (byTarget.has(target)) throw new Error('抓取入口重复注册 ' + target);

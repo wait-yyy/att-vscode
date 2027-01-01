@@ -24,13 +24,13 @@ function compare() {
   }
   const median = values => values.sort((a, b) => a - b)[Math.floor(rounds / 2)];
   console.log('Node', process.version, process.platform, os.arch(), os.cpus()[0].model, rounds, '轮');
-  console.log('|项目|耗时 ms|堆增量 MiB|读 / 写|元数据 / 列目录|');
+  console.log('|项目|耗时 ms|堆增量 MiB|回收后 MiB|读 / 写|元数据 / 列目录|');
   console.log('|---|---:|---:|---:|---:|');
   for (const name of Object.keys(samples[0][0])) {
     const values = key => samples.map(group => median(group.map(run => run[name][key])));
     const pair = key => values(key).join(' → ');
     const counts = (a, b) => values(a).map((n, i) => n + '/' + values(b)[i]).join(' → ');
-    console.log('|', name, '|', pair('ms'), '|', pair('heap'), '|', counts('reads', 'writes'), '|', counts('meta', 'dirs'), '|');
+    console.log('|', name, '|', pair('ms'), '|', pair('heap'), '|', pair('retained'), '|', counts('reads', 'writes'), '|', counts('meta', 'dirs'), '|');
   }
 }
 
@@ -42,16 +42,22 @@ function host(root, dir) {
     onDidDispose(fn) { close = fn; },
   });
   const vscode = {
+    MarkdownString: class {
+      value = '';
+      appendMarkdown(text) { this.value += text; }
+      appendText(text) { this.value += text; }
+    },
     Uri: { joinPath: path.join }, window: { createWebviewPanel: panel },
     workspace: { getConfiguration: () => ({ get: (_, fallback) => fallback }) },
   };
-  let AttPanel, Context;
+  let AttPanel, Context, ProblemTreeProvider;
   try {
     Module._load = function (id, ...args) {
       return id === 'vscode' ? vscode : original.call(this, id, ...args);
     };
     ({ AttPanel } = require(path.join(root, 'src/panel')));
     ({ Context } = require(path.join(root, 'src/context')));
+    ({ ProblemTreeProvider } = require(path.join(root, 'src/tree')));
   } finally { Module._load = original; }
   const ui = new AttPanel({ extensionUri: root, panelLayout: () => 'right' });
   const ctx = Object.assign(Object.create(Context.prototype), { storageRoot: dir, _recentTargets: new Map() });
@@ -69,7 +75,15 @@ function host(root, dir) {
       assert.equal(ctx.currentTarget.problem.id, 1 + i % files.length);
     }
   }
-  return { cycle, switchTargets };
+  function tooltips(problems, lists) {
+    const tree = Object.create(ProblemTreeProvider.prototype);
+    tree.ctx = { store: { lists: () => lists, folderIdOf: () => '' } };
+    for (const problem of problems) {
+      const tooltip = tree.tooltipFor(problem, false);
+      assert.ok(tooltip.value.includes(problem.title));
+    }
+  }
+  return { cycle, switchTargets, tooltips };
 }
 
 function sidebar(root) {
@@ -98,7 +112,7 @@ function sidebar(root) {
 function run(root, dir) {
   const { Store } = require(path.join(root, 'src/core/store'));
   const workspace = require(path.join(root, 'src/core/workspace'));
-  const { cycle, switchTargets } = host(root, path.join(dir, '100'));
+  const { cycle, switchTargets, tooltips } = host(root, path.join(dir, '100'));
   const render = sidebar(root);
   const results = {};
   let count;
@@ -121,6 +135,8 @@ function run(root, dir) {
     const elapsed = performance.now() - start;
     results[name] = { ...count, ms: +elapsed.toFixed(2), heap: +((process.memoryUsage().heapUsed - heap) / 1048576).toFixed(2) };
     count = null;
+    global.gc();
+    results[name].retained = +((process.memoryUsage().heapUsed - heap) / 1048576).toFixed(2);
   }
   for (const n of [100, 1000, 10000]) {
     const options = { root: path.join(dir, String(n)) };
@@ -138,6 +154,18 @@ function run(root, dir) {
         assert.equal(reader.getProblem(row.id), reader.findBySourceUrl(row.source_url));
       }
     });
+    if (n === 10000) {
+      const { buildProblemTree } = require(path.join(root, 'src/core/problem-list'));
+      const lists = Array.from({ length: 500 }, (_, i) => ({ key: 'set-' + i, name: 'Set ' + i }));
+      const problems = rows.map((row, i) => ({ ...row, listKey: lists[i % lists.length].key }));
+      measure('10000 树提示', () => tooltips(problems, lists));
+      for (const groupBy of ['origin', 'list']) {
+        measure(n + ' 分组 ' + groupBy, () => {
+          const groups = buildProblemTree(problems, { groupBy, lists });
+          assert.ok(groups.length);
+        });
+      }
+    }
     reader.loadProgress();
     measure(n + ' 两窗口', () => {
       for (let i = 1; i <= 10; i++) {

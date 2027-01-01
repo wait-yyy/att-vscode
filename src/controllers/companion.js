@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const config = require('../config');
-const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
 const judge = require('../core/judge');
 const { DEFAULT_PORT } = require('../companion-server');
@@ -69,7 +68,7 @@ async function showCompanionStatus(ctx) {
   const actions = ['打开设置', '打开日志'];
   if (ctx.companion.running) actions.unshift('复制地址', '停用');
   else if (!ctx.receiverBlockReason()) actions.unshift(ctx.companion.starting ? '停用' : '启用');
-  if (ctx.companion.pendingSubmit) actions.unshift('取消待提交');
+  if (ctx.hasPendingSubmit) actions.unshift('取消待提交');
   const pick = await vscode.window.showInformationMessage(
     `ATT · Competitive Companion 接收器：${ctx.companionStatusText()}。cph-submit 只轮询 27121。`,
     ...actions,
@@ -99,20 +98,7 @@ async function toggleCompanion(ctx, enable = !ctx.companion.running && !ctx.comp
  * Companion POST 处理入口：同步保存并返回结果，打开文件与补全题面放到下一拍异步执行。
  */
 function receiveCompanion(ctx, data) {
-  const payload = data && typeof data === 'object' ? data : {};
-  const url = String(payload.url || '').trim();
-  const { problem: saved, created } = ctx.store.transaction(() => {
-    const existing = url ? ctx.store.findBySourceUrl(url) : null;
-    const problem = companionCore.companionToProblem(payload, existing);
-    // 无链接的载荷使用推导出的编号，不能据此覆盖已有的导入题或手动题。
-    if (!url) {
-      const previous = ctx.store.problems().find((item) =>
-        !item.source_url && item.source === 'companion' && item.title === problem.title &&
-        item.companionGroup === problem.companionGroup);
-      if (previous) return ctx.store.upsertProblem(companionCore.companionToProblem(payload, previous));
-    }
-    return ctx.store.upsertProblems([problem], { matchById: false })[0];
-  });
+  const { problem: saved, created } = ctx.receiveProblem(data);
   ctx.log(`[Companion] ${created ? '新增' : '更新'}题目：${saved.title}（${saved.tests.length} 组样例）`);
   ctx.tasks.defer(() => {
     if (ctx._disposed) return;
@@ -150,7 +136,7 @@ async function cphSubmit(ctx) {
   }
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);
-  if (ref?.oj !== 'codeforces') {
+  if (!ojCore.supportsCphSubmit(ref?.oj)) {
     vscode.window.showWarningMessage('CPH 提交只支持可识别的 Codeforces 题目，其他平台请用「浏览器提交」。');
     return;
   }
@@ -159,20 +145,21 @@ async function cphSubmit(ctx) {
       `cph-submit 只轮询 27121。ATT 接收器${ctx.companionStatusText()}。请使用 CPH 自身的提交命令或 ATT 浏览器提交。`,
       '接收器状态', '浏览器提交',
     );
+    if (!current()) return;
     if (pick === '接收器状态') await ctx.showCompanionStatus();
     if (pick === '浏览器提交' && ctx.currentTarget?.key === t.key) await ctx.submitBrowser();
     return;
   }
-  const receiver = ctx.companion.server;
+  const sameReceiver = ctx.captureReceiver();
   const languageId = config.cphSubmitLanguageId(t.language);
   const confirm = await vscode.window.showWarningMessage(
     `将 ${ref.contestId}${ref.index}（${judge.languageLabel(t.language)}，语言 ID ${languageId}）交给 cph-submit？`,
     { modal: true, detail: '浏览器扩展可能直接点击提交。请先核对题号、源文件和语言。\n' + t.filePath },
     '交给 cph-submit',
   );
-  if (confirm !== '交给 cph-submit') return;
+  if (confirm !== '交给 cph-submit' || !current()) return;
   const sourceCode = await ctx.readSource(t.filePath);
-  if (!current() || ctx.currentTarget?.key !== t.key || receiver !== ctx.companion.server || !ctx.canCphSubmit()) {
+  if (!current() || ctx.currentTarget?.key !== t.key || !sameReceiver() || !ctx.canCphSubmit()) {
     vscode.window.showWarningMessage('文件或接收器已经切换，请确认当前题目后重新提交。');
     return;
   }
@@ -180,6 +167,7 @@ async function cphSubmit(ctx) {
     vscode.window.showWarningMessage('当前文件为空，未准备提交。');
     return;
   }
+  if (!ctx.checkSubmitTarget(t)) return;
   const payload = { empty: false, problemName: ref.contestId + ref.index, languageId, sourceCode, url: ref.url };
   if (!ctx.companion.setPendingSubmit(payload)) {
     vscode.window.showWarningMessage('上一份代码仍在等待浏览器取走，请稍后重试，或在「Companion 接收器状态」取消等待。');

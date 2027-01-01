@@ -2,62 +2,36 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 
 /** 把题目移动到某个自定义文件夹（folderId 为空 = 移出到未归档），同步移动 .att/work 下的工作目录。 */
-async function moveProblemsToFolder(ctx, ids, folderId) {
+async function moveProblemsToFolder(ctx, ids, folderId, selection) {
   const targetId = folderId && ctx.store.getFolder(folderId) ? folderId : '';
   const targetLabel = targetId ? ctx.store.folderLabel(targetId) : '未归档';
   if (folderId && !targetId) throw new Error('目标文件夹已变动，请刷新后重试');
   const uniqueIds = [...new Set((Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
   if (!uniqueIds.length) return;
+  const selected = selection || new Map(uniqueIds.map(id => [id, ctx.store.getProblem(id)]));
   const index = ctx.store.indexWorkDirs();
   const moved = [];
   const skipped = [];
   for (const id of uniqueIds) {
-    const problem = ctx.store.getProblem(id);
-    if (!problem) continue;
-    if ((problem.folderId || '') === targetId) continue;
-    const oldDir = ctx.store.findWorkDir(problem.id, { index, problem });
-    const candidate = { ...problem, folderId: targetId };
-    const newDir = ctx.store.workDirFor(candidate);
-    const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
-    if (needsMove && fs.existsSync(newDir)) {
-      skipped.push(problem.title);
-      continue;
-    }
-    if (needsMove) {
-      try {
-        await ctx.movePathOnDisk(oldDir, newDir);
-      } catch (error) {
-        skipped.push(problem.title);
-        ctx.log(`移动工作目录失败（${problem.title}）：${error && error.message ? error.message : error}`);
-        continue;
-      }
-    }
-    let updated;
+    if (ctx._disposed) return;
+    const problem = selected.get(id);
+    if (!problem || (problem.folderId || '') === targetId) continue;
+    let change;
     try {
-      updated = ctx.store.updateProblem(id, (latest) => {
-        if (latest.folderId !== problem.folderId || (targetId && !ctx.store.getFolder(targetId)) ||
-            ctx.store.workDirFor({ ...latest, folderId: targetId }) !== newDir) {
-          throw new Error('题目或目标文件夹已变动');
-        }
-        return { folderId: targetId };
-      });
+      change = await ctx.moveRecord(problem, targetId, index);
     } catch (error) {
-      if (needsMove) {
-        try { await ctx.movePathOnDisk(newDir, oldDir); }
-        catch (restore) { ctx.log('移动回滚失败，请检查 ' + newDir + '：' + restore.message); }
-      }
       skipped.push(problem.title);
       ctx.log('移动题目失败：' + error.message);
       continue;
     }
-    if (needsMove) ctx.cleanupEmptyParents(oldDir, newDir);
-    const workDir = newDir;
-    if (needsMove) ctx.refreshWorkdirCaches(workDir, updated);
+    const { from, to, updated } = change;
+    if (from && from !== to) ctx.cleanupEmptyParents(from, to);
+    if (from) ctx.refreshWorkdirCaches(to, updated);
     moved.push(problem.title);
   }
+  if (ctx._disposed) return;
   ctx.refreshTree();
   ctx.syncActive();
   ctx.pushState();
@@ -79,6 +53,7 @@ async function moveProblemToFolderInteractive(ctx, arg) {
     vscode.window.showWarningMessage('请先在左侧「题库」中右键一道题目（可多选），再选择「移动到文件夹…」。');
     return;
   }
+  const selected = new Map(ids.map(id => [id, ctx.store.getProblem(id)]));
   const folders = ctx.store.folders();
   const items = [{ label: '$(new-folder) 新建文件夹并移入…', description: '输入新文件夹名称后把题目放进去', action: 'new' }];
   const walk = (parentId, depth) => {
@@ -98,14 +73,14 @@ async function moveProblemToFolderInteractive(ctx, arg) {
     title: `移动到文件夹 · ${ids.length > 1 ? `${ids.length} 道题` : '题目 #' + ids[0]}`,
     placeHolder: '选择目标文件夹（Esc 取消）',
   });
-  if (!pick) return;
+  if (!pick || ctx._disposed) return;
   if (pick.action === 'new') {
     const created = await ctx.createFolderInteractive('');
-    if (!created) return;
-    await ctx.moveProblemsToFolder(ids, created.id);
+    if (!created || ctx._disposed) return;
+    await ctx.moveProblemsToFolder(ids, created.id, selected);
     return;
   }
-  await ctx.moveProblemsToFolder(ids, pick.folderId || '');
+  await ctx.moveProblemsToFolder(ids, pick.folderId || '', selected);
 }
 
 /** 移动文件夹到另一个文件夹下（拖拽调整层级；targetParentId 为空 = 移到顶层）。 */
@@ -113,6 +88,7 @@ async function moveFoldersTo(ctx, folderIds, targetParentId) {
   const ids = [...new Set((Array.isArray(folderIds) ? folderIds : [folderIds]).map(String).filter(Boolean))];
   if (!ids.length) return;
   const targetId = targetParentId && ctx.store.getFolder(targetParentId) ? targetParentId : '';
+  if (targetParentId && !targetId) throw new Error('目标文件夹已变动，请刷新后重试');
   const movedIds = [];
   const failed = [];
   for (const id of ids) {
@@ -125,29 +101,16 @@ async function moveFoldersTo(ctx, folderIds, targetParentId) {
     }
     const oldDir = ctx.store.folderDiskDir(folder.id);
     const newDir = ctx.folderDiskDirFor(targetId, folder.name);
-    if (fs.existsSync(newDir) && path.resolve(newDir) !== path.resolve(oldDir)) {
+    if (ctx.disk.exists(newDir) && path.resolve(newDir) !== path.resolve(oldDir)) {
       failed.push(`${folder.name}（.att/work 下已存在同名文件夹）`);
       continue;
     }
     try {
-      ctx.store.setFolderParent(folder.id, targetId);
+      await ctx.changeFolder(folder, oldDir, newDir, { parentId: targetId });
+      ctx.cleanupEmptyParents(oldDir, newDir);
     } catch (err) {
-      failed.push(`${folder.name}（${err && err.message ? err.message : err}）`);
+      failed.push(folder.name + '（' + err.message + '）');
       continue;
-    }
-    if (oldDir && fs.existsSync(oldDir) && path.resolve(oldDir) !== path.resolve(newDir)) {
-      try {
-        await ctx.movePathOnDisk(oldDir, newDir);
-        ctx.cleanupEmptyParents(oldDir, newDir);
-      } catch (err) {
-        try {
-          ctx.store.setFolderParent(folder.id, folder.parentId || '');
-        } catch (restore) {
-          ctx.log('移动文件夹回滚失败：' + restore.message);
-        }
-        failed.push(`${folder.name}（移动目录失败）`);
-        continue;
-      }
     }
     movedIds.push(folder.id);
   }

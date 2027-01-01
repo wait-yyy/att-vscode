@@ -1,6 +1,7 @@
 'use strict';
 
 const { request } = require('../utils/http-request');
+const { taskSignal } = require('../../infrastructure/operation');
 
 function normalizeLLMConfig(values = {}) {
   const provider = values.provider || (values.anthropic ? 'anthropic' : 'openai');
@@ -215,6 +216,7 @@ function extractChatText(protocol, parsed) {
 }
 
 async function llmChat(cfg, messages, maxTokens) {
+  const signal = taskSignal();
   if (!cfg.model) throw new Error('请填写模型 ID，可先在设置里拉取模型列表');
   const endpoints = llmEndpoints(cfg);
   let failure;
@@ -224,7 +226,9 @@ async function llmChat(cfg, messages, maxTokens) {
       // 不限制输出长度时放宽等待时间，避免长题解 / 推理被 90 秒超时打断
       const timeoutMs = Number.isFinite(maxTokens) && maxTokens > 0 ? 90000 : 300000;
       while (body) {
+        signal?.throwIfAborted();
         const response = await llmRequest('POST', url, endpoints.headers, body, timeoutMs);
+        signal?.throwIfAborted();
         if (response.status >= 200 && response.status < 300) {
           let parsed;
           try {

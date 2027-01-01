@@ -4,9 +4,14 @@ const { randomBytes } = require('node:crypto');
 const vscode = require('vscode');
 const config = require('../config');
 const { buildThemeCss } = require('../ui-theme');
+const { siteIconRoot, siteIconCss } = require('./site-icons');
+
+function siteResourceRoots(mediaRoot) {
+  return [mediaRoot, siteIconRoot(mediaRoot)];
+}
 
 // 所有模板参数都来自扩展自身。题面、用户配置和历史只通过消息传递。
-function page(webview, mediaRoot, { title, bodyClass = '', body, style, script, rich, schema }) {
+function page(webview, mediaRoot, { title, bodyClass = '', body, style, script, rich, schema, siteIcons }) {
   const uri = name => webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, name)).toString();
   const nonce = randomBytes(24).toString('hex');
   const csp = [
@@ -17,7 +22,7 @@ function page(webview, mediaRoot, { title, bodyClass = '', body, style, script, 
     `script-src 'nonce-${nonce}'`,
   ].join('; ');
   const styles = [rich && 'vendor/katex/katex.min.css', 'webview.css', style].filter(Boolean);
-  const scripts = rich ? ['vendor/markdown-it/markdown-it.min.js', 'vendor/katex/katex.min.js', 'rich-text.js', script] : [script];
+  const scripts = [...(rich ? ['vendor/markdown-it/markdown-it.min.js', 'vendor/katex/katex.min.js', 'rich-text.js'] : []), ...[script].flat()];
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -25,7 +30,8 @@ function page(webview, mediaRoot, { title, bodyClass = '', body, style, script, 
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 ${styles.map(name => `<link rel="stylesheet" href="${uri(name)}">`).join('\n')}
-<style>:root{${buildThemeCss(config.uiSettings())}}</style>
+<style>:root{${buildThemeCss(config.uiSettings())}}
+${siteIcons ? siteIconCss(webview, mediaRoot) : ''}</style>
 <title>${title}</title>
 </head>
 <body class="${bodyClass}">
@@ -89,4 +95,4 @@ class WebviewSession {
   }
 }
 
-module.exports = { page, WebviewSession };
+module.exports = { page, WebviewSession, siteResourceRoots };

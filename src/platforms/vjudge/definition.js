@@ -39,7 +39,24 @@ function token(ref) {
   return ref.handle;
 }
 
+function describeList(plan) {
+  const id = String(plan.contestId || '').trim();
+  return id ? { key: 'vj:' + id, kind: 'contest', name: 'VJudge 比赛 ' + id,
+    url: 'https://vjudge.net/contest/' + id } : null;
+}
+
+function origin(url) {
+  const ref = parse(url);
+  const contestId = ref?.contestId || /vjudge\.net\/contest\/(\d+)/i.exec(url)?.[1];
+  if (contestId) {
+    const plan = { target: 'vj-contest', contestId };
+    return { plan, contestId };
+  }
+  return ref ? { handle: ref.handle } : {};
+}
+
 module.exports = {
+  describeList, origin,
   id: 'vjudge', meta, languages, parse, single, input, submitPage, token,
   matches: url => /vjudge\.net/i.test(url),
   singleTarget: 'vj-single',

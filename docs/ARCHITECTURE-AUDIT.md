@@ -1,6 +1,6 @@
 # ATT 2.0.0 架构审计
 
-本文保存 `514ee52` 的原始观察和基线。当前目录、修复情况和验证结果请分别查阅[架构说明](ARCHITECTURE.md)、[重构报告](REFACTORING-REPORT.md)和[验证清单](VERIFICATION.md)。
+本文保存 `514ee52` 的原始观察和基线。下文代码行数、依赖图、问题优先级和测试数均为迁移前快照。`050d3a2` 的复审覆盖实际激活依赖、窗口接口、写入失败与跨进程竞争。当前目录、修复情况和验证结果请分别查阅[架构说明](ARCHITECTURE.md)、[重构报告](REFACTORING-REPORT.md)和[验证清单](VERIFICATION.md)。
 
 ## 可重复的起点
 

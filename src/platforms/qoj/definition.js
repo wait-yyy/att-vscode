@@ -43,8 +43,25 @@ function token(ref) {
   return ref.problemId;
 }
 
+function describeList(plan) {
+  const id = String(plan.contestId || '').trim();
+  return id ? { key: 'qoj:' + id, kind: 'contest', name: 'QOJ 比赛 ' + id,
+    url: 'https://qoj.ac/contest/' + id } : null;
+}
+
+function origin(url) {
+  const ref = parse(url);
+  const contestId = ref?.contestId || /qoj\.ac\/contest\/(\d+)/i.exec(url)?.[1];
+  if (contestId) {
+    const plan = { target: 'qoj-contest', contestId };
+    return { plan, contestId };
+  }
+  return ref ? { problemId: ref.problemId } : {};
+}
+
 module.exports = {
-  id: 'qoj', meta, languages, parse, single, input, submitPage, token,
+  describeList, origin,
+  id: 'qoj', icon: 'qoj.svg', meta, languages, parse, single, input, submitPage, token,
   matches: url => /qoj\.ac/i.test(url),
   singleTarget: 'qoj-single',
   lists: ['qoj-contest'],

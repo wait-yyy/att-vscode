@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const config = require('../config');
-const engine = require('../engine');
 const ojCore = require('../core/oj');
 const judge = require('../core/judge');
 
@@ -62,6 +61,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   }
   const code = await ctx.readSource(t.filePath);
   const settings = config.submitSettings();
+  let startedAt;
 
   const runSubmit = async (activeCookie) => {
     if (ctx._submitBusy || ctx._runBusy || !active() || ctx.currentTarget?.key !== t.key) {
@@ -69,6 +69,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       return null;
     }
     if (!code.trim()) throw new Error('当前文件为空，未提交');
+    startedAt = Date.now();
     ctx._submitBusy = true;
     ctx._busyLabel = `正在提交到 ${label}…`;
     ctx.updateStatusBar();
@@ -95,8 +96,9 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     ctx.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
     try {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
+        if (!active() || !ctx.checkSubmitTarget(t)) return null;
         progress.report({ message: '正在提交代码…' });
-        return engine.ojSubmit.submitAndPoll({
+        return ctx.ojSubmit.submitAndPoll({
           ref,
           language: t.language,
           code,
@@ -239,18 +241,13 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   });
   if (active()) ctx.testsView.reveal(true);
 
-  if (outcome.done && t.problem.id > 0) {
+  if (outcome.done && !outcome.timeout && t.problem.id > 0) {
     try {
-      ctx.store.recordRun({
-        problemId: t.problem.id,
-        title: t.problem.title,
-        verdict: outcome.verdict || 'OTHERS',
-        passed: outcome.verdict === 'AC' ? 1 : 0,
-        total: 1,
-        timeMs: Number(outcome.timeMs) || 0,
-        language: t.language,
+      const saved = ctx.recordResult(t, {
+        verdict: outcome.verdict, passed: outcome.verdict === 'AC' ? 1 : 0,
+        total: 1, timeMs: outcome.timeMs, startedAt,
       });
-      ctx.refreshTree();
+      if (saved) ctx.refreshTree();
     } catch (error) {
       ctx.log('记录 OJ 提交结果失败：' + error.message);
     }
@@ -277,9 +274,9 @@ async function submitBrowser(ctx, t = ctx.currentTarget) {
     return;
   }
   const code = await ctx.readSource(t.filePath);
-  if (!active() || ctx.currentTarget?.key !== t.key) return;
+  if (!active() || !ctx.checkSubmitTarget(t)) return;
   await vscode.env.clipboard.writeText(code);
-  if (!active()) return;
+  if (!active() || !ctx.checkSubmitTarget(t)) return;
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);
   const submitUrl = ref ? ojCore.submitPageUrl(ref) : url;

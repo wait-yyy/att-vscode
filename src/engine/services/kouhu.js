@@ -186,12 +186,13 @@ function createKouhuService({ llmChat, skillPath = DEFAULT_SKILL_PATH, readFile 
   if (!skill) throw new Error('口胡模式 Skill 为空');
   const skillVersion = crypto.createHash('sha256').update(skill).digest('hex').slice(0, 12);
 
-  async function generate({ config, problem, language, narration, onProgress = () => {} }) {
+  async function generate({ config, problem, language, narration, evidence, onProgress = () => {}, active = () => true }) {
     const safeProblem = sanitizeProblem(problem);
     const targetLanguage = normalizeLanguage(language);
     const safeNarration = normalizeNarration(narration);
     const generationInput = {
       task: 'generate',
+      evidence,
       language: targetLanguage,
       problem: safeProblem,
       narration: safeNarration,
@@ -206,7 +207,21 @@ function createKouhuService({ llmChat, skillPath = DEFAULT_SKILL_PATH, readFile 
       ],
       12000,
     );
-    const generation = normalizeGeneration(parseJsonObject(generatedText.text), targetLanguage);
+    if (!active()) return;
+    const raw = parseJsonObject(generatedText.text);
+    if (raw.language && raw.language !== targetLanguage) throw new Error('生成语言与选择不一致');
+    const decisions = raw.pendingDecisions ?? raw.pending_decisions;
+    if (!Array.isArray(decisions) || !Array.isArray(raw.omissions) ||
+        (raw.ambiguities !== undefined && !Array.isArray(raw.ambiguities))) throw new Error('未返回完整的决策检查');
+    const pending = normalizeNamedItems([...decisions, ...(raw.ambiguities || [])], ['topic', 'reason']);
+    const missing = normalizeNamedItems(raw.omissions, ['topic', 'problemReference']);
+    if (pending.length !== decisions.length + (raw.ambiguities?.length || 0) || missing.length !== raw.omissions.length) {
+      throw new Error('决策检查条目格式错误');
+    }
+    if (pending.length || missing.length) {
+      return { blocked: true, pendingDecisions: pending, omissions: missing, code: '' };
+    }
+    const generation = normalizeGeneration(raw, targetLanguage);
 
     await onProgress({ stage: 'auditing', message: '正在检查代码是否擅自补全思路…' });
     const auditInput = {
@@ -224,7 +239,19 @@ function createKouhuService({ llmChat, skillPath = DEFAULT_SKILL_PATH, readFile 
       ],
       4096,
     );
-    const audit = normalizeAudit(parseJsonObject(auditedText.text), generation);
+    if (!active()) return;
+    const review = parseJsonObject(auditedText.text);
+    if (!Array.isArray(review.violations) || !Array.isArray(review.reviewedOmissions ?? review.reviewed_omissions)) {
+      throw new Error('独立审查格式错误');
+    }
+    const audit = normalizeAudit(review, generation);
+    if (audit.violations.length !== review.violations.length ||
+        audit.reviewedOmissions.length !== (review.reviewedOmissions ?? review.reviewed_omissions).length) {
+      throw new Error('独立审查条目格式错误');
+    }
+    if (!audit.passed || audit.reviewedOmissions.length) {
+      return { ...generation, blocked: true, code: '', audit, omissions: audit.reviewedOmissions };
+    }
 
     return {
       ...generation,

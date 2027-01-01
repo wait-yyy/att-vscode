@@ -2,10 +2,16 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const problemOrigin = require('../core/problem-origin');
 const { GROUP_OPTIONS, SORT_OPTIONS } = require('../core/problem-list');
+const { siteIcons } = require('../ui/site-icons');
+
+const GROUP_ICONS = {
+  origin: 'globe', source: 'layers', list: 'library', folder: 'folder', category: 'bookmark',
+  status: 'checklist', difficulty: 'dashboard', tag: 'tag', none: 'list-flat',
+};
+const SORT_ICONS = { recent: 'history', id: 'symbol-numeric', title: 'symbol-text', difficulty: 'dashboard', tests: 'beaker' };
 
 /** 侧边栏题库视图配置（分类方式 / 排序 / 隐藏已通过）。 */
 function problemViewConfig(ctx) {
@@ -16,13 +22,14 @@ function problemViewConfig(ctx) {
 async function problemViewOptions(ctx) {
   const settings = ctx.problemViewConfig();
   const items = [];
+  items.push({ label: '$(filter) 高级筛选、抽题与组赛', filter: true });
   items.push({ label: '分类方式', kind: vscode.QuickPickItemKind.Separator });
   for (const [value, label] of GROUP_OPTIONS) {
-    items.push({ label: `${settings.groupBy === value ? '$(check)' : '$(list-tree)'} ${label}`, description: settings.groupBy === value ? '当前' : '', group: 'groupBy', value });
+    items.push({ label: `$(${GROUP_ICONS[value]}) ${label}`, description: settings.groupBy === value ? '$(check) 当前' : '', group: 'groupBy', value });
   }
   items.push({ label: '排序方式', kind: vscode.QuickPickItemKind.Separator });
   for (const [value, label] of SORT_OPTIONS) {
-    items.push({ label: `${settings.sortBy === value ? '$(check)' : '$(sort-precedence)'} ${label}`, description: settings.sortBy === value ? '当前' : '', group: 'sortBy', value });
+    items.push({ label: `$(${SORT_ICONS[value]}) ${label}`, description: settings.sortBy === value ? '$(check) 当前' : '', group: 'sortBy', value });
   }
   items.push({ label: '显示过滤', kind: vscode.QuickPickItemKind.Separator });
   items.push({
@@ -35,6 +42,7 @@ async function problemViewOptions(ctx) {
     title: 'ATT · 题库分类与排序',
     placeHolder: '选择分类方式 / 排序方式 / 是否隐藏已通过（立即生效）',
   });
+  if (pick?.filter) return vscode.commands.executeCommand('att.problems.filter');
   if (!pick || !pick.group) return;
   await config.cfg().update(`problems.${pick.group}`, pick.value, vscode.ConfigurationTarget.Global);
   ctx.refreshTree();
@@ -72,7 +80,13 @@ async function setProblemCategory(ctx, arg) {
     if (input === undefined) return;
     category = input.trim();
   }
-  ctx.store.updateProblem(id, { category });
+  if (ctx._disposed) return;
+  try {
+    ctx.changeCategory(problem, category);
+  } catch (error) {
+    vscode.window.showWarningMessage(error.message);
+    return;
+  }
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.setStatusBarMessage(category ? `$(folder) 已归入分类「${category}」` : `$(circle-slash) 已清除「${problem.title}」的分类`, 2500);
@@ -85,6 +99,7 @@ async function saveProblemToList(ctx, arg) {
   if (!problem) return;
   const lists = ctx.store.lists();
   const primaryKey = problem.listKey || '';
+  const icons = siteIcons(ctx.resourceRoot);
   const collections = Array.isArray(problem.collections) ? problem.collections : [];
   const items = [];
   items.push({ label: '$(add) 新建题单并保存…', description: '输入新题单名称，创建后把这道题保存进去', action: 'new' });
@@ -92,7 +107,8 @@ async function saveProblemToList(ctx, arg) {
     const isPrimary = list.key === primaryKey;
     const saved = isPrimary || collections.includes(list.key);
     items.push({
-      label: `${saved ? '$(check)' : '$(library)'} ${list.name}`,
+      iconPath: icons.get(list.site) || new vscode.ThemeIcon('library'),
+      label: saved ? `$(check) ${list.name}` : list.name,
       description: isPrimary ? '来源题单（爬取时自动归入）' : saved ? '已保存到该题单 · 选择可移出' : `保存到该题单${list.url ? ' · ' + list.url : ''}`,
       action: saved && !isPrimary ? 'remove' : isPrimary ? 'primary' : 'add',
       listKey: list.key,
@@ -103,17 +119,12 @@ async function saveProblemToList(ctx, arg) {
     title: `保存到题单 · ${problem.title}`,
     placeHolder: '选择题单：已保存的可移出，未保存的保存进去；也可新建题单（Esc 取消）',
   });
-  if (!pick) return;
-  const finish = (list, message) => {
-    ctx.refreshTree();
-    ctx.pushState();
-    const workDir = ctx.store.findWorkDir(problem.id);
-    if (workDir) {
-      const updated = ctx.store.getProblem(problem.id);
-      if (updated) ctx.refreshWorkdirCaches(workDir, updated);
-    }
-    vscode.window.showInformationMessage(message);
-  };
+  if (!pick || ctx._disposed) return;
+  if (pick.action === 'primary') {
+    vscode.window.showInformationMessage(`「${problem.title}」来自题单「${problem.listName || pick.label}」，已默认归入，无需重复保存。`);
+    return;
+  }
+  let newName;
   if (pick.action === 'new') {
     const name = await vscode.window.showInputBox({
       title: `新建题单 · ${problem.title}`,
@@ -127,33 +138,23 @@ async function saveProblemToList(ctx, arg) {
       vscode.window.showWarningMessage('题单名称不能为空');
       return;
     }
-    let list;
-    try {
-      list = ctx.store.createList(clean);
-    } catch (error) {
-      vscode.window.showErrorMessage(error.message || String(error));
-      return;
-    }
-    ctx.store.addProblemToCollection(problem.id, list.key);
-    finish(list, `已保存「${problem.title}」到题单「${list.name}」。`);
+    newName = clean;
+  }
+  if (ctx._disposed) return;
+  let list;
+  try {
+    list = ctx.changeCollection(problem, { action: pick.action, listKey: pick.listKey, name: newName });
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
     return;
   }
-  if (pick.action === 'primary') {
-    vscode.window.showInformationMessage(`「${problem.title}」来自题单「${problem.listName || pick.label}」，已默认归入，无需重复保存。`);
-    return;
-  }
-  if (pick.action === 'add') {
-    const list = ctx.store.getList(pick.listKey);
-    ctx.store.addProblemToCollection(problem.id, pick.listKey);
-    finish(list, `已保存「${problem.title}」到题单「${list ? list.name : pick.listKey}」。`);
-  } else if (pick.action === 'remove') {
-    const list = ctx.store.getList(pick.listKey);
-    ctx.store.removeProblemFromCollection(problem.id, pick.listKey);
-    finish(list, `已把「${problem.title}」移出题单「${list ? list.name : pick.listKey}」。`);
-  } else if (pick.action === 'clear') {
-    ctx.store.updateProblem(problem.id, { collections: [] });
-    finish(null, `已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
-  }
+  ctx.refreshTree();
+  ctx.pushState();
+  const workDir = ctx.store.findWorkDir(id);
+  if (workDir) ctx.refreshWorkdirCaches(workDir, ctx.store.getProblem(id));
+  if (!list) vscode.window.showInformationMessage(`已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
+  else if (pick.action === 'remove') vscode.window.showInformationMessage(`已把「${problem.title}」移出题单「${list.name}」。`);
+  else vscode.window.showInformationMessage(`已保存「${problem.title}」到题单「${list.name}」。`);
 }
 
 /** 打开某个题单的工作文件夹（.att/work/<题单文件夹>/），不存在时先创建。 */
@@ -165,8 +166,12 @@ async function openListFolder(ctx, listKey) {
       vscode.window.showInformationMessage('还没有题单：爬取一个题单 / 比赛，或右键题目「保存到题单…」新建。');
       return;
     }
+    const icons = siteIcons(ctx.resourceRoot);
     const pick = await vscode.window.showQuickPick(
-      lists.map((list) => ({ label: `$(library) ${list.name}`, description: `.att/work/${list.folder}/`, key: list.key })),
+      lists.map((list) => ({
+        iconPath: icons.get(list.site) || new vscode.ThemeIcon('library'),
+        label: list.name, description: `.att/work/${list.folder}/`, key: list.key,
+      })),
       { title: '打开题单文件夹', placeHolder: '选择题单' },
     );
     if (!pick) return;
@@ -178,7 +183,7 @@ async function openListFolder(ctx, listKey) {
     return;
   }
   const dir = path.join(ctx.store.workRoot, list.folder || problemOrigin.listFolderForKey(list.key));
-  fs.mkdirSync(dir, { recursive: true });
+  ctx.disk.create(dir);
   await vscode.env.openExternal(vscode.Uri.file(dir));
 }
 
@@ -210,17 +215,18 @@ function selectedProblemIds(ctx, arg) {
 async function renameList(ctx, arg) {
   const key = typeof arg === 'string' ? arg : arg && (arg.listKey || arg.contestKey || arg.id);
   let list = key ? ctx.store.getList(key) : null;
-  // 由题目 URL 推导出来的比赛（例如牛客比赛 145137）可能还没登记在 lists.json：先按当前显示名登记，再改名为自定义名称。
+  // 从 URL 推导的比赛在确认后才写入题单索引。
+  const inferred = !list;
   if (!list && key && arg && arg.kind === 'group' && arg.mode === 'origin' && arg.contestKey) {
     const site = String(arg.site || '');
-    list = ctx.store.ensureList({
+    list = {
       key,
       name: arg.group || arg.label || key,
       kind: 'contest',
       site: site === 'other' ? '' : site,
       url: '',
       folder: problemOrigin.listFolderForKey(key),
-    });
+    };
   }
   if (!list) {
     vscode.window.showWarningMessage('没有找到该题单（可能尚未爬取或已删除）');
@@ -260,48 +266,18 @@ async function renameList(ctx, arg) {
   const clash = (folder) => {
     const dir = path.join(ctx.store.workRoot, folder);
     const sameAsOld = oldDir && path.resolve(dir) === path.resolve(oldDir);
-    return taken.has(folder) || (fs.existsSync(dir) && !sameAsOld);
+    return taken.has(folder) || (ctx.disk.exists(dir) && !sameAsOld);
   };
   while (clash(newFolder)) newFolder = `${base}-${suffix++}`;
   const newDir = path.join(ctx.store.workRoot, newFolder);
-  const folderChanged = newFolder !== oldFolder;
-
-  const moving = folderChanged && oldDir && fs.existsSync(oldDir);
-  if (moving) {
-    try {
-      await ctx.movePathOnDisk(oldDir, newDir);
-    } catch (error) {
-      vscode.window.showErrorMessage('重命名题单文件夹失败：' + (error && error.message ? error.message : error));
-      return;
-    }
-  }
+  if (ctx._disposed) return;
+  let affected;
   try {
-    ctx.store.transaction(() => {
-      const latest = ctx.store.getList(list.key);
-      if (!latest || latest.folder !== list.folder || latest.name !== list.name) throw new Error('题单已变化，请刷新后重试');
-      const nextLists = ctx.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
-      const problems = ctx.store.problems();
-      ctx.store.saveLists(nextLists);
-      // 整批只写一次索引，保留其他窗口对题目所做的改动。
-      if (problems.some((item) => item.listKey === list.key)) {
-        ctx.store.saveProblems(problems.map((item) =>
-          item.listKey === list.key ? { ...item, listName: clean, listFolder: newFolder } : item));
-      }
-    });
+    affected = await ctx.commitListRename({ list, inferred, name: clean, folder: newFolder, from: oldDir, to: newDir });
   } catch (error) {
-    if (moving) {
-      try { await ctx.movePathOnDisk(newDir, oldDir); }
-      catch (restore) { ctx.log("题单移动回滚失败，请核对 " + newDir + "：" + restore.message); }
-    }
-    throw error;
+    vscode.window.showErrorMessage('重命名题单失败：' + error.message);
+    return;
   }
-  const affected = ctx.store.problems().filter((problem) => {
-    if (problem.listKey === list.key) return true;
-    if (problem.listKey) return false;
-    // 仅从 URL 推导出该比赛（未写入 listKey）的题目：显示名由注册表覆盖，工作目录已随题单文件夹一起移动
-    const origin = problemOrigin.originOf(problem);
-    return origin.hasContest && origin.contestKey === list.key;
-  });
   const index = ctx.store.indexWorkDirs();
   for (const problem of affected) {
     const workDir = ctx.store.findWorkDir(problem.id, { index, problem });

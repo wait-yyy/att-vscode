@@ -1,11 +1,8 @@
 'use strict';
 
 const vscode = require('vscode');
-const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const ojCore = require('../core/oj');
-const workspaceCore = require('../core/workspace');
 const { FIELDS_BY_KEY, SETTING_DEFAULTS, validateSettingsPayload } = require('../settings-schema');
 
 async function buildSettingsState(ctx) {
@@ -15,12 +12,12 @@ async function buildSettingsState(ctx) {
     const fallback = SETTING_DEFAULTS[key] !== undefined ? SETTING_DEFAULTS[key] : '';
     values[key] = c.get(key, fallback);
   }
-  const accounts = await config.getAccounts(ctx.ext);
+  const accounts = await ctx.getAccounts();
   const accountList = [];
   for (const id of ojCore.OJ_ORDER) {
     const list = accounts[id] || [];
     if (!list.length) continue;
-    const active = await config.getActiveAccount(ctx.ext, id);
+    const active = await ctx.getActiveAccount(id);
     for (const item of list) {
       accountList.push({
         oj: id,
@@ -34,7 +31,7 @@ async function buildSettingsState(ctx) {
   }
   let aiModel = '';
   try {
-    aiModel = (await config.getLLMConfig(ctx.ext)).model || '';
+    aiModel = (await ctx.getLLMConfig()).model || '';
   } catch {
     aiModel = '';
   }
@@ -95,17 +92,11 @@ async function manageTemplates(ctx) {
   });
   if (!pick) return;
   const lang = pick.language;
-  const fileNames = { cpp: 'main.cpp', c: 'main.c', python: 'main.py', java: 'Main.java' };
   const key = config.TEMPLATE_PATH_KEYS[lang];
   const configured = String(config.cfg().get(key, '') || '').trim();
-  let target = configured ? config.resolveTemplatePath(configured) : null;
-  if (!target) {
-    const dir = path.join(ctx.storageRoot, 'templates');
-    target = path.join(dir, fileNames[lang]);
-  }
+  let target;
   try {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (!fs.existsSync(target)) fs.writeFileSync(target, workspaceCore.DEFAULT_TEMPLATES[lang], { encoding: 'utf8', flag: 'wx' });
+    target = ctx.ensureTemplate(lang, configured ? config.resolveTemplatePath(configured) : null);
   } catch (error) {
     vscode.window.showErrorMessage('创建模板文件失败：' + (error && error.message ? error.message : error));
     return;

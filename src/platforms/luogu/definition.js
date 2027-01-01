@@ -43,7 +43,25 @@ function token(ref) {
   return ref.pid;
 }
 
+function describeList(plan) {
+  const id = String(plan.psId || '').trim();
+  if (!id) return null;
+  const training = plan.kind === 'training';
+  const kind = training ? 'training' : 'set';
+  return { key: `lg:${kind}:${id}`, kind, name: (training ? '洛谷训练 ' : '洛谷题单 ') + id,
+    url: `https://www.luogu.com.cn/${training ? 'training' : 'problemSet'}/${id}` };
+}
+
+function origin(url) {
+  const ref = parse(url);
+  if (ref) return { pid: ref.pid.replace(/^(\d)/, 'P$1') };
+  const plan = input(url, true);
+  return plan ? { plan, contestId: plan.psId } : {};
+}
+
 module.exports = {
+  describeList, origin,
+  dedicatedCrawler: true,
   id: 'luogu', meta, languages, parse, single, input, submitPage, token,
   matches: url => /luogu\.(?:com\.cn|com)/i.test(url),
   singleTarget: 'lg-single',

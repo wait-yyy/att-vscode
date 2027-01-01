@@ -1,0 +1,160 @@
+/* 颜色和按钮继承 ATT 的 Webview 主题。 */
+.stress main {
+  margin: 0 auto;
+  max-width: var(--att-content-max);
+  padding: 18px clamp(10px, 3vw, 26px) 32px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.stress [hidden], .stress :is(#summary, #diagnostic, .language):empty { display: none; }
+.stress :is(header, .program, .meter, .controls, .choices, .options, .recent, .replay, .check) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stress :is(header, .program, .recent) { justify-content: space-between; }
+.stress h1 { font-size: 1.4em; margin: 0; font-weight: 600; }
+.stress h2 { font-size: 1.12em; margin: 20px 0 8px; font-weight: 600; }
+.stress :is(p, .metrics span, #times, .replay span, #summary) { margin: 6px 0; color: var(--att-muted); }
+.stress #phase { font-weight: 600; color: var(--att-link); }
+.stress .monitor {
+  background: var(--att-surface);
+  border: 1px solid var(--att-border-strong);
+  border-radius: var(--att-radius);
+  margin-top: 12px;
+  padding: clamp(10px, 2vw, 18px);
+}
+.stress .metrics, .stress .fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 10px;
+}
+.stress .metrics strong { display: block; font-size: 1.2em; font-weight: 600; }
+.stress #passed { color: var(--att-ok); }
+.stress :is(#failed, #diagnostic) { color: var(--att-bad); }
+.stress #diagnostic {
+  margin: 8px 0;
+  max-height: 11em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--att-mono);
+  user-select: text;
+}
+.stress .meter { margin: 8px 0; flex-wrap: nowrap; }
+.stress progress { flex: 1; min-width: 0; height: 9px; accent-color: var(--att-accent); }
+.stress .controls { margin-top: 12px; }
+.stress .program { padding: 10px 0; border-top: 1px solid var(--att-border); }
+.stress .ai-fields { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.stress .ai-fields label { display: flex; flex-direction: column; gap: 4px; min-width: min(100%, 140px); max-width: 100%; }
+.stress .ai-fields .wide { flex: 1 1 280px; }
+.stress #ai-status { color: var(--att-muted); min-height: 1.4em; margin: 6px 0; }
+.stress .ai-draft { border: 1px solid var(--att-border); border-radius: 6px; padding: 10px; margin: 8px 0; }
+.stress .ai-draft-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.stress .ai-draft-head h3 { margin: 0; flex: 1 1 180px; }
+.stress .ai-draft textarea {
+  width: 100%; min-height: 180px; resize: vertical; box-sizing: border-box;
+  padding: 8px; margin-top: 8px; font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--vscode-editor-font-size, 13px); line-height: 1.5;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-contrastBorder, var(--att-border-strong));
+}
+.stress .ai-draft textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+.stress #history-analysis-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.stress #history-analysis { border-top: 1px solid var(--att-border); margin-top: 10px; padding-top: 8px; }
+.stress #history-analysis-text { white-space: pre-wrap; max-height: 20em; overflow: auto; }
+.stress .source { flex: 1 1 245px; min-width: 0; }
+.stress .language {
+  margin-left: 8px;
+  border: 1px solid var(--att-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--att-link);
+  font-size: .92em;
+}
+.stress .path { font: var(--att-code-size) var(--att-mono); margin-top: 4px; user-select: text; }
+.stress .options, .stress .replay { margin-top: 12px; gap: 10px 18px; }
+.stress label { display: grid; min-width: 0; gap: 4px; }
+.stress .replay { align-items: end; padding-top: 12px; border-top: 1px solid var(--att-border); }
+.stress .replay label { flex: 0 1 130px; }
+.stress .options { align-items: end; }
+.stress .options label:first-child { flex: 0 1 290px; }
+.stress .check { height: 30px; }
+.stress input[type=checkbox] { accent-color: var(--att-accent); margin: 0; }
+.stress :is(input[type=number], input[type=text], select) {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  border-radius: 5px;
+  padding: 0 6px;
+  color: var(--vscode-input-foreground, var(--att-fg));
+  background: var(--att-input-bg);
+  border: 1px solid var(--vscode-input-border, var(--att-border-strong));
+  font: inherit;
+}
+.stress :is(input, select, button):focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.stress input:invalid { border-color: var(--att-bad); }
+.stress :disabled { cursor: default; }
+.stress .sizes { margin-top: 12px; }
+.stress #sizes-error { color: var(--att-bad); }
+.stress #performance { margin-top: 20px; }
+.stress #performance h2 { margin: 0; }
+.stress #performance summary { cursor: pointer; color: var(--att-link); }
+.stress #performance .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
+.stress #performance .actual { color: var(--att-link); }
+.stress #performance .reference { color: var(--vscode-charts-purple, var(--att-fg)); }
+.stress :is(.perf-scroll, #performance summary):focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+.stress .perf-scroll { overflow-x: auto; max-width: 100%; margin: 8px 0; }
+.stress #perf-chart svg { display: block; }
+.stress #perf-chart text { font: 12px var(--att-mono); fill: var(--att-fg); }
+.stress #perf-chart line { stroke: var(--att-border-strong); }
+.stress #perf-chart :is(path, rect) { fill: none; stroke: currentColor; stroke-width: 2; }
+.stress #perf-chart .reference path { stroke-dasharray: 6 4; }
+.stress #perf-chart circle { fill: currentColor; }
+.stress #perf-table { width: 100%; border-collapse: collapse; text-align: right; white-space: nowrap; user-select: text; }
+.stress #perf-table :is(td, th) { padding: 5px 8px; }
+.stress #perf-table thead { background: var(--att-surface-2); }
+.stress #perf-table tbody { border-bottom: 1px solid var(--att-border-strong); }
+.stress #perf-table td[colspan] { text-align: left; color: var(--att-muted); white-space: normal; max-width: 0; }
+.stress #perf-table td.excluded { color: var(--att-bad); }
+@media (forced-colors: active) {
+  .stress #perf-chart :is(line, rect, path) { stroke: CanvasText; }
+  .stress #perf-chart :is(circle, text) { fill: CanvasText; }
+}
+.stress #history { min-width: 0; margin-top: 16px; }
+.stress #history h2 { margin: 0; }
+.stress #history-list { display: grid; gap: 4px; max-height: 10em; overflow: auto; }
+.stress #history-list button {
+  white-space: normal; height: auto; text-align: start; padding: 6px;
+  justify-content: flex-start; min-width: 0; overflow-wrap: anywhere;
+}
+.stress #history-list [aria-pressed=true] {
+  color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground);
+  border: 1px solid var(--vscode-focusBorder);
+}
+.stress #history-warning { color: var(--att-bad); }
+.stress #history-feedback { color: var(--att-link); }
+.stress #history-detail header { margin-top: 10px; }
+.stress #shrink-settings, .stress #shrink-progress {
+  margin-top: 10px; padding: 8px 12px; border: 1px solid var(--att-border-strong); border-radius: var(--att-radius);
+}
+.stress #shrink-settings .fields, .stress #history-shrink { margin-top: 10px; }
+.stress .shrink-pair {
+  display: grid; gap: 8px; margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+.stress .shrink-pair > div { min-width: 0; }
+.stress #history-detail > pre, .stress #history-description, .stress .shrink-pair pre {
+  margin: 5px 0; padding: 8px; border: 1px solid var(--att-border); border-radius: 4px;
+  background: var(--att-surface); font: var(--att-code-size) var(--att-mono);
+  white-space: pre-wrap; max-height: 12em; overflow: auto; user-select: text;
+}
+.stress #history summary { cursor: pointer; margin: 8px 0; }
+.stress #history-diff:not(:empty) { margin: 12px 0; }
+@media (max-width: 380px) {
+  .stress .choices, .stress .controls { gap: 6px; }
+  .stress .btn { padding: 0 8px; }
+  .stress .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

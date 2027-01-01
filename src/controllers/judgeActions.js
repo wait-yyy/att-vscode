@@ -5,8 +5,16 @@ const path = require('node:path');
 const config = require('../config');
 const judge = require('../core/judge');
 const diagnosticsCore = require('../core/diagnostics');
+const { publishConversation } = require('../application/conversations');
+
+function trustedWorkspace() {
+  if (vscode.workspace.isTrusted === true) return true;
+  vscode.window.showWarningMessage('ATT 已阻止本地编译和运行。请先检查代码和工作区信任设置。');
+  return false;
+}
 
 async function runTests(ctx, { singleIndex = null } = {}) {
+  if (!trustedWorkspace()) return;
   if (ctx._failedTestSaves.has(ctx.currentTarget?.key)) {
     vscode.window.showWarningMessage('测试尚未保存成功，请在「测试」侧栏重试保存或读取磁盘版本。');
     return;
@@ -15,7 +23,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
   if (ctx.currentTarget && !ctx._runBusy && !ctx._submitBusy) {
     const previous = ctx.currentTarget;
     ctx.refreshActiveFile();
-    if (singleIndex != null && previous !== ctx.currentTarget) {
+    if (previous.key !== ctx.currentTarget?.key || (singleIndex != null && previous !== ctx.currentTarget)) {
       vscode.window.showWarningMessage('题目或测试已更新，请核对后重新选择要运行的用例。');
       return;
     }
@@ -38,6 +46,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   ctx.tasks.cancel('compile');
   const active = ctx.tasks.capture();
+  const valid = ctx.tasks.captureTestRun(t.key);
   ctx._runBusy = true;
   ctx._busyLabel = singleIndex == null ? '正在编译并运行测试…' : `正在运行测试 #${singleIndex + 1}…`;
   ctx.panel.post({ type: 'busy', busy: ctx._busyLabel });
@@ -45,6 +54,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
   ctx.updateStatusBar();
 
   let result;
+  const startedAt = Date.now();
   try {
     const code = await ctx.readSource(t.filePath);
     const compileOptions = judge.buildCompileOptions(t.language, config.compilerSettings());
@@ -61,6 +71,9 @@ async function runTests(ctx, { singleIndex = null } = {}) {
   }
 
   if (ctx._disposed) return;
+  // 独立文件没有写进度事务，CPH 可在运行中改写同一来源的用例。
+  const checkExternal = singleIndex != null || t.kind !== 'work';
+  if (valid() && active() && checkExternal) ctx.refreshActiveFile();
   if (singleIndex != null) {
     result = {
       ...result,
@@ -72,42 +85,41 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   const payload = { key: t.key, ts: Date.now(), singleIndex, ...result };
   const current = active() && ctx.currentTarget?.key === t.key;
-  const unchanged = current && JSON.stringify(singleIndex == null ? ctx.currentTarget.tests : [ctx.currentTarget.tests[singleIndex]]) === JSON.stringify(tests);
+  const unchanged = valid() && current && JSON.stringify(singleIndex == null ? ctx.currentTarget.tests : [ctx.currentTarget.tests[singleIndex]]) === JSON.stringify(tests);
   if (unchanged) {
     ctx.lastResult = payload;
     try {
-      await ctx.applyDiagnostics(t, result);
+      await ctx.applyDiagnostics(t, result, valid);
     } catch (error) {
       ctx.log('无法标注编译诊断：' + error.message);
     }
   }
   ctx._runBusy = false;
   ctx._busyLabel = '';
+  if (ctx._disposed) return;
 
-  if (singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
+  if (unchanged && valid() && active() && checkExternal) ctx.refreshActiveFile();
+  if (valid() && singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
     try {
-      ctx.store.recordRun({
-        problemId: t.problem.id,
-        title: t.problem.title,
-        verdict: result.verdict,
-        passed: result.passed,
-        total: result.total,
-        timeMs: result.timeMs,
-        language: t.language,
-      });
+      if (!ctx.recordResult(t, { ...result, startedAt }, tests, valid) && valid() && active()) {
+        ctx.lastResult = null;
+        ctx.refreshActiveFile();
+      }
     } catch (error) {
       ctx.log('记录运行结果失败：' + error.message);
     }
   }
 
   ctx.panel.post({ type: 'busy', busy: '' });
+  publishConversation(ctx);
   ctx.testsView.update(ctx.buildTestsViewState());
-  if (unchanged && active()) ctx.testsView.reveal(true);
+  if (unchanged && valid() && active() && ctx.lastResult === payload) ctx.testsView.reveal(true);
   if (singleIndex == null && t.problem.id > 0) ctx.refreshTree();
   ctx.updateStatusBar();
 }
 
 async function compileCheck(ctx) {
+  if (!trustedWorkspace()) return;
   const t = ctx.currentTarget;
   if (!t) {
     vscode.window.showWarningMessage('当前文件没有可编译的数据。');
@@ -125,6 +137,7 @@ async function compileCheck(ctx) {
   if (!isActive() || ctx.currentTarget?.key !== t.key) return;
   if (result.compiled) {
     ctx.lastResult = null;
+    publishConversation(ctx);
     ctx.testsView.refresh();
     ctx.diagnostics.clear();
     ctx.diagUri = null;
@@ -133,6 +146,7 @@ async function compileCheck(ctx) {
   }
   const payload = { key: t.key, ts: Date.now(), kind: 'compile', singleIndex: null, language: t.language, verdict: 'CE', total: 0, passed: 0, cases: [], timeMs: 0, compileError: result.error || '编译失败', error: '', timeLimitMs: t.problem.time_limit, memoryLimitMB: t.problem.memory_limit };
   ctx.lastResult = payload;
+  publishConversation(ctx);
   await ctx.applyDiagnostics(t, payload);
   if (!isActive()) return;
   ctx.testsView.update(ctx.buildTestsViewState());
@@ -140,7 +154,7 @@ async function compileCheck(ctx) {
   vscode.window.showErrorMessage('编译失败：已把错误标注到编辑器和「问题」面板，完整信息见侧边栏「测试」。');
 }
 
-async function applyDiagnostics(ctx, target, result) {
+async function applyDiagnostics(ctx, target, result, valid = () => true) {
   ctx.diagnostics.clear();
   ctx.diagUri = null;
   const output = result.compileError || (target.language === 'python' && result.cases?.find((item) => item.exitCode !== 0)?.stderr);
@@ -155,7 +169,7 @@ async function applyDiagnostics(ctx, target, result) {
   } catch {
     return;
   }
-  if (!active()) return;
+  if (!active() || !valid()) return;
   const list = parsed.map((item) => {
     const line = Math.min(Math.max(item.line - 1, 0), Math.max(doc.lineCount - 1, 0));
     const lineText = doc.lineAt(line).text;
