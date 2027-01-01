@@ -36,6 +36,10 @@
   ],
   "icon": "media/icon.png",
   "activationEvents": [
+    "onLanguage:cpp",
+    "onLanguage:c",
+    "onLanguage:python",
+    "onLanguage:java",
     "onStartupFinished",
     "onView:att.problems"
   ],
@@ -1175,7 +1179,7 @@
         },
         "att.snippets.completion": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "启用算法片段补全"
         },
         "att.snippets.prefix": {

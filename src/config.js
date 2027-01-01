@@ -101,9 +101,10 @@ function templateInfo(library) {
 }
 
 function snippetOptions() {
-  const get = (key, fallback) => cfg().get('snippets.' + key, fallback);
+  const settings = cfg();
+  const get = (key, fallback) => settings.get('snippets.' + key, fallback);
   const prefix = get('prefix', 'att_');
-  return { enabled: get('completion', false), prefix: /^[A-Za-z_][a-zA-Z0-9_]{1,23}$/.test(prefix) ? prefix : 'att_',
+  return { enabled: get('completion', true), prefix: /^[A-Za-z_][a-zA-Z0-9_]{1,23}$/.test(prefix) ? prefix : 'att_',
     prefer: get('preferLanguage', true), duplicates: get('duplicates', true),
     recent: Math.min(500, Math.max(1, Math.floor(Number(get('recentLimit', 50)) || 50))) };
 }

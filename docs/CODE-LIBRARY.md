@@ -37,7 +37,7 @@ int main() {
 
 | 设置 | 默认值 | 作用 |
 | --- | --- | --- |
-| `att.snippets.completion` | 关闭 | 开启后输入 `att_dsu`、`att_bit`、`att_lazyseg` 等，可用 Ctrl+Space 触发 |
+| `att.snippets.completion` | 开启 | 在源码中直接输入 `att_` 查看当前语言的片段，继续输入 `att_dsu` 等可筛选。无需打开模板库，也可用 Ctrl+Space 手动触发 |
 | `att.snippets.prefix` | `att_` | 2 到 24 个标识符字符，不能以数字开头。个人前缀只填后半部分 |
 | `att.snippets.preferLanguage` | 开启 | 快选先显示当前语言 |
 | `att.snippets.duplicates` | 开启 | 命令与管理页插入时提示重复 |

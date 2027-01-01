@@ -90,7 +90,7 @@ async function launch() {
     writeJson(path.join(profile, 'User/settings.json'), {
       'att.storage.path': path.join(root, phase === 'restore' ? 'B' : 'A'), 'att.companion.enabled': false,
       'att.panel.autoOpen': false, 'att.crawl.translate': false, 'telemetry.telemetryLevel': 'off',
-      'att.snippets.completion': true, 'workbench.colorTheme': theme, 'workbench.startupEditor': 'none',
+      'workbench.colorTheme': theme, 'workbench.startupEditor': 'none',
       'extensions.autoUpdate': false, 'extensions.autoCheckUpdates': false, 'window.restoreWindows': 'none',
     });
     const args = ['--new-window','--disable-telemetry','--disable-updates','--skip-welcome','--skip-release-notes',
@@ -158,6 +158,33 @@ async function run() {
       await wait(() => !ui.session, '关闭');
     }
     const fragment = () => lib.list({ query: '选区样例' }).rows[0];
+    if (phase === 'restore') {
+      // 独占窗口，避免另一测试窗口抢焦点。模拟先在首字母返回候选的语言服务。
+      const other = vscode.languages.registerCompletionItemProvider('cpp', {
+        provideCompletionItems: () => [new vscode.CompletionItem('att_dsu_copy')],
+      });
+      const doc = await vscode.workspace.openTextDocument({ language: 'cpp', content: '' });
+      await vscode.window.showTextDocument(doc);
+      await exec('workbench.action.focusActiveEditorGroup');
+      for (let i = 1; i <= 2; i++) {
+        step = '直接输入前缀 ' + i;
+        for (const text of 'att_dsu') {
+          await exec('type', { text });
+          await delay(90);
+        }
+        await delay(500);
+        await exec('acceptSelectedSuggestion');
+        await wait(() => doc.getText().includes('struct DSU'), '未打开模板库的自动补全 ' + i);
+        await wait(() => lib.get('builtin.cpp.dsu').uses === i, '补全记录 ' + i);
+        assert.ok(!ui.session);
+        await exec('editor.action.selectAll');
+        await exec('deleteLeft');
+        await wait(() => doc.getText() === '', '清空补全文档');
+      }
+      other.dispose();
+      await exec('workbench.action.revertAndCloseActiveEditor');
+      log('未打开模板库连续两次自动补全通过');
+    }
     await open();
     assert.equal(lib.list({ origin: 'builtin', kind: 'template' }).rows.length, 12);
     assert.equal(lib.list({ origin: 'builtin', kind: 'snippet' }).rows.length, 40);

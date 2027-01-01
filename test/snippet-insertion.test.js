@@ -8,11 +8,11 @@ const options = {};
 const window = { showWarningMessage: async () => undefined };
 const host = { window, EndOfLine: { CRLF:2 }, workspace: { getConfiguration: () => ({ get: (k,d) => options[k] ?? d }) },
   Selection: class { constructor(p) { this.start = p; } }, SnippetString: class { constructor(value) { this.value = value; } } };
-let insert;
+let insert, completions;
 const load = Module._load;
 try {
   Module._load = function (id, ...args) { return id === 'vscode' ? host : load.call(this,id,...args); };
-  ({ insert } = require('../src/controllers/snippet-editor'));
+  ({ insert, completions } = require('../src/controllers/snippet-editor'));
 } finally { Module._load = load; }
 
 function setup() {
@@ -80,4 +80,53 @@ test('重复位置和同名声明提示，补全开关、专用前缀与普通�
   assert.equal(completionPrefix('att_ds',{...opts,enabled:false}),undefined);
   assert.equal(completionPrefix('letter_att_ds',opts),undefined);
   assert.equal(completionPrefix('word',opts),undefined);
+});
+
+test('完整前缀仅触发一次刷新，尊重语言、补全开关和实时修改的前缀', async t => {
+  const { editor, doc } = setup();
+  editor.selections = [editor.selection];
+  const commands = [], disposed = [];
+  const subscription = name => ({ dispose: () => disposed.push(name) });
+  let changed, configure, provider;
+  host.workspace.onDidChangeTextDocument = fn => { changed = fn; return subscription('input'); };
+  host.workspace.onDidChangeConfiguration = fn => { configure = fn; return subscription('config'); };
+  host.languages = { registerCompletionItemProvider(_, p) { provider = p; return subscription('provider'); } };
+  host.commands = { executeCommand: async command => { commands.push(command); } };
+  host.Disposable = { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) };
+  const rows = [{ kind: 'snippet', language: 'cpp', prefix: 'dsu' }, { kind: 'template', language: 'java', prefix: 'dsu' }];
+  const registration = completions({ snapshot: () => ({ rows }) }, () => true);
+  t.after(() => {
+    delete options['snippets.prefix'];
+    delete options['snippets.completion'];
+    delete options.suggestOnTriggerCharacters;
+  });
+  async function type(line, text, reason) {
+    doc.lineAt = () => ({ text: line });
+    const range = { isEmpty: true, start: { line: 0, character: line.length - text.length } };
+    await changed({ document: doc, contentChanges: [{ range, text }], reason });
+    return commands.splice(0);
+  }
+  const refresh = ['hideSuggestWidget', 'editor.action.triggerSuggest'];
+  assert.deepEqual(await type('  att_', '_'), refresh);
+  assert.deepEqual(await type('att_dsu', 'att_dsu'), refresh);
+  assert.deepEqual(await type('att_dsu_', '_'), []);
+  assert.deepEqual(await type('letter_att_', '_'), []);
+  assert.deepEqual(await type('att_', '_', 1), []);
+  doc.languageId = 'java';
+  assert.deepEqual(await type('att_', '_'), []);
+  doc.languageId = 'cpp';
+  const update = () => configure({ affectsConfiguration: key => key === 'att.snippets' });
+  options['snippets.prefix'] = 'cp';
+  update();
+  assert.deepEqual(await type('att_', '_'), []);
+  assert.deepEqual(await type('cp', 'p'), refresh);
+  options.suggestOnTriggerCharacters = false;
+  assert.deepEqual(await type('cp', 'p'), []);
+  options.suggestOnTriggerCharacters = true;
+  options['snippets.completion'] = false;
+  update();
+  assert.deepEqual(await type('cp', 'p'), []);
+  assert.deepEqual(provider.provideCompletionItems(doc, { line: 0, character: 2 }), []);
+  registration.dispose();
+  assert.deepEqual(disposed.sort(), ['config', 'input', 'provider']);
 });

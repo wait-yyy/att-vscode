@@ -286,7 +286,7 @@ const SETTING_DEFAULTS = {
   'template.cPath': '',
   'template.pythonPath': '',
   'template.javaPath': '',
-  'snippets.completion': false,
+  'snippets.completion': true,
   'snippets.prefix': "att_",
   'snippets.preferLanguage': true,
   'snippets.duplicates': true,

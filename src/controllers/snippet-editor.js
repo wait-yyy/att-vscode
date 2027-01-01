@@ -135,16 +135,23 @@ function quickPick(lib, target, register) {
   });
 }
 
+function matchesSnippet(row, language, prefix, word) {
+  return row.kind === 'snippet' && row.language === language && row.prefix && (prefix + row.prefix).startsWith(word);
+}
+
 function completions(lib, live) {
-  return vscode.languages.registerCompletionItemProvider(languages, {
+  let options = config.snippetOptions();
+  const settings = vscode.workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('att.snippets')) options = config.snippetOptions();
+  });
+  const provider = vscode.languages.registerCompletionItemProvider(languages, {
     provideCompletionItems(document, position) {
-      const options = config.snippetOptions();
       const word = completionPrefix(document.lineAt(position.line).text.slice(0, position.character), options);
       if (!word || !live()) return [];
       const start = position.translate(0, -word.length);
       const snapshot = lib.snapshot();
-      const rows = snapshot.rows.filter(row => row.language === document.languageId && row.kind === 'snippet');
-      return rows.filter(row => row.prefix && (options.prefix + row.prefix).startsWith(word)).map(row => {
+      const rows = snapshot.rows.filter(row => matchesSnippet(row, document.languageId, options.prefix, word));
+      return rows.map(row => {
         const key = options.prefix + row.prefix;
         const suggestion = new vscode.CompletionItem({ label: key, description: row.name + (row.builtin ? ' · 内置' : ' · 个人') }, vscode.CompletionItemKind.Snippet);
         suggestion.range = new vscode.Range(start, position);
@@ -165,6 +172,27 @@ function completions(lib, live) {
       return suggestion;
     },
   }, '_');
+
+  // 下划线属于标识符。已有补全列表可能只在首字母时查询一次，完整前缀刚输入时需要重新请求。
+  const trigger = vscode.workspace.onDidChangeTextDocument(async ({ document, contentChanges, reason }) => {
+    if (!live() || !options.enabled || reason || contentChanges.length !== 1 || !languages.includes(document.languageId)) return;
+    const { text, range } = contentChanges[0];
+    if (!range.isEmpty || !text.includes(options.prefix.at(-1)) || !/^[a-zA-Z0-9_]+$/.test(text)) return;
+    const editor = vscode.window.activeTextEditor;
+    if (editor?.document !== document || editor.selections.length !== 1) return;
+    const end = range.start.character + text.length;
+    const word = completionPrefix(document.lineAt(range.start.line).text.slice(0, end), options);
+    if (!word || word.length - text.length >= options.prefix.length) return;
+    if (!vscode.workspace.getConfiguration('editor', document).get('suggestOnTriggerCharacters', true)) return;
+    try {
+      if (!lib.snapshot().rows.some(row => matchesSnippet(row, document.languageId, options.prefix, word))) return;
+      await vscode.commands.executeCommand('hideSuggestWidget');
+      if (live() && options.enabled && editor === vscode.window.activeTextEditor) {
+        await vscode.commands.executeCommand('editor.action.triggerSuggest');
+      }
+    } catch { /* 自动补全失败时不打断源码输入。 */ }
+  });
+  return vscode.Disposable.from(provider, trigger, settings);
 }
 
 module.exports = { insert, saveEditor, quickPick, completions, newFile, used, split };
