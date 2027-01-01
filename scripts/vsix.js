@@ -19,13 +19,21 @@ function packageSources() {
     'media/vendor/markdown-it/LICENSE', 'media/vendor/markdown-it/markdown-it.min.js',
     'media/vendor/katex/LICENSE', 'media/vendor/katex/katex.min.js', 'media/vendor/katex/katex.min.css']);
   const add = (dir, files) => files.forEach(file => names.add(dir + '/' + file));
-  add('media', ['att-activity.svg', 'icon.svg', 'conversation.js', 'idea-coach.js', 'kouhu.css', 'kouhu.js',
+  add('resources/snippets', ['catalog.json',
+    'binary.cpp', 'prefix.cpp', 'diff.cpp', 'prefix2.cpp', 'compress.cpp', 'twoptr.cpp',
+    'stack.cpp', 'deque.cpp', 'dsu.cpp', 'bit.cpp', 'seg.cpp', 'lazyseg.cpp',
+    'st.cpp', 'trie.cpp', 'bfs.cpp', 'dfs.cpp', 'dijkstra.cpp', 'floyd.cpp', 'topo.cpp',
+    'kruskal.cpp', 'tarjan.cpp', 'lca.cpp', 'knapsack.cpp', 'unbounded.cpp', 'lis.cpp',
+    'kmp.cpp', 'zfunc.cpp', 'gcd.cpp', 'qpow.cpp', 'sieve.cpp', 'binary.py', 'prefix.py',
+    'dsu.py', 'bfs.py', 'dfs.py', 'dijkstra.py', 'topo.py', 'lis.py', 'qpow.py',
+    'sieve.py']);
+  add('media', ['code-library.js', 'code-library.css', 'att-activity.svg', 'icon.svg', 'conversation.js', 'idea-coach.js', 'kouhu.css', 'kouhu.js',
     'output-diff.js', 'problem-filter.js', 'recommendations.js', 'rich-text.js', 'settings.css', 'settings.js',
     'shrink.js', 'stress-performance.js', 'stress.css', 'stress.js', 'tests-view.js', 'training.css',
     'training.js', 'webview.css', 'webview.js']);
   add('resources/icons/sites', ['atcoder.png', 'codeforces.png', 'hdu.png', 'luogu.png', 'nowcoder.png',
     'qoj.svg', 'vjudge.png']);
-  add('docs', ['ARCHITECTURE-AUDIT.md', 'ARCHITECTURE.md', 'CPH-PARITY.md', 'DATA-FLOW.md', 'DEVELOPMENT.md',
+  add('docs', ['CODE-LIBRARY.md', 'ARCHITECTURE-AUDIT.md', 'ARCHITECTURE.md', 'CPH-PARITY.md', 'DATA-FLOW.md', 'DEVELOPMENT.md',
     'GLOBAL-LIBRARY.md', 'LICENSE-att-web.txt', 'MODULES.md', 'PAT生成与发布指南.md', 'PERFORMANCE.md',
     'REFACTORING-PLAN.md', 'REFACTORING-REPORT.md', 'TROUBLESHOOTING.md', 'VERIFICATION.md', 'VERSIONING.md']);
   const katex = 'media/vendor/katex';

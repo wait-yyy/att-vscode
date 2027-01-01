@@ -1,0 +1,917 @@
+[
+  {
+    "id": "builtin.cpp.binary",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "二分查找",
+    "prefix": "binary",
+    "category": "基础算法",
+    "description": "查找第一个不小于目标的位置",
+    "time": "O(log n)",
+    "space": "O(1)",
+    "aliases": [
+      "Binary Search",
+      "lower bound"
+    ],
+    "tags": [
+      "binary",
+      "基础算法"
+    ],
+    "usage": "有序数组 a，目标 x。返回 0 基插入点，未找到返回 n。",
+    "notes": "区间 [l,r)，输入必须非降。",
+    "example": "first_ge({1, 3, 3}, 3); // 1",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.prefix",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "一维前缀和",
+    "prefix": "prefix",
+    "category": "基础算法",
+    "description": "静态数组区间和",
+    "time": "O(n)",
+    "space": "O(n)",
+    "aliases": [
+      "Prefix Sum"
+    ],
+    "tags": [
+      "prefix",
+      "基础算法"
+    ],
+    "usage": "a 从 0 起，返回 p，p[r]-p[l] 为 [l,r) 的和。",
+    "notes": "所有前缀及区间和须在 long long 内。",
+    "example": "auto p = prefix_sum({2,-1}); // p[2] = 1",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.diff",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "一维差分",
+    "prefix": "diff",
+    "category": "基础算法",
+    "description": "离线区间加后还原数组",
+    "time": "O(n + q)",
+    "space": "O(n)",
+    "aliases": [
+      "Difference Array"
+    ],
+    "tags": [
+      "diff",
+      "基础算法"
+    ],
+    "usage": "长度 n 初始全零，每个操作为 0 基 [l,r) 加 v。返回最终数组。",
+    "notes": "r 可等于 n，累加值不能超出 64 位。",
+    "example": "auto a = range_add(3, {{0,2,5}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <tuple>"
+  },
+  {
+    "id": "builtin.cpp.prefix2",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "二维前缀和",
+    "prefix": "prefix2",
+    "category": "基础算法",
+    "description": "常数时间求矩形和",
+    "time": "O(nm 初始化，1 查询)",
+    "space": "O(nm)",
+    "aliases": [
+      "2D Prefix Sum"
+    ],
+    "tags": [
+      "prefix2",
+      "基础算法"
+    ],
+    "usage": "用矩形数组初始化，sum(x,y,u,v) 返回 0 基 [x,u) × [y,v) 内元素和。",
+    "notes": "每行长度相同，累加与中间量使用 64 位。",
+    "example": "Prefix2D p({{1,2},{3,4}}); p.sum(0,0,2,2);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.compress",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "离散化",
+    "prefix": "compress",
+    "category": "基础算法",
+    "description": "保序映射到连续排名",
+    "time": "O(n log n)",
+    "space": "O(n)",
+    "aliases": [
+      "Coordinate Compression"
+    ],
+    "tags": [
+      "compress",
+      "基础算法"
+    ],
+    "usage": "传入整数数组，按原顺序返回去重后的 0 基排名。",
+    "notes": "相同值同排名，不能用排名差代替原距离。",
+    "example": "auto ranks = compress_values({7,-1,7});",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.twoptr",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "双指针",
+    "prefix": "twoptr",
+    "category": "基础算法",
+    "description": "非负数组和不超过上限的最长子数组",
+    "time": "O(n)",
+    "space": "O(1)",
+    "aliases": [
+      "Two Pointers",
+      "Sliding Window"
+    ],
+    "tags": [
+      "twoptr",
+      "基础算法"
+    ],
+    "usage": "a 从 0 起，k 非负，返回最长连续长度，无解为 0。",
+    "notes": "负元素会破坏单调性。",
+    "example": "longest_at_most({1,2,4}, 3);",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.stack",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "单调栈",
+    "prefix": "stack",
+    "category": "基础算法",
+    "description": "右侧第一个严格更大的元素",
+    "time": "O(n)",
+    "space": "O(n)",
+    "aliases": [
+      "Monotonic Stack"
+    ],
+    "tags": [
+      "stack",
+      "基础算法"
+    ],
+    "usage": "输入 a，返回每个位置右侧目标的 0 基下标，不存在为 -1。",
+    "notes": "严格更大时相等值不能提前出栈。",
+    "example": "auto next = next_greater({2,2,3});",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.deque",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "单调队列",
+    "prefix": "deque",
+    "category": "基础算法",
+    "description": "滑动窗口最大值",
+    "time": "O(n)",
+    "space": "O(k，另计输出)",
+    "aliases": [
+      "Monotonic Queue",
+      "Sliding Window Maximum"
+    ],
+    "tags": [
+      "deque",
+      "基础算法"
+    ],
+    "usage": "a 从 0 起，返回各长度为 k 的窗口最大值。",
+    "notes": "k 非正或大于长度返回空。",
+    "example": "auto m = window_max({1,4,3}, 2);",
+    "dependencies": "C++17 · using namespace std; · <vector> <deque>"
+  },
+  {
+    "id": "builtin.cpp.dsu",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "并查集",
+    "prefix": "dsu",
+    "category": "数据结构",
+    "description": "动态合并集合并查询连通性",
+    "time": "O(n 初始化，单次均摊 α(n))",
+    "space": "O(n)",
+    "aliases": [
+      "DSU",
+      "Union Find",
+      "Disjoint Set Union"
+    ],
+    "tags": [
+      "dsu",
+      "数据结构"
+    ],
+    "usage": "DSU(n) 建立 0 至 n-1 单点集合。find 返回代表，unite 返回是否合并。",
+    "notes": "使用路径压缩和按大小合并，不支持直接撤销。",
+    "example": "DSU d(3); d.unite(0,1);",
+    "dependencies": "C++17 · using namespace std; · <vector> <utility>"
+  },
+  {
+    "id": "builtin.cpp.bit",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "树状数组",
+    "prefix": "bit",
+    "category": "数据结构",
+    "description": "单点加与前缀和",
+    "time": "O(n 初始化，log n 操作)",
+    "space": "O(n)",
+    "aliases": [
+      "BIT",
+      "Fenwick Tree",
+      "Binary Indexed Tree"
+    ],
+    "tags": [
+      "bit",
+      "数据结构"
+    ],
+    "usage": "初始化 n 个零，add(i,v) 给第 i 项加 v，sum(i) 返回 [1,i] 和。",
+    "notes": "下标从 1 开始，sum(0)=0，所有和需在 64 位范围内。",
+    "example": "Fenwick bit(4); bit.add(1,7); bit.sum(3);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.seg",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "线段树",
+    "prefix": "seg",
+    "category": "数据结构",
+    "description": "迭代单点赋值与区间和",
+    "time": "O(n 初始化，log n 操作)",
+    "space": "O(n)",
+    "aliases": [
+      "Segment Tree"
+    ],
+    "tags": [
+      "seg",
+      "数据结构"
+    ],
+    "usage": "SegTree(n) 初值为零，set(i,v) 赋值，sum(l,r) 返回 0 基 [l,r) 的和。",
+    "notes": "注意赋值与加法区别，和不能超过 64 位。",
+    "example": "SegTree s(5); s.set(2,9); s.sum(0,3);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.lazyseg",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "带懒标记线段树",
+    "prefix": "lazyseg",
+    "category": "数据结构",
+    "description": "区间加与区间求和",
+    "time": "O(n 初始化，log n 操作)",
+    "space": "O(n)",
+    "aliases": [
+      "Lazy Segment Tree",
+      "Range Add"
+    ],
+    "tags": [
+      "lazyseg",
+      "数据结构"
+    ],
+    "usage": "LazySeg(n) 初值为零，add(l,r,v) 区间加，sum(l,r) 返回 0 基 [l,r) 和。",
+    "notes": "子区间操作前需下传标记。乘积及总和不可溢出。",
+    "example": "LazySeg s(4); s.add(0,3,5); s.sum(1,4);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.st",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "ST 表",
+    "prefix": "st",
+    "category": "数据结构",
+    "description": "静态区间最小值",
+    "time": "O(n log n 预处理，1 查询)",
+    "space": "O(n log n)",
+    "aliases": [
+      "Sparse Table",
+      "RMQ"
+    ],
+    "tags": [
+      "st",
+      "数据结构"
+    ],
+    "usage": "由数组 a 构建，query(l,r) 返回非空 0 基 [l,r) 最小值。",
+    "notes": "重叠区间法不适用于区间和。",
+    "example": "SparseTable s({3,2,1}); s.query(0,2);",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.trie",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "字典树",
+    "prefix": "trie",
+    "category": "数据结构",
+    "description": "插入小写单词并统计出现次数",
+    "time": "O(每次 L)",
+    "space": "O(26 × 总字符数)",
+    "aliases": [
+      "Trie",
+      "Prefix Tree"
+    ],
+    "tags": [
+      "trie",
+      "数据结构"
+    ],
+    "usage": "从根节点 0 开始，insert(s) 插入，count(s) 返回完整单词次数。",
+    "notes": "仅接受 a 至 z，重复插入累计计数。",
+    "example": "Trie t; t.insert(\"cat\"); t.count(\"cat\");",
+    "dependencies": "C++17 · using namespace std; · <vector> <string>"
+  },
+  {
+    "id": "builtin.cpp.bfs",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "广度优先搜索",
+    "prefix": "bfs",
+    "category": "图论",
+    "description": "无权图单源最短路",
+    "time": "O(n + m)",
+    "space": "O(n)",
+    "aliases": [
+      "BFS",
+      "Breadth First Search"
+    ],
+    "tags": [
+      "bfs",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g，合法起点 s，返回距离数组。",
+    "notes": "不可达为 -1。不能用于一般带权图。",
+    "example": "auto d = bfs({{1},{}},0);",
+    "dependencies": "C++17 · using namespace std; · <vector> <queue>"
+  },
+  {
+    "id": "builtin.cpp.dfs",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "深度优先搜索",
+    "prefix": "dfs",
+    "category": "图论",
+    "description": "迭代遍历可达点",
+    "time": "O(n + m)",
+    "space": "O(n + m)",
+    "aliases": [
+      "DFS",
+      "Depth First Search"
+    ],
+    "tags": [
+      "dfs",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g，合法起点 s，返回深度优先访问顺序。",
+    "notes": "显式栈避免递归过深。可能重复入栈，出栈时判重。",
+    "example": "auto order = dfs({{1},{}},0);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.cpp.dijkstra",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "Dijkstra 最短路",
+    "prefix": "dijkstra",
+    "category": "图论",
+    "description": "堆优化非负权单源最短路",
+    "time": "O(n + m log(m+2))",
+    "space": "O(n + m)",
+    "aliases": [
+      "Dijkstra",
+      "SSSP"
+    ],
+    "tags": [
+      "dijkstra",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g[u] 存 (v,权重)，从 s 出发返回距离数组。",
+    "notes": "仅限非负 int 边权，有限距离须小于 2^62，该值表示不可达。",
+    "example": "auto d = dijkstra({{{1,5}},{}},0);",
+    "dependencies": "C++17 · using namespace std; · <vector> <utility> <queue> <functional>"
+  },
+  {
+    "id": "builtin.cpp.floyd",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "Floyd 全源最短路",
+    "prefix": "floyd",
+    "category": "图论",
+    "description": "稠密图全点对最短路",
+    "time": "O(n³)",
+    "space": "O(n²)",
+    "aliases": [
+      "Floyd Warshall",
+      "APSP"
+    ],
+    "tags": [
+      "floyd",
+      "图论"
+    ],
+    "usage": "传入 0 基方阵，主对角为 0，重边取最小值。返回最短路矩阵。",
+    "notes": "缺边为 2^62，有限路径绝对值小于该值，不允许负环。",
+    "example": "auto d = floyd({{0,2},{3,0}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.topo",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "拓扑排序",
+    "prefix": "topo",
+    "category": "图论",
+    "description": "按入度消去有向图顶点",
+    "time": "O(n + m)",
+    "space": "O(n)",
+    "aliases": [
+      "Topological Sort",
+      "Kahn"
+    ],
+    "tags": [
+      "topo",
+      "图论"
+    ],
+    "usage": "0 基有向邻接表 g，返回合法拓扑序。",
+    "notes": "有环返回 nullopt，空图返回空序列。",
+    "example": "auto order = topo({{1},{}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <optional>"
+  },
+  {
+    "id": "builtin.cpp.kruskal",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "Kruskal 最小生成树",
+    "prefix": "kruskal",
+    "category": "图论",
+    "description": "按边权从小到大合并连通块",
+    "time": "O(n + m log(m+2))",
+    "space": "O(n + m)",
+    "aliases": [
+      "MST",
+      "Kruskal"
+    ],
+    "tags": [
+      "kruskal",
+      "图论"
+    ],
+    "usage": "n 个 0 基顶点，边为 (权重,u,v)，返回无向图最小生成树权重。",
+    "notes": "非连通返回 nullopt，允许负权、重边，空图约定为 0。",
+    "example": "auto w = kruskal(2, {{3,0,1}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <tuple> <optional> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.tarjan",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "Tarjan 强连通分量",
+    "prefix": "tarjan",
+    "category": "图论",
+    "description": "有向图强连通分量编号",
+    "time": "O(n + m)",
+    "space": "O(n)",
+    "aliases": [
+      "SCC",
+      "Tarjan"
+    ],
+    "tags": [
+      "tarjan",
+      "图论"
+    ],
+    "usage": "输入 0 基邻接表 g，返回各点分量编号，从 0 开始。",
+    "notes": "回边只看仍在栈内的点。深链递归可能溢出。",
+    "example": "auto c = tarjan({{1},{0}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.lca",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "LCA 倍增算法",
+    "prefix": "lca",
+    "category": "树上算法",
+    "description": "在线查询树上最近公共祖先",
+    "time": "O(n log n 构建，log n 查询)",
+    "space": "O(n log n)",
+    "aliases": [
+      "Lowest Common Ancestor",
+      "Binary Lifting"
+    ],
+    "tags": [
+      "lca",
+      "树上算法"
+    ],
+    "usage": "传入非空 0 基无向树和根，query(u,v) 返回祖先编号。",
+    "notes": "输入必须连通且无环。根的父亲设为自身。",
+    "example": "LCA l({{1},{0}},0); l.query(0,1);",
+    "dependencies": "C++17 · using namespace std; · <vector> <utility>"
+  },
+  {
+    "id": "builtin.cpp.knapsack",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "01 背包",
+    "prefix": "knapsack",
+    "category": "动态规划",
+    "description": "每件物品最多选择一次",
+    "time": "O(n(W+1))",
+    "space": "O(W+1)",
+    "aliases": [
+      "0/1 Knapsack"
+    ],
+    "tags": [
+      "knapsack",
+      "动态规划"
+    ],
+    "usage": "容量 W 非负，数组元素 (正重量,价值)，返回不超过容量的最大价值。",
+    "notes": "容量倒序，避免重复。下标 0 至 W，答案用 64 位。",
+    "example": "knapsack(4, {{2,3}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <utility> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.unbounded",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "完全背包",
+    "prefix": "unbounded",
+    "category": "动态规划",
+    "description": "每种物品可选任意次",
+    "time": "O(n(W+1))",
+    "space": "O(W+1)",
+    "aliases": [
+      "Unbounded Knapsack"
+    ],
+    "tags": [
+      "unbounded",
+      "动态规划"
+    ],
+    "usage": "容量 W 非负，数组元素 (正重量,价值)，返回不超过容量的最大价值。",
+    "notes": "容量正序，允许重复。下标 0 至 W，答案用 64 位。",
+    "example": "unbounded(4, {{2,3}});",
+    "dependencies": "C++17 · using namespace std; · <vector> <utility> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.lis",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "最长上升子序列",
+    "prefix": "lis",
+    "category": "动态规划",
+    "description": "求严格递增子序列长度",
+    "time": "O(n log(n+1))",
+    "space": "O(n)",
+    "aliases": [
+      "LIS",
+      "Longest Increasing Subsequence"
+    ],
+    "tags": [
+      "lis",
+      "动态规划"
+    ],
+    "usage": "输入 0 基序列 a，返回长度，空序列为 0。",
+    "notes": "非严格递增改用 upper_bound，tails 不是原序列路径。",
+    "example": "lis({1,1,3}); // 2",
+    "dependencies": "C++17 · using namespace std; · <vector> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.kmp",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "KMP 字符串匹配",
+    "prefix": "kmp",
+    "category": "字符串",
+    "description": "查找所有匹配位置，允许重叠",
+    "time": "O(n + m)",
+    "space": "O(m，另计输出)",
+    "aliases": [
+      "Knuth Morris Pratt",
+      "KMP"
+    ],
+    "tags": [
+      "kmp",
+      "字符串"
+    ],
+    "usage": "传入文本 s 和模式 p，返回 0 基起点列表。",
+    "notes": "空模式匹配所有 n+1 个间隙。按字节比较。",
+    "example": "auto hits = kmp(\"aaa\",\"aa\");",
+    "dependencies": "C++17 · using namespace std; · <vector> <string>"
+  },
+  {
+    "id": "builtin.cpp.zfunc",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "Z 函数",
+    "prefix": "zfunc",
+    "category": "字符串",
+    "description": "前缀与各后缀最长公共前缀",
+    "time": "O(n)",
+    "space": "O(n)",
+    "aliases": [
+      "Z Algorithm",
+      "Extended KMP"
+    ],
+    "tags": [
+      "zfunc",
+      "字符串"
+    ],
+    "usage": "输入字符串 s，z[i] 为从 0 基 i 开始的匹配长度。",
+    "notes": "约定 z[0]=0，维护区间 [l,r)。",
+    "example": "auto z = z_function(\"aaa\");",
+    "dependencies": "C++17 · using namespace std; · <vector> <string> <algorithm>"
+  },
+  {
+    "id": "builtin.cpp.gcd",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "最大公约数与扩展欧几里得",
+    "prefix": "gcd",
+    "category": "数学",
+    "description": "求最大公约数及贝祖等式系数",
+    "time": "O(log(max(a,b)+2))",
+    "space": "O(log(max(a,b)+2))",
+    "aliases": [
+      "GCD",
+      "Extended Euclidean Algorithm",
+      "exgcd"
+    ],
+    "tags": [
+      "gcd",
+      "数学"
+    ],
+    "usage": "非负 int a,b，返回三元组 (g,x,y)，满足 ax+by=g=gcd(a,b)。",
+    "notes": "无下标，约定 gcd(0,0)=0，系数使用 long long。",
+    "example": "auto [g,x,y] = exgcd(18,12);",
+    "dependencies": "C++17 · using namespace std; · <tuple>"
+  },
+  {
+    "id": "builtin.cpp.qpow",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "快速幂",
+    "prefix": "qpow",
+    "category": "数学",
+    "description": "二进制模幂",
+    "time": "O(log(b+2))",
+    "space": "O(1)",
+    "aliases": [
+      "Binary Exponentiation",
+      "Power Mod"
+    ],
+    "tags": [
+      "qpow",
+      "数学"
+    ],
+    "usage": "整数 a，非负指数 b，正 int 模数 mod。返回 a 的 b 次方模 mod。",
+    "notes": "无下标，乘积提升为 64 位。零次幂取 1 再取模。",
+    "example": "qpow(-2,3,5); // 2",
+    "dependencies": "C++17 · using namespace std; · <cstdint>"
+  },
+  {
+    "id": "builtin.cpp.sieve",
+    "kind": "snippet",
+    "language": "cpp",
+    "name": "埃氏筛",
+    "prefix": "sieve",
+    "category": "数学",
+    "description": "枚举不超过上界的质数",
+    "time": "O(n log log n)",
+    "space": "O(n)",
+    "aliases": [
+      "Sieve of Eratosthenes",
+      "Prime Sieve"
+    ],
+    "tags": [
+      "sieve",
+      "数学"
+    ],
+    "usage": "非负上界 n，返回递增质数数组，从 0 起。",
+    "notes": "0 和 1 不是质数，平方在 64 位计算。",
+    "example": "auto primes = sieve(10);",
+    "dependencies": "C++17 · using namespace std; · <vector>"
+  },
+  {
+    "id": "builtin.python.binary",
+    "kind": "snippet",
+    "language": "python",
+    "name": "二分查找",
+    "prefix": "binary",
+    "category": "基础算法",
+    "description": "查找第一个不小于目标的位置",
+    "time": "O(log n)",
+    "space": "O(1)",
+    "aliases": [
+      "Binary Search",
+      "lower bound"
+    ],
+    "tags": [
+      "binary",
+      "基础算法"
+    ],
+    "usage": "有序数组 a，目标 x。返回 0 基插入点，未找到返回 n。",
+    "notes": "区间 [l,r)，输入必须非降。",
+    "example": "first_ge([1,3,3], 3)  # 1",
+    "dependencies": "Python 3 · bisect"
+  },
+  {
+    "id": "builtin.python.prefix",
+    "kind": "snippet",
+    "language": "python",
+    "name": "一维前缀和",
+    "prefix": "prefix",
+    "category": "基础算法",
+    "description": "静态数组区间和",
+    "time": "O(n)",
+    "space": "O(n)",
+    "aliases": [
+      "Prefix Sum"
+    ],
+    "tags": [
+      "prefix",
+      "基础算法"
+    ],
+    "usage": "a 从 0 起，返回 p，p[r]-p[l] 为 [l,r) 的和。",
+    "notes": "Python 整数支持任意精度。",
+    "example": "prefix_sum([3,-1])  # [0,3,2]",
+    "dependencies": "Python 3 标准库"
+  },
+  {
+    "id": "builtin.python.dsu",
+    "kind": "snippet",
+    "language": "python",
+    "name": "并查集",
+    "prefix": "dsu",
+    "category": "数据结构",
+    "description": "动态合并集合并查询连通性",
+    "time": "O(n 初始化，单次均摊 α(n))",
+    "space": "O(n)",
+    "aliases": [
+      "DSU",
+      "Union Find",
+      "Disjoint Set Union"
+    ],
+    "tags": [
+      "dsu",
+      "数据结构"
+    ],
+    "usage": "DSU(n) 建立 0 至 n-1 单点集合。find 返回代表，unite 返回是否合并。",
+    "notes": "使用路径压缩和按大小合并，不支持直接撤销。",
+    "example": "d = DSU(3)\nd.unite(0, 1)",
+    "dependencies": "Python 3 标准库"
+  },
+  {
+    "id": "builtin.python.bfs",
+    "kind": "snippet",
+    "language": "python",
+    "name": "广度优先搜索",
+    "prefix": "bfs",
+    "category": "图论",
+    "description": "无权图单源最短路",
+    "time": "O(n + m)",
+    "space": "O(n)",
+    "aliases": [
+      "BFS",
+      "Breadth First Search"
+    ],
+    "tags": [
+      "bfs",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g，合法起点 s，返回距离数组。",
+    "notes": "不可达为 -1。不能用于一般带权图。",
+    "example": "bfs([[1], []], 0)",
+    "dependencies": "Python 3 · collections.deque"
+  },
+  {
+    "id": "builtin.python.dfs",
+    "kind": "snippet",
+    "language": "python",
+    "name": "深度优先搜索",
+    "prefix": "dfs",
+    "category": "图论",
+    "description": "迭代遍历可达点",
+    "time": "O(n + m)",
+    "space": "O(n + m)",
+    "aliases": [
+      "DFS",
+      "Depth First Search"
+    ],
+    "tags": [
+      "dfs",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g，合法起点 s，返回深度优先访问顺序。",
+    "notes": "显式栈避免递归过深。可能重复入栈，出栈时判重。",
+    "example": "dfs([[1], []], 0)",
+    "dependencies": "Python 3 标准库"
+  },
+  {
+    "id": "builtin.python.dijkstra",
+    "kind": "snippet",
+    "language": "python",
+    "name": "Dijkstra 最短路",
+    "prefix": "dijkstra",
+    "category": "图论",
+    "description": "堆优化非负权单源最短路",
+    "time": "O(n + m log(m+2))",
+    "space": "O(n + m)",
+    "aliases": [
+      "Dijkstra",
+      "SSSP"
+    ],
+    "tags": [
+      "dijkstra",
+      "图论"
+    ],
+    "usage": "0 基邻接表 g[u] 存 (v,权重)，从 s 出发返回距离数组。",
+    "notes": "仅接受非负权，不可达为 float(\"inf\")。",
+    "example": "dijkstra([[(1, 5)], []], 0)",
+    "dependencies": "Python 3 · heapq"
+  },
+  {
+    "id": "builtin.python.topo",
+    "kind": "snippet",
+    "language": "python",
+    "name": "拓扑排序",
+    "prefix": "topo",
+    "category": "图论",
+    "description": "按入度消去有向图顶点",
+    "time": "O(n + m)",
+    "space": "O(n)",
+    "aliases": [
+      "Topological Sort",
+      "Kahn"
+    ],
+    "tags": [
+      "topo",
+      "图论"
+    ],
+    "usage": "0 基有向邻接表 g，返回合法拓扑序。",
+    "notes": "有环返回 None，空图返回空列表。",
+    "example": "topo([[1], []])",
+    "dependencies": "Python 3 · collections.deque"
+  },
+  {
+    "id": "builtin.python.lis",
+    "kind": "snippet",
+    "language": "python",
+    "name": "最长上升子序列",
+    "prefix": "lis",
+    "category": "动态规划",
+    "description": "求严格递增子序列长度",
+    "time": "O(n log(n+1))",
+    "space": "O(n)",
+    "aliases": [
+      "LIS",
+      "Longest Increasing Subsequence"
+    ],
+    "tags": [
+      "lis",
+      "动态规划"
+    ],
+    "usage": "输入 0 基序列 a，返回长度，空序列为 0。",
+    "notes": "非严格递增改用 bisect_right，tails 不是路径。",
+    "example": "lis([1, 1, 3])  # 2",
+    "dependencies": "Python 3 · bisect"
+  },
+  {
+    "id": "builtin.python.qpow",
+    "kind": "snippet",
+    "language": "python",
+    "name": "快速幂",
+    "prefix": "qpow",
+    "category": "数学",
+    "description": "二进制模幂",
+    "time": "O(log(b+2))",
+    "space": "O(1)",
+    "aliases": [
+      "Binary Exponentiation",
+      "Power Mod"
+    ],
+    "tags": [
+      "qpow",
+      "数学"
+    ],
+    "usage": "整数 a，非负指数 b，正 int 模数 mod。返回 a 的 b 次方模 mod。",
+    "notes": "无下标，按模乘次数计。零次幂取 1 再取模。",
+    "example": "qpow(-2, 3, 5)  # 2",
+    "dependencies": "Python 3 标准库"
+  },
+  {
+    "id": "builtin.python.sieve",
+    "kind": "snippet",
+    "language": "python",
+    "name": "埃氏筛",
+    "prefix": "sieve",
+    "category": "数学",
+    "description": "枚举不超过上界的质数",
+    "time": "O(n log log n)",
+    "space": "O(n)",
+    "aliases": [
+      "Sieve of Eratosthenes",
+      "Prime Sieve"
+    ],
+    "tags": [
+      "sieve",
+      "数学"
+    ],
+    "usage": "非负上界 n，返回递增质数数组，从 0 起。",
+    "notes": "0 和 1 不是质数。",
+    "example": "sieve(10)  # [2, 3, 5, 7]",
+    "dependencies": "Python 3 标准库"
+  }
+]

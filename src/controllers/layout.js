@@ -14,8 +14,28 @@ async function readSource(ctx, filePath) {
   return ctx.readText(filePath);
 }
 
-function readTemplateText(ctx, language) {
-  return config.templateText(language);
+const { renderTemplate } = require('../core/template-variables');
+const { detectOjByUrl } = require('../core/oj');
+const { SOURCE_FILE_BY_LANGUAGE } = require('../core/workspace');
+
+function readTemplateText(ctx, language, options = {}) {
+  const warn = message => vscode.window.showWarningMessage(message);
+  try {
+    const item = ctx.codes?.selected(language);
+    if (item) {
+      const problem = options.problem || {};
+      const rendered = renderTemplate(item, { ...problem, oj: problem.oj || detectOjByUrl(problem.source_url) || '' },
+        SOURCE_FILE_BY_LANGUAGE[language]);
+      if (!rendered.text.trim()) throw new Error('模板展开后为空');
+      options.cursor = rendered.cursor;
+      options.used = () => {
+        try { ctx.codes.used(item.id, config.snippetOptions().recent); }
+        catch { warn('源码已生成，未能记录模板使用次数。'); }
+      };
+      return rendered.text;
+    }
+  } catch { warn('代码库或默认模板不可用，将使用文件或内置模板。请检查 code-library/index.json。'); }
+  return config.legacyTemplate(language, warn)?.text ?? null;
 }
 
 /** 当前题面布局（供面板与设置面板使用）。 */
@@ -37,18 +57,19 @@ function sourceViewColumn(ctx) {
 }
 
 /** 打开源文件并按 att.panel.layout 排列题面与代码（right：代码左/题面右；left：题面左/代码右；same：同一标签组）。 */
-async function showSourceAndPanel(ctx, filePath, { tab = 'statement' } = {}) {
+async function showSourceAndPanel(ctx, filePath, { tab = 'statement', cursor } = {}) {
   const layout = config.panelSettings().layout;
   const autoOpen = config.autoOpenPanel();
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+  const selection = cursor && new vscode.Selection(cursor.line, cursor.character, cursor.line, cursor.character);
   if (layout === 'left' && autoOpen) {
     ctx.panel.ensure(true, vscode.ViewColumn.One);
-    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Two, preserveFocus: false });
+    await vscode.window.showTextDocument(doc, { selection, preview: false, viewColumn: vscode.ViewColumn.Two, preserveFocus: false });
   } else if (layout === 'same' && autoOpen) {
-    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+    await vscode.window.showTextDocument(doc, { selection, preview: false, viewColumn: vscode.ViewColumn.One });
     ctx.panel.ensure(true, vscode.ViewColumn.One);
   } else {
-    await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+    await vscode.window.showTextDocument(doc, { selection, preview: false, viewColumn: vscode.ViewColumn.One });
     if (autoOpen) ctx.panel.ensure(true, vscode.ViewColumn.Two);
   }
   if (autoOpen) ctx.panel.showTab(tab);

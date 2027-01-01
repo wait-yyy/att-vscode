@@ -5,6 +5,7 @@
 const vscode = require('vscode');
 const ports = require('./controller-ports');
 const { calibrateTraining } = require('./controllers/calibration');
+const { registerCodeLibrary } = require('./controllers/codeLibrary');
 const { registerStress } = require('./controllers/stress');
 
 function registerCommands(window) {
@@ -13,6 +14,7 @@ function registerCommands(window) {
     ctx.subscribe(vscode.commands.registerCommand(id, handler));
   };
   const targetUri = (arg) => (arg && arg.fsPath ? arg : null);
+  window.codeUI = registerCodeLibrary(reg, ports.codeLibrary(window));
   window.runCandidateStress = registerStress(reg, ports.stress(window));
 
   reg('att.openPanel', async (arg) => {

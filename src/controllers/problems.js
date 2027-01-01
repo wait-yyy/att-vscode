@@ -11,12 +11,12 @@ const { siteIcons, siteByLabel } = require('../ui/site-icons');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
 function prepareProblem(ctx, id, index, opened) {
-  return ctx.prepareWorkdir(id, index, workDir => {
+  return ctx.prepareWorkdir(id, index, (workDir, problem) => {
     const existing = ctx.existingSourceLanguage(workDir);
     const language = existing || config.templateLanguage();
-    return {
-      ...ctx.workdirOptions(), language, templateText: existing ? undefined : ctx.readTemplateText(language),
-    };
+    const options = { ...ctx.workdirOptions(), language, problem };
+    if (!existing) options.templateText = ctx.readTemplateText(language, options);
+    return options;
   }, opened);
 }
 
@@ -31,7 +31,7 @@ async function openProblem(ctx, id) {
     vscode.window.showWarningMessage(`没有找到题目 #${id}（可能已从「我的题目」移除）`);
     return;
   }
-  await ctx.showSourceAndPanel(scaffold.sourcePath, { tab: 'statement' });
+  await ctx.showSourceAndPanel(scaffold.sourcePath, { tab: 'statement', cursor: scaffold.cursor });
   ctx.syncActive();
   ctx.refreshTree();
 }

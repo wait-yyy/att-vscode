@@ -12,6 +12,10 @@ npm run test:host
 
 `verify` 先构建 `dist/extension.js`，再枚举一级 `test/*.test.js`。宿主默认验证两个项目和空窗口。如果有可信的 CPH 测试副本，在运行宿主前为当前终端设置 `CPH_DIR`。临时打包与成品复测命令见[从安装包复测](VERIFICATION.md#从安装包复测)。
 
+## 本机部署
+
+通过测试后执行 npm run deploy:local。脚本在系统临时目录生成独立 VSIX，打包前后核对清单，安装到桌面版 VS Code 后逐字节比对入口、页面和资源，同时核对命令和配置。已安装文件一致时跳过重复安装，检测到更高版本时停止。Windows 默认定位用户版 VS Code，其他位置可指定 VSCODE_EXE。运行中的窗口请保存工作后执行 Developer: Reload Window。此操作保留项目根目录正式附件，不打标签或发布。
+
 ## 增加一个 OJ
 
 先确定支持哪些入口，再决定哪些协议需要实现。以下示例可在仓库根目录用 Node 执行，通过 AtCoder 的单题和整场输入检查分派，无需访问网络。
@@ -37,6 +41,10 @@ assert.equal(catalog.crawl(services, contest), 'abc402')
 ```sh
 node --test test/platforms.test.js test/oj.test.js test/samples.test.js test/oj-login.test.js test/operations.test.js
 ```
+
+## 增加代码库条目
+
+模板放在 src/core/builtin-templates.js。算法在 resources/snippets/catalog.json 登记稳定 ID、复杂度、边界与可运行示例，正文按前缀和语言独立存放。同步 scripts/vsix.js 白名单、test/builtin-snippets.test.js、test/fixtures/builtin-check.*、scripts/host-suite.js 与使用指南。测试仅执行仓库内置代码。运行 node scripts/code-library-host.js 验证临时副本，node scripts/code-library-benchmark.js 使用合成数据测量性能。
 
 ## 增加命令和设置
 

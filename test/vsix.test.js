@@ -12,7 +12,8 @@ const { packageSources, verifyPackageList, verifyIdentity } = require('../script
 test('VSIX 清单包含面板、图标、字体和许可证，拒绝缺失、重复或夹带本地文件', () => {
   const approved = [...packageSources()];
   verifyPackageList(approved);
-  for (const name of ['media/stress.js', 'media/training.js', 'media/tests-view.js', 'resources/kouhu/SKILL.md',
+  for (const name of ['media/code-library.css', 'media/code-library.js', 'resources/snippets/catalog.json',
+    'resources/snippets/dsu.cpp', 'resources/snippets/dsu.py', 'media/stress.js', 'media/training.js', 'media/tests-view.js', 'resources/kouhu/SKILL.md',
     'resources/icons/sites/atcoder.png', 'media/vendor/katex/fonts/KaTeX_Main-Regular.woff2', 'docs/LICENSE-att-web.txt']) {
     assert.ok(approved.includes(name), name);
     assert.throws(() => verifyPackageList(approved.filter(f => f !== name)), /缺少/);
@@ -27,7 +28,7 @@ test('真实 vsce 按仓库忽略规则过滤临时目录里的合成敏感文�
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   for (const file of ['package.json', '.vscodeignore']) fs.copyFileSync(path.join(__dirname, '..', file), path.join(cwd, file));
   for (const name of ['README.md', 'media/stress.js', 'docs/VERIFICATION.md', 'HANDOFF.md', 'AGENTS.md',
-    'docs/HANDOFF.md', 'docs/LOCAL-ACCEPTANCE.md', 'ref/ATT-任务提示词/25.md', '.temp/pkg.vsix',
+    'code-library/index.json', 'docs/HANDOFF.md', 'docs/LOCAL-ACCEPTANCE.md', 'ref/ATT-任务提示词/25.md', '.temp/pkg.vsix',
     '.att/progress.json', 'media/.cph/example.prob', '.env', 'resources/.env.local', 'docs/credentials.json',
     'media/cookies.txt', 'resources/private.pem', 'capture.har.gz', 'docs/test.pcapng', 'docs/history.log.2']) {
     const file = path.join(cwd, name);

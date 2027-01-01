@@ -491,6 +491,67 @@
         "title": "读取年度训练热力图数据",
         "category": "ATT",
         "icon": "$(calendar)"
+      },
+      {
+        "command": "att.templates.open",
+        "title": "打开模板与算法库",
+        "category": "ATT",
+        "icon": "$(library)"
+      },
+      {
+        "command": "att.templates.create",
+        "title": "新建代码模板",
+        "category": "ATT"
+      },
+      {
+        "command": "att.templates.fromEditor",
+        "title": "将当前文件保存为代码模板",
+        "category": "ATT"
+      },
+      {
+        "command": "att.templates.setDefault",
+        "title": "设置默认模板",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.open",
+        "title": "打开算法片段库",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.insert",
+        "title": "插入算法片段",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.fromSelection",
+        "title": "保存选中代码为算法片段",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.create",
+        "title": "新建算法片段",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.import",
+        "title": "导入模板或片段",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.export",
+        "title": "导出模板或片段",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.favorites",
+        "title": "打开代码收藏",
+        "category": "ATT"
+      },
+      {
+        "command": "att.snippets.recent",
+        "title": "最近使用的代码",
+        "category": "ATT"
       }
     ],
     "menus": {
@@ -554,6 +615,11 @@
           "command": "att.newFolder",
           "when": "view == att.problems",
           "group": "navigation@6"
+        },
+        {
+          "command": "att.templates.open",
+          "when": "view == att.problems",
+          "group": "training@2"
         }
       ],
       "view/item/context": [
@@ -697,6 +763,32 @@
           "command": "att.deleteProblem",
           "when": "view == att.problems"
         }
+      ],
+      "editor/context": [
+        {
+          "submenu": "att.codeLibrary",
+          "when": "editorLangId =~ /^(cpp|c|python|java)$/",
+          "group": "att@1"
+        }
+      ],
+      "att.codeLibrary": [
+        {
+          "command": "att.snippets.insert",
+          "group": "library@0"
+        },
+        {
+          "command": "att.snippets.fromSelection",
+          "group": "library@1",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "att.templates.fromEditor",
+          "group": "library@2"
+        },
+        {
+          "command": "att.templates.open",
+          "group": "library@3"
+        }
       ]
     },
     "keybindings": [
@@ -786,22 +878,22 @@
         "att.template.cppPath": {
           "type": "string",
           "default": "",
-          "description": "C++ 自定义代码模板文件（绝对路径或相对工作区，如 .att/templates/main.cpp）；留空使用内置模板"
+          "description": "C++ 自定义代码模板文件（绝对路径或相对工作区，如 .att/templates/main.cpp）；未选择库模板时生效，留空继续回退"
         },
         "att.template.cPath": {
           "type": "string",
           "default": "",
-          "description": "C 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
+          "description": "C 自定义代码模板文件（绝对路径或相对工作区）；未选择库模板时生效，留空继续回退"
         },
         "att.template.pythonPath": {
           "type": "string",
           "default": "",
-          "description": "Python 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
+          "description": "Python 自定义代码模板文件（绝对路径或相对工作区）；未选择库模板时生效，留空继续回退"
         },
         "att.template.javaPath": {
           "type": "string",
           "default": "",
-          "description": "Java 自定义代码模板文件（绝对路径或相对工作区）；留空使用内置模板"
+          "description": "Java 自定义代码模板文件（绝对路径或相对工作区）；未选择库模板时生效，留空继续回退"
         },
         "att.template.language": {
           "type": "string",
@@ -1080,6 +1172,34 @@
           "type": "boolean",
           "default": true,
           "description": "在状态栏显示 ATT 入口（当前题目 / AI 状态）"
+        },
+        "att.snippets.completion": {
+          "type": "boolean",
+          "default": false,
+          "description": "启用算法片段补全"
+        },
+        "att.snippets.prefix": {
+          "type": "string",
+          "default": "att_",
+          "description": "片段补全前缀",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{1,23}$"
+        },
+        "att.snippets.preferLanguage": {
+          "type": "boolean",
+          "default": true,
+          "description": "优先推荐当前语言"
+        },
+        "att.snippets.duplicates": {
+          "type": "boolean",
+          "default": true,
+          "description": "插入时提醒重复代码"
+        },
+        "att.snippets.recentLimit": {
+          "type": "integer",
+          "default": 50,
+          "description": "最近使用记录数量",
+          "minimum": 1,
+          "maximum": 500
         }
       }
     },
@@ -1087,6 +1207,12 @@
       {
         "view": "att.problems",
         "contents": "还没有题目。\n\n[$(book) 首次使用向导](command:att.welcome) · [环境检测](command:att.diagnose)\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n[$(folder-opened) 迁移旧题库](command:att.migrateLibrary) · [打开全局数据目录](command:att.openWorkDir)\n\n全部文件夹共用这份题库。打开 CPH 生成的源文件可读取样例，或在测试侧栏将题目存入 ATT。"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "att.codeLibrary",
+        "label": "ATT · 模板与算法库"
       }
     ]
   },
@@ -1098,6 +1224,7 @@
     "test:vsix": "node scripts/build.js && node scripts/smoke.js --vsix",
     "verify": "node scripts/build.js && node scripts/test.js",
     "package": "node scripts/package.js",
+    "deploy:local": "node scripts/deploy-local.js",
     "release:bump": "node scripts/version.js",
     "publish:marketplace": "node scripts/publish-marketplace.js"
   },

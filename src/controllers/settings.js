@@ -44,7 +44,7 @@ async function buildSettingsState(ctx) {
       accounts: accountList,
       hduUsername: config.submitSettings().hduUsername,
       dataDir: ctx.storageRoot,
-      templates: config.templateInfo(),
+      templates: config.templateInfo(ctx.codes),
       layout: config.panelSettings().layout,
       companion: ctx.companionState(),
     },
@@ -75,17 +75,15 @@ async function resetSettings(ctx) {
       ctx.log(`重置设置项失败 ${key}：${error.message}`);
     }
   }
+  ctx.codes?.reset();
   ctx.log('已恢复 ATT 默认设置');
 }
 
 /** 创建 / 打开指定语言的自定义模板文件并启用（设置面板与命令共用）。 */
 async function manageTemplates(ctx) {
-  const items = [
-    { label: 'C++ 模板', description: config.templateInfo().find((x) => x.language === 'cpp').path || '内置模板', language: 'cpp' },
-    { label: 'C 模板', description: config.templateInfo().find((x) => x.language === 'c').path || '内置模板', language: 'c' },
-    { label: 'Python 模板', description: config.templateInfo().find((x) => x.language === 'python').path || '内置模板', language: 'python' },
-    { label: 'Java 模板', description: config.templateInfo().find((x) => x.language === 'java').path || '内置模板', language: 'java' },
-  ];
+  const items = config.templateInfo(ctx.codes).map(row => ({
+    label: row.label + ' 模板', description: row.name + ' · ' + row.source, language: row.language,
+  }));
   const pick = await vscode.window.showQuickPick(items, {
     title: 'ATT · 自定义代码模板',
     placeHolder: '选择要创建 / 编辑的模板文件（会自动启用；新建题目或未指定语言的独立模板时使用）',
@@ -93,6 +91,7 @@ async function manageTemplates(ctx) {
   if (!pick) return;
   const lang = pick.language;
   const key = config.TEMPLATE_PATH_KEYS[lang];
+  const version = ctx.codes?.snapshot().version;
   const configured = String(config.cfg().get(key, '') || '').trim();
   let target;
   try {
@@ -103,6 +102,7 @@ async function manageTemplates(ctx) {
   }
   const stored = target;
   await config.cfg().update(key, stored, vscode.ConfigurationTarget.Global);
+  ctx.codes?.reset(lang, version);
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target));
   await vscode.window.showTextDocument(doc, { preview: false, viewColumn: ctx.sourceViewColumn() });
   ctx.log(`已启用 ${config.TEMPLATE_LABELS[lang]} 模板：${stored}`);
@@ -112,6 +112,7 @@ async function manageTemplates(ctx) {
 
 /** 清除所有按语言的自定义模板，恢复内置模板。 */
 async function resetTemplates(ctx) {
+  ctx.codes?.reset();
   const keys = [...Object.values(config.TEMPLATE_PATH_KEYS), 'template.path'];
   for (const key of keys) {
     try {

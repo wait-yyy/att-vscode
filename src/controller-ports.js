@@ -66,6 +66,11 @@ function definePort({ read = [], write = [], call = [], settings = [], services 
   };
 }
 
+const codeLibrary = definePort({
+  read: ['codes', 'extensionUri', '_disposed', 'settingsPanel.exists'],
+  call: ['log', 'settingsPanel.sendState'],
+});
+
 const commands = definePort({
   read: ['currentTarget', 'storageRoot', 'conversations'],
   call: [
@@ -259,7 +264,7 @@ const kouhu = definePort({
 });
 
 const layout = definePort({
-  read: ['currentTarget'],
+  read: ['currentTarget', 'codes'],
   provide: () => ({ readText }),
   call: [
     'log', 'panel.ensure', 'panel.showTab', 'pushState', 'settingsPanel.ensure', 'showSourceAndPanel',
@@ -284,7 +289,7 @@ const library = definePort({
 });
 
 const lifecycle = definePort({
-  provide: window => ({ clearTrainingPreviews: () => window.training?.clearPreviews() }),
+  provide: window => ({ closeCodes: () => { window.codeUI?.dispose(); window.codes?.dispose(); }, clearTrainingPreviews: () => window.training?.clearPreviews() }),
   read: ['currentTarget', '_runBusy', 'settingsPanel.exists', 'aiState', 'conversations'],
   write: ['_receiverOverride', '_disposed', '_loginBrowser', 'stressResult', 'stressLibraryChanged', 'kouhuSave'],
   call: [
@@ -384,7 +389,7 @@ const settings = definePort({
   provide: window => ({
     ensureTemplate: (lang, configured) => workspace.ensureTemplate(window.storageRoot, lang, configured),
   }),
-  read: ['aiConfigured', 'settingsPanel.exists', 'storageRoot', 'version'],
+  read: ['aiConfigured', 'settingsPanel.exists', 'storageRoot', 'version', 'codes'],
   call: ['companionState', 'log', 'settingsPanel.sendState', 'sourceViewColumn'],
   settings: ['getAccounts', 'getActiveAccount', 'getLLMConfig'],
 });
@@ -458,5 +463,5 @@ const workdirs = definePort({
 
 module.exports = {
   commands, accounts, ai, browserLogin, calibration, companion, crawl, folders, judgeActions, kouhu, layout, stress,
-  library, lifecycle, lists, login, messages, moves, problems, settings, status, submit, targets, testCases, views, workdirs,
+  codeLibrary, library, lifecycle, lists, login, messages, moves, problems, settings, status, submit, targets, testCases, views, workdirs,
 };

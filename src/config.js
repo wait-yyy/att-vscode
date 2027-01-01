@@ -67,38 +67,45 @@ function resolveTemplatePath(value) {
  * 读取指定语言的代码模板文本：按语言的模板路径 → 旧版通用 template.path → 都缺失时返回 null（使用内置模板）。
  * @param {string} [language]
  */
-function templateText(language) {
-  const lang = Object.prototype.hasOwnProperty.call(TEMPLATE_PATH_KEYS, language) ? language : templateLanguage();
-  const candidates = [cfg().get(TEMPLATE_PATH_KEYS[lang], ''), cfg().get('template.path', '')];
-  for (const candidate of candidates) {
-    const resolved = resolveTemplatePath(candidate);
-    if (!resolved) continue;
+function legacyTemplate(language, warn) {
+  const lang = Object.hasOwn(TEMPLATE_PATH_KEYS, language) ? language : templateLanguage();
+  for (const key of [TEMPLATE_PATH_KEYS[lang], 'template.path']) {
+    const configured = cfg().get(key, '');
+    if (!configured) continue;
     try {
-      return require('node:fs').readFileSync(resolved, 'utf8');
-    } catch {
-      /* 继续尝试下一个候选 */
-    }
+      const file = resolveTemplatePath(configured);
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(require('node:fs').readFileSync(file));
+      if (text.trim() && !text.includes('\0')) return { text, name: path.basename(file), source: key === 'template.path' ? '通用文件' : '语言文件' };
+    } catch { /* 下一个候选 */ }
+    warn?.(TEMPLATE_LABELS[lang] + ' 模板文件不存在、为空或不是有效 UTF-8，将尝试下一可用模板。');
   }
   return null;
 }
 
-/** 各语言模板当前是否自定义（用于设置面板概览）。 */
-function templateInfo() {
-  const out = [];
-  for (const lang of Object.keys(TEMPLATE_PATH_KEYS)) {
-    const configured = cfg().get(TEMPLATE_PATH_KEYS[lang], '') || '';
-    const resolved = resolveTemplatePath(configured);
-    let exists = false;
-    if (resolved) {
-      try {
-        exists = require('node:fs').existsSync(resolved);
-      } catch {
-        exists = false;
-      }
-    }
-    out.push({ language: lang, label: TEMPLATE_LABELS[lang], path: configured ? String(configured) : '', resolved: resolved || '', exists, custom: !!(configured && exists) });
-  }
-  return out;
+function templateText(language) {
+  return legacyTemplate(language)?.text ?? null;
+}
+
+function templateInfo(library) {
+  return Object.keys(TEMPLATE_PATH_KEYS).map(language => {
+    const configured = cfg().get(TEMPLATE_PATH_KEYS[language], '');
+    const row = { language, label: TEMPLATE_LABELS[language], path: configured, resolved: resolveTemplatePath(configured) || '' };
+    try {
+      const chosen = library?.selected(language);
+      if (chosen) return { ...row, name: chosen.name, source: chosen.builtin ? '内置 · 已选' : '个人模板库', custom: !chosen.builtin };
+    } catch { row.warning = '代码库不可读'; }
+    const file = legacyTemplate(language, () => { row.warning = '文件不可用'; });
+    return { ...row, name: file?.name || TEMPLATE_LABELS[language] + ' 基础模板', source: file?.source || '内置',
+      exists: !!file, custom: !!file };
+  });
+}
+
+function snippetOptions() {
+  const get = (key, fallback) => cfg().get('snippets.' + key, fallback);
+  const prefix = get('prefix', 'att_');
+  return { enabled: get('completion', false), prefix: /^[A-Za-z_][a-zA-Z0-9_]{1,23}$/.test(prefix) ? prefix : 'att_',
+    prefer: get('preferLanguage', true), duplicates: get('duplicates', true),
+    recent: Math.min(500, Math.max(1, Math.floor(Number(get('recentLimit', 50)) || 50))) };
 }
 
 // 仅查询本扩展宿主可见的 CPH，不激活或改写其他扩展。
@@ -405,7 +412,7 @@ module.exports = {
   storageRoot,
   compilerSettings,
   templateLanguage,
-  templateText,
+  templateText, legacyTemplate, snippetOptions,
   templateInfo,
   resolveTemplatePath,
   TEMPLATE_PATH_KEYS,

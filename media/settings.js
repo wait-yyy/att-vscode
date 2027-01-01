@@ -146,12 +146,12 @@
         .map(
           (item) => `<div class="st-tpl-row ${item.custom ? 'active' : ''}">
             <span class="st-account-oj">${esc(item.label)}</span>
-            <span class="st-account-name">${esc(item.path || '内置模板')}</span>
-            <span class="st-account-tags">${item.custom ? '<span class="chip ok">自定义</span>' : item.path ? '<span class="chip warn">文件不存在</span>' : '<span class="chip muted">内置</span>'}</span>
+            <span class="st-account-name">${esc(item.name)}</span>
+            <span class="st-account-tags">${esc([item.source, item.warning].filter(Boolean).join(' · '))}</span>
           </div>`,
         )
         .join('');
-      return `<div class="st-block"><div class="st-block-title">各语言模板状态</div><div class="st-accounts">${rows}</div><div class="st-hint">模板文件默认放在全局数据目录的 templates/ 下；修改并保存模板后，新建题目会直接使用。</div></div>`;
+      return `<div class="st-block"><div class="st-block-title">各语言模板状态</div><div class="st-accounts">${rows}</div><div class="st-hint">模板库选择优先。通过「创建 / 编辑模板文件」启用旧文件，将取消该语言的库选择。只影响新建源码。</div></div>`;
     }
     if (sectionId === 'misc' && meta.dataDir) {
       return `<div class="st-block"><div class="st-block-title">数据目录</div><div class="st-path">${esc(meta.dataDir)}</div><div class="st-hint">所有项目和空窗口共用这里的题目、代码、测试与做题记录。旧项目请通过迁移命令合并。</div></div>`;

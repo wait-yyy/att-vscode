@@ -23,12 +23,7 @@ console.log('隔离测试目录', runDir);
 
 // ATT 从 CLI 安装目录加载。只有空测试驱动使用开发路径，避免解包测试掩盖安装问题。
 function installVsix(file) {
-  const bin = path.dirname(exe);
-  // Windows 的新版安装把 resources 放在以提交短码命名的版本目录内。
-  const candidates = ['', ...fs.readdirSync(bin).filter(name => /^[0-9a-f]{10}$/i.test(name))]
-    .map(name => path.join(bin, name, 'resources', 'app', 'out', 'cli.js')).filter(file => fs.existsSync(file));
-  if (candidates.length !== 1) throw new Error('未找到唯一的桌面版 VS Code CLI，请检查 VSCODE_EXE');
-  const [cli] = candidates;
+  const cli = require('./vscode-cli')(exe);
   const profile = path.join(runDir, 'installer');
   execFileSync(exe, [cli, '--user-data-dir', profile, '--extensions-dir', installedDir,
     '--disable-telemetry', '--install-extension', path.resolve(file)], {

@@ -23,7 +23,12 @@ function prepare(store, id, index, optionsFor, opened = false) {
     const problem = store.getProblem(id);
     if (!problem) return null;
     const workDir = store.findWorkDir(id, { index, problem }) || store.workDirFor(problem);
-    const scaffold = workspace.scaffoldWorkdir(workDir, problem, optionsFor(workDir));
+    const options = optionsFor(workDir, problem);
+    const scaffold = workspace.scaffoldWorkdir(workDir, problem, options);
+    if (scaffold.createdSource) {
+      scaffold.cursor = options.cursor;
+      options.used?.();
+    }
     if (opened) store.recordOpened(id);
     return scaffold;
   });

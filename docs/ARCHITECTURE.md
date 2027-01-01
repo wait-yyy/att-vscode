@@ -20,7 +20,7 @@ flowchart TD
   VS["VS Code 事件、命令与 CodeLens"] --> Entry["extension.js / commands.js"]
   Entry --> C["context.js · 组合与兼容入口"]
   C --> Ports["controller-ports · 每个窗口按需绑定"]
-  Ports --> Ctrl["controllers · 21 个交互模块"]
+  Ports --> Ctrl["controllers · 分领域交互模块"]
   Ports --> Lib["library-controller · 迁移提示与刷新"]
   C --> VP["application/view-ports · 页面接口"]
   VP --> View["树、题面、测试侧栏、设置与口胡"]
@@ -51,6 +51,10 @@ flowchart TD
 - **页面。** 题面、测试、设置、口胡共用 `ui/webview.js` 的资源地址、脚本随机标记、内容安全策略和监听器释放。前端通过消息交换业务数据。题面状态提供测试数量，测试侧栏持有完整用例和结果。题面缩放 70%–220%，通过 `globalState` 恢复。页面重建时可从 VS Code 保留的视图状态恢复待确认草稿，详见[保存协议](DATA-FLOW.md#测试编辑与恢复)。
 - **接收器。** `companion-server.js` 处理本机请求，`controllers/companion.js` 判断端口归属、入库与后续打开。检测到 CPH 时让出默认端口，自定义端口仅用于收题。外部缓存保持只读。详见[共存指南](CPH-PARITY.md)。
 - **持久化。** `config.storageRoot()` 在激活时确定根目录，默认 `~/.att`。`Store` 维护索引视图，`JsonRepository` 负责读取校验、版本和批量提交。工作目录、独立测试和迁移文件有各自的写入路径。备份与恢复见[全局题库指南](GLOBAL-LIBRARY.md)。
+
+## 模板与算法库
+
+每个窗口持有一个 CodeLibrary。controller-ports 按窗口绑定设置、布局和库命令。core 负责字段校验、变量、搜索与导入规划，application 协调带版本写入与编辑准备。CodeStorage 复用 JsonRepository、目录检查、写锁和同目录原子替换。个人数据在单个版本化 JSON 内提交，避免正文和索引部分成功。内置模板复用 DEFAULT_TEMPLATES，片段目录随扩展分发，正文按条读取。管理页只接收摘要页与当前详情，关闭释放会话与版本轮询。参见[使用指南](CODE-LIBRARY.md)。
 
 ## 题库检索
 

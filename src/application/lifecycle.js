@@ -24,6 +24,7 @@ async function handleConfigurationChanged(ctx, event, { notify, hasEditor }) {
     ctx.tasks.cancel('chat');
     ctx.tasks.cancel('kouhu');
     ctx.stressLibraryChanged = true;
+    ctx.closeCodes?.();
     ctx.tasks.cancel('calibration');
     ctx.tasks.cancel('stress');
     ctx.tasks.cancel('stressAi');
@@ -66,7 +67,7 @@ function dispose(ctx) {
   const failed = error => console.warn('ATT 释放窗口资源失败', error?.name);
   // 某个页面抛错也不能阻止余下资源关闭。同步释放宿主资源，异步关闭登录窗口。
   const steps = [
-    () => session?.close(), ctx.panel.dispose, ctx.settingsPanel.dispose, ctx.training.dispose, ctx.stressPanel.dispose,
+    () => ctx.closeCodes?.(), () => session?.close(), ctx.panel.dispose, ctx.settingsPanel.dispose, ctx.training.dispose, ctx.stressPanel.dispose,
     ctx.kouhuPanel.dispose, ctx.testsView.dispose, ctx.treeProvider.dispose,
     ctx.library.dispose, ctx.companion.stop, ctx.lensesChanged.dispose,
     ctx.statusBar.dispose, ctx.aiStatusBar.dispose, ctx.output.dispose, ctx.diagnostics.dispose,

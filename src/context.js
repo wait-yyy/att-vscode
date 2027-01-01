@@ -47,6 +47,8 @@ const lifecycle = require('./application/lifecycle');
 
 const { AI_TITLES, HINT_LEVEL_LABELS } = ai;
 
+const { CodeLibrary } = require('./application/code-library');
+
 class Context {
   /** @param {vscode.ExtensionContext} extContext */
   constructor(extContext) {
@@ -60,6 +62,7 @@ class Context {
     this.aiStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
 
     this.storageRoot = config.storageRoot();
+    this.codes = new CodeLibrary(this.storageRoot, this.resourceRoot, () => !this._disposed && !this.stressLibraryChanged);
     this.store = new Store({
       root: this.storageRoot,
       onReadError: (error) => {
@@ -129,7 +132,7 @@ class Context {
 
   openSettingsPanel() { return layout.openSettingsPanel(ports.layout(this)); }
   readSource(filePath) { return layout.readSource(ports.layout(this), filePath); }
-  readTemplateText(language) { return layout.readTemplateText(ports.layout(this), language); }
+  readTemplateText(language, options) { return layout.readTemplateText(ports.layout(this), language, options); }
   panelLayout() { return layout.panelLayout(ports.layout(this)); }
   defaultPanelColumn() { return layout.defaultPanelColumn(ports.layout(this)); }
   sourceViewColumn() { return layout.sourceViewColumn(ports.layout(this)); }

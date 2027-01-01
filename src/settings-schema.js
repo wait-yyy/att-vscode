@@ -98,7 +98,7 @@ const SETTINGS_SCHEMA = [
   {
     id: 'templates',
     title: '代码模板',
-    desc: '新建题目时生成的源码模板：可为每种语言单独指定模板文件，留空使用内置模板。模板修改保存后立即生效。',
+    desc: '代码库默认模板优先，其次为分语言文件、通用文件和内置模板。更改只影响新建源码。',
     fields: [
       {
         key: 'template.language',
@@ -111,11 +111,17 @@ const SETTINGS_SCHEMA = [
           ['java', 'Java'],
         ],
       },
-      { key: 'template.cppPath', label: 'C++ 模板文件', type: 'text', placeholder: '.att/templates/main.cpp', hint: '可用绝对路径或工作区相对路径，.att/templates/ 指向全局模板；留空使用内置 C++ 模板' },
-      { key: 'template.cPath', label: 'C 模板文件', type: 'text', placeholder: '.att/templates/main.c', hint: '留空使用内置 C 模板' },
-      { key: 'template.pythonPath', label: 'Python 模板文件', type: 'text', placeholder: '.att/templates/main.py', hint: '留空使用内置 Python 模板' },
-      { key: 'template.javaPath', label: 'Java 模板文件', type: 'text', placeholder: '.att/templates/Main.java', hint: '留空使用内置 Java 模板' },
+      { key: 'template.cppPath', label: 'C++ 模板文件', type: 'text', placeholder: '.att/templates/main.cpp', hint: '可用绝对路径或工作区相对路径，.att/templates/ 指向全局模板；未选择库模板时生效，留空继续回退' },
+      { key: 'template.cPath', label: 'C 模板文件', type: 'text', placeholder: '.att/templates/main.c', hint: '未选择库模板时生效，留空继续回退' },
+      { key: 'template.pythonPath', label: 'Python 模板文件', type: 'text', placeholder: '.att/templates/main.py', hint: '未选择库模板时生效，留空继续回退' },
+      { key: 'template.javaPath', label: 'Java 模板文件', type: 'text', placeholder: '.att/templates/Main.java', hint: '未选择库模板时生效，留空继续回退' },
       { key: 'template.path', label: '通用模板文件（旧版兼容）', type: 'text', placeholder: '仅在对应语言未单独设置时生效', hint: '旧版单一模板路径；建议改用上面的分语言模板' },
+      { key: 'snippets.completion', label: '启用算法片段补全', type: 'boolean' },
+      { key: 'snippets.prefix', label: '片段补全前缀', type: 'text' },
+      { key: 'snippets.preferLanguage', label: '优先推荐当前语言', type: 'boolean' },
+      { key: 'snippets.duplicates', label: '插入时提醒重复代码', type: 'boolean' },
+      { key: 'snippets.recentLimit', label: '最近使用记录数量', type: 'number', min: 1, max: 500 },
+      { key: '__action:library', label: '模板与算法库', type: 'action', action: 'att.templates.open', button: '打开代码库' },
       { key: '__action:templates', label: '模板文件', type: 'action', action: 'att.template.manage', button: '创建 / 编辑模板文件…', hint: '选择语言后自动在全局数据目录的 templates/ 下生成（保留已有内容）并启用' },
       { key: '__action:templateReset', label: '恢复内置模板', type: 'action', action: 'att.template.reset', button: '恢复全部内置模板' },
     ],
@@ -280,6 +286,11 @@ const SETTING_DEFAULTS = {
   'template.cPath': '',
   'template.pythonPath': '',
   'template.javaPath': '',
+  'snippets.completion': false,
+  'snippets.prefix': "att_",
+  'snippets.preferLanguage': true,
+  'snippets.duplicates': true,
+  'snippets.recentLimit': 50,
   'template.path': '',
   'compiler.cppStandard': 'gnu++23',
   'compiler.cStandard': 'c11',
@@ -322,6 +333,8 @@ function coerceSettingValue(field, raw) {
   if (field.key === 'storage.path' && String(raw || '').trim() && !require('node:path').isAbsolute(String(raw).trim())) {
     return { ok: false, error: '全局数据目录需要绝对路径，留空使用默认位置' };
   }
+  if (field.key === 'snippets.prefix' && !/^[A-Za-z_][A-Za-z0-9_]{1,23}$/.test(raw)) return { ok: false, error: '补全前缀需要 2–24 个标识符字符' };
+  if (field.key === 'snippets.recentLimit' && !Number.isInteger(Number(raw))) return { ok: false, error: '记录数量需要整数' };
   switch (field.type) {
     case 'boolean':
       return { ok: true, value: raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on' };

@@ -213,6 +213,11 @@ async function run() {
     await checkPanel('att.welcome', 'att.training');
     await checkPanel('att.openPanel', 'att.panel');
     await checkPanel('att.settings.open', 'att.settings');
+    await checkPanel('att.templates.open', 'att.codeLibrary');
+    const snippets = path.join(ext.extensionPath, 'resources', 'snippets');
+    const catalog = JSON.parse(fs.readFileSync(path.join(snippets, 'catalog.json'), 'utf8'));
+    assert.equal(catalog.length, 40);
+    for (const item of catalog) assert.ok(fs.statSync(path.join(snippets, item.prefix + (item.language === 'cpp' ? '.cpp' : '.py'))).size > 0);
     await checkPanel('att.kouhu.open', 'att.kouhu');
     await checkPanel('att.stress.open', 'att.stress');
     log(spec.name + ' · 已打开独立对拍面板');

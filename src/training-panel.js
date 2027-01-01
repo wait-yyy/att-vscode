@@ -9,6 +9,7 @@ const { ProblemFilter, selectContest } = require('./controllers/problem-filter')
 const { Recommendations } = require('./controllers/recommendations');
 
 const links = new Map([
+  ['codes', 'att.templates.open'],
   ['settings', 'att.settings.open'], ['crawl', 'att.crawl'], ['import', 'att.importProblems'],
   ['receiver', 'att.companion'], ['tests', 'att.tests.open'], ['importCph', 'att.importCph'],
 ]);

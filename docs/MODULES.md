@@ -14,6 +14,12 @@
 | `config.js`、`settings-schema.js` | 查询设置、模板和数据根目录，访问 VS Code 安全存储。设置页字段及输入校验由 `SETTINGS_SCHEMA`、`validateSettingsPayload` 管理 |
 | `library-controller.js`、`tree.js` | 监听索引变化、窗口聚焦和迁移提示，生成树节点，处理题库操作入口 |
 
+## 模板与算法库
+
+- src/controllers/codeLibrary.js 注册命令并协调页面，snippet-editor.js 处理 QuickPick、编辑和补全。src/code-library-panel.js 与 media/code-library.js、css 复用 WebviewSession 和主题。
+- src/application/code-library.js 维护个人快照、统计和默认关系，library-transfer.js 编排预览与导出，snippet-insertion.js 校验目标。
+- src/core/code-library.js、snippet-import.js、snippet-search.js、template-variables.js 和 builtin-templates.js 定义领域规则。src/infrastructure/storage/code-library.js 提供独立存储适配器。resources/snippets/ 保存元数据与正文。
+
 ## 控制器
 
 `controllers/` 下的函数以 `ctx` 为第一个参数。该参数是当前控制器专用的冻结接口。嵌套的服务也按方法声明。使用 `Context` 入口转发协作调用，避免控制器之间反向引用。

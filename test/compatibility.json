@@ -70,7 +70,19 @@
     "att.welcome",
     "att.diagnose",
     "att.importCph",
-    "att.getActivityHeatmap"
+    "att.getActivityHeatmap",
+    "att.templates.open",
+    "att.templates.create",
+    "att.templates.fromEditor",
+    "att.templates.setDefault",
+    "att.snippets.open",
+    "att.snippets.insert",
+    "att.snippets.fromSelection",
+    "att.snippets.create",
+    "att.snippets.import",
+    "att.snippets.export",
+    "att.snippets.favorites",
+    "att.snippets.recent"
   ],
   "settings": [
     "att.ai.provider",
@@ -123,7 +135,12 @@
     "att.tests.autoRunOnSave",
     "att.kouhu.language",
     "att.storage.path",
-    "att.statusBar.show"
+    "att.statusBar.show",
+    "att.snippets.completion",
+    "att.snippets.prefix",
+    "att.snippets.preferLanguage",
+    "att.snippets.duplicates",
+    "att.snippets.recentLimit"
   ],
   "keybindings": [
     {

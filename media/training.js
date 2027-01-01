@@ -184,7 +184,7 @@
         <p>语言选择保存到用户设置，用于新建源码。已有源码保留原语言。</p>
         <div class="actions"><select id="language" aria-label="默认语言">${options.join('')}</select>
           <button class="btn primary" data-act="diagnose" ${checking ? 'disabled' : ''}>${checking ? '正在检测…' : '一键诊断'}</button>
-          ${button('settings', 'ATT 设置')}${button('receiver', '接收器状态')}</div>
+          ${button('settings', 'ATT 设置')}${button('codes', '模板与算法库')}${button('receiver', '接收器状态')}</div>
         <p>诊断会编译运行四种语言的内置示例，跳过自定义附加参数。不会执行当前源码、访问 OJ 或读取登录信息。</p>
         <div aria-live="polite">${report ? table(['检查项', '状态', '说明'], report.map(r => `<tr><td>${esc(r.name)}</td>
           <td class="${r.ok ? 'pass' : 'attention'}">${r.ok ? '正常' : '请检查'}</td><td class="detail">${esc(r.detail)}</td></tr>`).join('')) : ''}</div>
