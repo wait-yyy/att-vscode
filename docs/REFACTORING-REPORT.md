@@ -1,6 +1,6 @@
 # ATT 架构重构报告
 
-**结论**　保留 2.0.0 清单和 JSON 数据格式。适合在隔离环境试用。发布前仍需在目标提交上运行双系统 CI，进行界面和迁移演练，并确定待发布版本。当前分支没有发布或升级日常安装。
+**重构阶段结论**　重构保留 2.0.0 清单和 JSON 数据格式。以下记录截至候选包验收，正式发布状态与安装包以 [GitHub Releases](https://github.com/wait-yyy/att-vscode/releases) 为准。
 
 基线为 `514ee52`，分支为 `refactor/att-architecture`，本次受测运行时代码为 `78deb71`。初始调用图和逐文件审计见[原始审计](ARCHITECTURE-AUDIT.md)，当前调用图见[架构说明](ARCHITECTURE.md)。[模块索引](MODULES.md)、[数据流](DATA-FLOW.md)和[开发指南](DEVELOPMENT.md)分别说明实现位置、写入条件和扩展方法。
 
