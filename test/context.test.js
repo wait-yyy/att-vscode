@@ -277,6 +277,40 @@ test('后台题面补全不能覆盖改名、移动或恢复已移除题目', as
   assert.equal(ctx.store.getProblem(1), null);
 });
 
+test('题库首次读根前无需刷新，两次读根之间只失效一次，重读包含所有更新', (t) => {
+  const ctx = makeContext(t);
+  ctx.problemViewConfig = () => ({ groupBy: 'none', sortBy: 'id' });
+  let changes = 0;
+  const tree = Object.assign(Object.create(ProblemTreeProvider.prototype), {
+    ctx, _emitter: { fire() { changes++; } },
+  });
+  tree.refresh();
+  assert.equal(changes, 0);
+  assert.equal(tree.getChildren().length, 2);
+  ctx.store.updateProblem(1, { title: '第一题' });
+  tree.refresh();
+  ctx.store.updateProblem(2, { title: '第二题' });
+  tree.refresh();
+  assert.equal(changes, 1);
+  assert.deepEqual(tree.getChildren().map(n => n.problem.title), ['第一题', '第二题']);
+  tree.refresh();
+  assert.equal(changes, 2);
+});
+
+test('题库来源和网站分组使用站点图标，比赛和无图标分组保留默认图标', (t) => {
+  const ctx = makeContext(t);
+  const icon = vscode.Uri.file('codeforces.png');
+  const tree = Object.assign(Object.create(ProblemTreeProvider.prototype), {
+    ctx, siteIcons: new Map([['codeforces', icon]]),
+  });
+  const [site] = tree.getChildren();
+  assert.equal(tree.getTreeItem(site).iconPath, icon);
+  assert.equal(tree.siteIconFor({ ...site, contestKey: 'round' }), null);
+  assert.equal(tree.siteIconFor({ ...site, site: 'other' }), null);
+  ctx.problemViewConfig = () => ({ groupBy: 'source' });
+  assert.equal(tree.getTreeItem(tree.getChildren()[0]).iconPath, icon);
+});
+
 test('同题出现于不同题单，树节点 ID 唯一', (t) => {
   const ctx = makeContext(t);
   ctx.problemViewConfig = () => ({ groupBy: 'list' });

@@ -15,20 +15,23 @@ let ext = process.env.ATT_EXTENSION_PATH || path.join(__dirname, '..');
 const logPath = path.join(runDir, 'host.log');
 console.log('隔离测试目录', runDir);
 
-// 宿主仍可能以 0 退出，单看标签页和命令是否存在会漏掉页面初始化警告。
-function checkWebviewLogs(userData, name) {
+// 宿主仍可能以 0 退出，单看标签页和命令是否存在会漏掉页面初始化或题库树错误。
+function checkHostLogs(userData, name) {
   const logs = path.join(userData, 'logs');
   const files = fs.existsSync(logs) ? fs.readdirSync(logs, { recursive: true })
     .filter((file) => path.basename(file) === 'exthost.log') : [];
-  if (!files.length) throw new Error(`${name} 未找到扩展宿主日志，无法检查页面安全策略：${logs}`);
+  if (!files.length) throw new Error(`${name} 未找到扩展宿主日志：${logs}`);
   for (const file of files) {
     const fullPath = path.join(logs, file);
     const content = fs.readFileSync(fullPath, 'utf8');
     if (/waityyy\.algorithm-training-tool\b.*webview-missing-csp/i.test(content)) {
       throw new Error(`${name} 检测到 ATT 页面缺少内容安全策略：${fullPath}`);
     }
+    if (/No tree item with id ['"][^\r\n'"]*att-(?:group|problem):/i.test(content)) {
+      throw new Error(`${name} 检测到 ATT 题库树节点失效：${fullPath}`);
+    }
   }
-  console.log(`[webview] ${name} · 宿主日志无 ATT 内容安全策略缺失警告`);
+  console.log(`[webview] ${name} · 宿主日志无 ATT 内容安全策略缺失或题库树节点失效`);
 }
 
 async function launch(name, attempts, cph = false) {
@@ -69,7 +72,7 @@ async function launch(name, attempts, cph = false) {
       else resolve();
     });
   });
-  checkWebviewLogs(userData, name);
+  checkHostLogs(userData, name);
 }
 
 async function main() {

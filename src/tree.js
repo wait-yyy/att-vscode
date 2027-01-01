@@ -48,6 +48,7 @@ class ProblemTreeProvider {
   constructor(ctx) {
     this.ctx = ctx;
     this._emitter = new vscode.EventEmitter();
+    this._rootRead = false;
     this.onDidChangeTreeData = this._emitter.event;
     this.dragMimeTypes = [DRAG_MIME];
     this.dropMimeTypes = [DRAG_MIME];
@@ -68,6 +69,10 @@ class ProblemTreeProvider {
   }
 
   refresh() {
+    // 首次加载前和根节点已失效时，下一次 getChildren 都会读取最新数据。
+    // 不重复清空宿主的节点映射，避免打断正在展开的分组。
+    if (!this._rootRead) return;
+    this._rootRead = false;
     this._emitter.fire();
   }
 
@@ -150,7 +155,7 @@ class ProblemTreeProvider {
 
   /** 网站节点对应的原站图标（找不到图标文件时返回 null，回退到 ThemeIcon）。 */
   siteIconFor(node) {
-    if (!node || node.mode !== 'group') return null;
+    if (node?.kind !== 'group') return null;
     let site = '';
     if (node.mode === 'origin' && !node.contestKey) site = node.site || '';
     else if (node.mode === 'source') site = SOURCE_SITE_IDS[node.group] || '';
@@ -183,7 +188,7 @@ class ProblemTreeProvider {
     if (origin.contestLabel && origin.contestLabel !== '单题') md.appendText(`网址分类：${origin.siteLabel} › ${origin.contestLabel}\n`);
     const memberships = listMemberships(problem, this.ctx.store.lists());
     if (memberships.length) {
-      md.appendText(`题单：${memberships.map((item) => (item.primary ? item.name : item.name)).join('、')}\n`);
+      md.appendText(`题单：${memberships.map((item) => item.name).join('、')}\n`);
     }
     if (problem.category) md.appendText(`自定义分类：${problem.category}\n`);
     const folderId = this.ctx.store.folderIdOf(problem);
@@ -200,6 +205,7 @@ class ProblemTreeProvider {
 
   getChildren(node) {
     if (!node) {
+      this._rootRead = true;
       const { groups, view } = this.config();
       if (!groups.length) return [];
       if (view.groupBy === 'none') return groups[0].problems.map((problem) => ({ kind: 'problem', problem }));
