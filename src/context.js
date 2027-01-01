@@ -32,6 +32,7 @@ const judgeActions = require('./controllers/judgeActions');
 const ai = require('./controllers/ai');
 const kouhu = require('./controllers/kouhu');
 const crawl = require('./controllers/crawl');
+const { normalizeCrawled } = require('./application/crawl');
 const browserLogin = require('./controllers/browserLogin');
 const login = require('./controllers/login');
 const accounts = require('./controllers/accounts');
@@ -225,7 +226,7 @@ class Context {
   crawlInteractive() { return crawl.crawlInteractive(this); }
   crawlTranslateOptions() { return crawl.crawlTranslateOptions(this); }
   crawl(rawText) { return this.tasks.run(null, () => crawl.crawl(this, rawText)); }
-  normalizeCrawled(problem) { return crawl.normalizeCrawled(this, problem); }
+  normalizeCrawled(problem) { return normalizeCrawled(problem); }
   importProblems() { return crawl.importProblems(this); }
 
   receiverBlockReason() { return companion.receiverBlockReason(this); }

@@ -682,3 +682,38 @@ test('释放时已发起的 AI 状态读取完成后不会刷新已销毁的状�
   ctx._disposed = true;
   await work;
 });
+
+test('抓取题单的第二个索引写入失败时不留空题单，不建目录也不打开题目', async (t) => {
+  const ctx = makeContext(t);
+  ctx.cookieForOj = async () => '';
+  ctx.crawlTranslateOptions = async () => null;
+  const open = t.mock.method(ctx, 'openProblem', async () => {});
+  const prepare = t.mock.method(ctx, 'prepareProblem', () => true);
+  const url = 'https://qoj.ac/problem/19';
+  t.mock.method(engine.ojCrawlers, 'crawlQojContest', async () => ({ problems: [{ title: 'Fixture', source_url: url }] }));
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (tmp, file) => {
+    if (file === ctx.store.userFile) throw new Error('fixture write failure');
+    return rename(tmp, file);
+  });
+  await ctx.crawl('qojc:321');
+  assert.match(messages.at(-1), /fixture write failure/);
+  const other = new Store({ root: ctx.storageRoot });
+  assert.equal(other.getList('qoj:321'), null);
+  assert.equal(ctx.store.getList('qoj:321'), null);
+  assert.equal(other.findBySourceUrl(url), null);
+  assert.equal(open.mock.callCount() + prepare.mock.callCount(), 0);
+});
+
+test('CPH 备用浏览器提交在确认期间切题再切回也不会继续', async (t) => {
+  const ctx = makeContext(t);
+  ctx.canCphSubmit = () => false;
+  const fallback = t.mock.method(ctx, 'submitBrowser', async () => {});
+  t.mock.method(vscode.window, 'showWarningMessage', async () => {
+    ctx.currentTarget = ctx.target(2);
+    ctx.currentTarget = ctx.target(1);
+    return '浏览器提交';
+  });
+  await ctx.cphSubmit();
+  assert.equal(fallback.mock.callCount(), 0);
+});

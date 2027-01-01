@@ -9,11 +9,12 @@ const { cleanTests, withLibraryLock, checkedLibraryPath, readJson, writeJson, MA
 async function followCphTests(ctx) {
   const t = ctx.currentTarget;
   if (t?.cphSource !== 'override') return;
+  const active = ctx.tasks.capture();
   const revision = workspaceCore.testsRevision(t.tests);
   const pick = await vscode.window.showWarningMessage('重新跟随 CPH 的样例？', {
     modal: true, detail: `当前 ${t.tests.length} 组 ATT 用例会备份到全局目录 standalone/backups/。CPH 原文件保持不变。\n${t.filePath}`,
   }, '备份并跟随');
-  if (pick !== '备份并跟随' || ctx.currentTarget?.key !== t.key) return;
+  if (pick !== '备份并跟随' || !active() || ctx.currentTarget?.key !== t.key) return;
   try {
     const backup = withLibraryLock(ctx.storageRoot, () => {
       const current = ctx.resolveTarget(vscode.Uri.file(t.filePath));
@@ -139,11 +140,12 @@ async function handleTestsViewMessage(ctx, message) {
     case 'reloadTests': {
       const t = ctx.currentTarget;
       if (!t || message.key !== t.key || !ctx._failedTestSaves.has(t.key)) return;
+      const active = ctx.tasks.capture();
       const failedSeq = ctx._failedTestSaves.get(t.key);
       const pick = await vscode.window.showWarningMessage('放弃侧栏未保存的编辑并读取磁盘版本？', {
         modal: true, detail: '请先复制需要保留的内容。已有的冲突副本会保留。\n' + t.filePath,
       }, '读取磁盘版本');
-      if (pick !== '读取磁盘版本' || ctx.currentTarget?.key !== t.key ||
+      if (pick !== '读取磁盘版本' || !active() || ctx.currentTarget?.key !== t.key ||
           !ctx._failedTestSaves.has(t.key) || ctx._failedTestSaves.get(t.key) !== failedSeq) return;
       try {
         const disk = readJson(t.testsPath, undefined);

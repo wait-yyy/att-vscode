@@ -159,6 +159,7 @@ async function cphSubmit(ctx) {
       `cph-submit 只轮询 27121。ATT 接收器${ctx.companionStatusText()}。请使用 CPH 自身的提交命令或 ATT 浏览器提交。`,
       '接收器状态', '浏览器提交',
     );
+    if (!current()) return;
     if (pick === '接收器状态') await ctx.showCompanionStatus();
     if (pick === '浏览器提交' && ctx.currentTarget?.key === t.key) await ctx.submitBrowser();
     return;
@@ -170,7 +171,7 @@ async function cphSubmit(ctx) {
     { modal: true, detail: '浏览器扩展可能直接点击提交。请先核对题号、源文件和语言。\n' + t.filePath },
     '交给 cph-submit',
   );
-  if (confirm !== '交给 cph-submit') return;
+  if (confirm !== '交给 cph-submit' || !current()) return;
   const sourceCode = await ctx.readSource(t.filePath);
   if (!current() || ctx.currentTarget?.key !== t.key || receiver !== ctx.companion.server || !ctx.canCphSubmit()) {
     vscode.window.showWarningMessage('文件或接收器已经切换，请确认当前题目后重新提交。');

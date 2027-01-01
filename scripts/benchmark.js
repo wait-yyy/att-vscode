@@ -138,6 +138,17 @@ function run(root, dir) {
         assert.equal(reader.getProblem(row.id), reader.findBySourceUrl(row.source_url));
       }
     });
+    if (n === 10000) {
+      const { buildProblemTree } = require(path.join(root, 'src/core/problem-list'));
+      const lists = Array.from({ length: 500 }, (_, i) => ({ key: 'set-' + i, name: 'Set ' + i }));
+      const problems = rows.map((row, i) => ({ ...row, listKey: lists[i % lists.length].key }));
+      for (const groupBy of ['origin', 'list']) {
+        measure(n + ' 分组 ' + groupBy, () => {
+          const groups = buildProblemTree(problems, { groupBy, lists });
+          assert.ok(groups.length);
+        });
+      }
+    }
     reader.loadProgress();
     measure(n + ' 两窗口', () => {
       for (let i = 1; i <= 10; i++) {

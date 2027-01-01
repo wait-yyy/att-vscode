@@ -6,10 +6,9 @@ const fs = require('node:fs');
 const config = require('../config');
 const engine = require('../engine');
 const catalog = require('../platforms/catalog');
-const statement = require('../core/statement');
+const { saveCrawl, mergeStatement } = require('../application/crawl');
 const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
-const problemOrigin = require('../core/problem-origin');
 const { samePath } = require('../core/library');
 
 async function crawlInteractive(ctx) {
@@ -75,36 +74,21 @@ async function crawl(ctx, rawText) {
       return result;
     });
   } catch (error) {
+    if (ctx._disposed) return;
     const message = error && error.message ? error.message : String(error);
     ctx.log('爬取失败：' + message);
     vscode.window.showErrorMessage('爬取失败：' + message);
     return;
   }
 
-  const openAfterCrawl = config.crawlSettings().openAfterCrawl;
   if (ctx._disposed) return;
-  const listMode = ojCore.isListPlan(plan);
+  const openAfterCrawl = config.crawlSettings().openAfterCrawl;
   try {
-    if (localized && Array.isArray(localized.problems)) {
-      const proposed = listMode ? problemOrigin.listInfoForPlan(plan, { name: localized.title || localized.contestName }) : null;
-      // 重新抓取沿用用户改过的题单名和目录。
-      const listInfo = proposed && ctx.store.transaction(() => ctx.store.getList(proposed.key) || ctx.store.ensureList(proposed));
-      const records = localized.problems.map((item) => {
-        const normalized = ctx.normalizeCrawled(item);
-        if (listInfo) {
-          Object.assign(normalized, {
-            listKey: listInfo.key,
-            listName: listInfo.name,
-            listKind: listInfo.kind,
-            listUrl: listInfo.url,
-            listFolder: listInfo.folder,
-          });
-        }
-        return normalized;
-      });
-      const added = ctx.store.upsertProblems(records, { matchById: false, fromCrawl: true }).map((item) => item.problem);
+    const { added, listInfo, batch } = saveCrawl(ctx.store, plan, localized, item => ctx.normalizeCrawled(item));
+    if (batch) {
+      const createFolders = listInfo && config.crawlSettings().createListFolder;
       let folderCount = 0;
-      if (listInfo && config.crawlSettings().createListFolder) {
+      if (createFolders) {
         const index = ctx.store.indexWorkDirs();
         for (const problem of added) {
           try {
@@ -120,7 +104,7 @@ async function crawl(ctx, rawText) {
       const notes = [];
       if (partial) notes.push(`题单共 ${localized.total} 题，本次获取 ${added.length} 题，${localized.truncated ? '已达到批量抓取上限' : '部分题面未能获取'}，可单独爬取缺少的题目`);
       if (translateError) notes.push('自动翻译提示：' + translateError);
-      if (listInfo && config.crawlSettings().createListFolder && folderCount < added.length) {
+      if (createFolders && folderCount < added.length) {
         notes.push(`${added.length - folderCount} 个工作目录未能生成，请查看 ATT 输出日志`);
       }
       const folderNote = listInfo
@@ -167,7 +151,7 @@ async function crawl(ctx, rawText) {
       if (pick && pick.action === 'folder') await ctx.openListFolder(pick.listKey);
       else if (pick && pick.action === 'open') await ctx.openProblem(pick.id);
     } else {
-      const [{ problem }] = ctx.store.upsertProblems([ctx.normalizeCrawled(localized)], { matchById: false, fromCrawl: true });
+      const [problem] = added;
       ctx.refreshTree();
       ctx.pushState();
       if (translateError) vscode.window.showWarningMessage(`题目已添加，但自动翻译失败（保留原文）：${translateError}`);
@@ -181,12 +165,6 @@ async function crawl(ctx, rawText) {
   } catch (error) {
     vscode.window.showErrorMessage('保存题目失败：' + (error.message || error));
   }
-}
-
-function normalizeCrawled(ctx, problem) {
-  const { _cfInfo, _lgInfo, _ojInfo, descriptionIsNote, ...rest } = problem || {};
-  const id = Number(rest.id);
-  return { ...rest, id: Number.isSafeInteger(id) && id > 0 ? id : undefined };
 }
 
 async function importProblems(ctx) {
@@ -237,7 +215,7 @@ async function refetchStatement(ctx) {
 }
 
 /**
- * 用爬虫补全 / 刷新题目题面（Codeforces / 洛谷），自动翻译并同步工作目录与面板。
+ * 用爬虫补全 / 刷新题目题面，自动翻译并同步工作目录与面板。
  * @returns {Promise<boolean>}
  */
 async function enrichProblem(ctx, problemId, { notify = true } = {}) {
@@ -263,22 +241,7 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
 
   // 网络请求期间其他窗口可能已改名、翻译、更新样例或移除题目。
   if (!active()) return false;
-  const saved = ctx.store.transaction(() => {
-    const latest = ctx.store.getProblem(problemId);
-    if (!latest || latest.source_url !== url) return null;
-    const patch = { tags: [...new Set([...statement.tagsOf(latest), ...statement.tagsOf(localized)])] };
-    for (const key of ['title', 'difficulty', 'description', 'input_format', 'output_format', 'constraints']) {
-      if (key === 'title' && latest.customTitle) continue;
-      if (latest[key] === problem[key] && localized[key]) patch[key] = localized[key];
-    }
-    for (const key of ['time_limit', 'memory_limit']) {
-      if (latest[key] === problem[key] && Number(localized[key]) > 0) patch[key] = localized[key];
-    }
-    if (Array.isArray(localized.tests) && localized.tests.length && JSON.stringify(latest.tests) === JSON.stringify(problem.tests)) {
-      patch.tests = localized.tests;
-    }
-    return ctx.store.updateProblem(problemId, patch);
-  });
+  const saved = mergeStatement(ctx.store, problem, localized);
   if (!saved) return false;
   const workDir = ctx.store.findWorkDir(saved.id) || ctx.store.workDirFor(saved);
   ctx.refreshWorkdirCaches(workDir, saved);
@@ -294,7 +257,6 @@ module.exports = {
   crawlInteractive,
   crawlTranslateOptions,
   crawl,
-  normalizeCrawled,
   importProblems,
   refetchStatement,
   enrichProblem,

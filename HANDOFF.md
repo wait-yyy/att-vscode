@@ -123,3 +123,7 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ### 关键约束与已排雷结论
 
 保留原有 `.gitignore`、`.vscodeignore` 和 `AGENTS.md` 工作区改动，未纳入重构提交。禁止覆盖原包、日常安装和真实用户库。宿主退出码为零也可能有树节点错误，需保留日志检查。多文件补偿不能替代整库备份。退回重构前使用 `514ee52` 独立检出，代码回退不会还原数据。
+
+## 续查 · 抓取事务、分组和确认过期
+
+从 `3bb41d0` 接手，旧包摘要与历史记录一致，重新运行 `npm run verify` 262 项通过。新回归先复现二次写入失败留下空题单、50 道题重复扫描题单 50 次、CPH 备用提交在 A→B→A 后继续。现由 `src/application/crawl.js` 同步提交题单和题目，按单次分组复用索引，确认回调检查代次。运行 `node --test test/context.test.js test/problem-list.test.js test/compatibility.test.js test/library.test.js` 72 项通过。下一步核对平台来源与窗口边界。

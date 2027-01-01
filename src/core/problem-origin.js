@@ -46,6 +46,7 @@ function siteScopeDirName(scope) {
 
 /** lists 注册表 → key → 记录 的 Map。 */
 function listRegistry(lists) {
+  if (lists instanceof Map) return lists;
   const map = new Map();
   for (const item of Array.isArray(lists) ? lists : []) {
     if (item && item.key) map.set(String(item.key), item);
@@ -439,10 +440,7 @@ function originOf(problem, lists) {
  */
 function listMemberships(problem, lists) {
   const p = problem || {};
-  const registry = new Map();
-  for (const item of Array.isArray(lists) ? lists : []) {
-    if (item && item.key) registry.set(item.key, item);
-  }
+  const registry = listRegistry(lists);
   const out = [];
   const push = (key, name, primary) => {
     const k = String(key == null ? '' : key).trim();
@@ -473,4 +471,5 @@ module.exports = {
   listInfoForPlan,
   originOf,
   listMemberships,
+  listRegistry,
 };

@@ -410,3 +410,22 @@ test('workspace.readPlainFile：独立文件读取同名测试与 md', () => {
   assert.deepEqual(loaded.tests, [{ input: '1 2', output: '3' }]);
   assert.equal(loaded.statementMarkdown, '# 我的题面\n');
 });
+
+test('网站和题单分组各只遍历一次题单注册表，下一轮分组能看到更名', () => {
+  const lists = [{ key: 'cf:contest:1', name: '原名', site: 'codeforces' }];
+  let scans = 0;
+  lists[Symbol.iterator] = function () {
+    scans++;
+    return Array.prototype.values.call(this);
+  };
+  const records = Array.from({ length: 50 }, (_, i) => problem(i + 1, { listKey: lists[0].key }));
+  for (const groupBy of ['origin', 'list']) {
+    for (const name of ['原名', '新名']) {
+      scans = 0;
+      lists[0].name = name;
+      const tree = buildProblemTree(records, { groupBy, lists });
+      assert.ok(JSON.stringify(tree).includes(name));
+      assert.equal(scans, 1, groupBy);
+    }
+  }
+});
