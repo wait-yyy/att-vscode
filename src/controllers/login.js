@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const config = require('../config');
 const { rememberSubmitUsername } = require('./submitSettings');
 const ojCore = require('../core/oj');
+const { siteIcons } = require('../ui/site-icons');
 
 /** 当前 OJ 有效 Cookie：本地当前账号 → 旧版单 Cookie；缺失且允许自动登录时用保存的账号密码刷新。 */
 async function cookieForOj(ctx, oj) {
@@ -101,10 +102,12 @@ async function showCookieGuide(ctx, oj) {
 async function browserLoginCommand(ctx, preselectedOj) {
   let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
   if (!oj) {
+    const icons = siteIcons(ctx.resourceRoot);
     const pick = await vscode.window.showQuickPick(
       ojCore.OJ_ORDER.map((id) => {
         const g = ctx.ojLogin.cookieGuide(id);
         return {
+          iconPath: icons.get(id),
           label: ojCore.ojLabel(id),
           description: `必需 Cookie：${g.required.length ? g.required.join('、') : '完整 Cookie'}（浏览器登录自动获取）`,
           oj: id,

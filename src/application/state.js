@@ -1,6 +1,8 @@
 'use strict';
 
 const { testsRevision } = require('../core/workspace');
+const { conversationKey } = require('../core/ai-conversation');
+const { Conversations } = require('./conversations');
 
 // 旧版 Webview 只保存路径。升级后的第一次恢复仍须手动确认，不能自动重放。
 function restoreLegacyDraft(failed, target) {
@@ -15,9 +17,14 @@ function restoreLegacyDraft(failed, target) {
 // 路径可被新题复用。只改用例时保留提交记录，换题则同时失效任务和显示状态。
 function selectTarget(state, target) {
   const previous = state._target;
-  if (target?.key !== previous?.key || target?.problem?.id !== previous?.problem?.id ||
-      target?.problem?.source_url !== previous?.problem?.source_url || target?.dataPath !== previous?.dataPath) {
+  const conversations = state.conversations ??= new Conversations();
+  const topic = conversationKey(state.storageRoot, target);
+  const changed = topic !== conversations.key || target?.key !== previous?.key || target?.problem?.id !== previous?.problem?.id ||
+    target?.problem?.source_url !== previous?.problem?.source_url || target?.dataPath !== previous?.dataPath;
+  if (changed) {
+    conversations.attach(topic);
     state.tasks.changeTarget();
+    state.stressResult = null;
     if (state.lastResult) state.lastResult = null;
     if (state.lastSubmit) state.lastSubmit = null;
     if (state.aiState) state.aiState = null;
@@ -34,6 +41,10 @@ function selectTarget(state, target) {
     if (recent.size > 6) recent.delete(recent.keys().next().value);
   }
   state._target = target;
+  if (changed) {
+    state.stressPanel?.reset();
+    state.training?.clearPreviews();
+  }
 }
 
 function initState(ctx, extContext) {

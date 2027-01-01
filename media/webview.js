@@ -55,6 +55,8 @@
   let statementKey = null;
   let statementSource = null;
   let aiControlsKey = null;
+  let conversation;
+  let coach = null;
   let statementZoom = 1;
   let wheelZoomAcc = 0;
 
@@ -108,7 +110,7 @@
     const sourceChips = [];
     if (S.group) sourceChips.push(S.group);
     if (S.ojLabel && S.ojLabel !== S.group) sourceChips.push(S.ojLabel);
-    const sourceHtml = sourceChips.map((name) => `<span class="meta-chip">${esc(name)}</span>`).join('');
+    const sourceHtml = sourceChips.map((name) => `<span class="meta-chip" data-oj="${esc(name)}">${esc(name)}</span>`).join('');
 
     const metaItems = [];
     if (Number(S.timeLimitMs) > 0) metaItems.push(`<span class="meta-item">${icon('clock', 13)}${esc(S.timeLimitMs)} ms</span>`);
@@ -441,13 +443,23 @@
 
   // ===== AI =====
 
+  const isAnalysis = action => action === 'complexity' || action === 'review';
+  const { isCoach } = window.ATTIdeaCoach;
+
+  function mountCoach() {
+    coach ??= window.ATTIdeaCoach.create(S, askAi, icon);
+    const slot = S.empty ? $('empty') : $('tab-ai');
+    slot.querySelector('[data-coach-slot]').replaceWith(coach.root);
+    coach.update(ai);
+  }
+
   function renderAiTab() {
     const el = $('tab-ai');
     if (!S || S.empty) {
       el.innerHTML = '';
       return;
     }
-    const key = `${S.key}|${S.aiConfigured ? 1 : 0}`;
+    const key = `${S.key}|${S.aiConfigured ? 1 : 0}|${S.needsStatement}`;
     if (aiControlsKey === key) {
       updateAiOutput();
       return;
@@ -459,7 +471,7 @@
           S.aiConfigured
             ? ''
             : `<div class="callout ai-callout">
-                <div class="ai-callout-body">${icon('sparkles', 15)}<span>尚未配置 AI API Key。配置后可使用提示、题解、找错、造数据、口胡生成，爬题时也会优先用 AI 翻译成中文。</span></div>
+                <div class="ai-callout-body">${icon('sparkles', 15)}<span>尚未配置 AI 服务。配置后可使用提示、翻译、代码分析与审查等功能。</span></div>
                 <button class="btn small primary" data-cmd="att.ai.setApiKey">设置 API Key</button>
               </div>`
         }
@@ -467,8 +479,8 @@
           <div class="ai-group-head">
             <span class="ai-icon">${icon('bulb', 15)}</span>
             <div class="ai-group-text">
-              <div class="ai-group-title">分级提示</div>
-              <div class="ai-group-desc">由浅入深，尽量不直接剧透完整做法</div>
+              <div class="ai-group-title">读题与解题</div>
+              <div class="ai-group-desc">分级提示由浅入深，需要完整做法时再看题解</div>
             </div>
           </div>
           <div class="segmented" role="group" aria-label="提示级别">
@@ -476,19 +488,24 @@
             <button class="seg-btn" data-ai="hint" data-level="2" title="给出状态定义 / 转移 / 贪心策略等步骤">步骤</button>
             <button class="seg-btn" data-ai="hint" data-level="3" title="给出伪代码，仍不给完整可提交代码">伪代码</button>
           </div>
+          <div class="ai-row">
+            <button class="btn small" data-ai="translate" title="把题面翻译为简体中文并写回题目">${icon('globe', 13)}AI 翻译题面</button>
+            <button class="btn small" data-ai="editorial" title="题意 / 关键观察 / 算法 / 正确性 / 复杂度 / 易错点 / 参考代码">${icon('book', 13)}AI 题解</button>
+          </div>
         </section>
+        <div data-coach-slot></div>
         <section class="ai-group">
           <div class="ai-group-head">
             <span class="ai-icon">${icon('zap', 15)}</span>
             <div class="ai-group-text">
-              <div class="ai-group-title">一键生成</div>
-              <div class="ai-group-desc">题解、造测试数据、翻译题面</div>
+              <div class="ai-group-title">代码检查与测试</div>
+              <div class="ai-group-desc">分析与审查会发送题面和当前源码（含未保存修改，最多 3 万字符），不会改写代码。造数据可另选是否发送源码。</div>
             </div>
           </div>
           <div class="ai-row">
-            <button class="btn small" data-ai="editorial" title="题意 / 关键观察 / 算法 / 正确性 / 复杂度 / 易错点 / 参考代码">${icon('book', 13)}AI 题解</button>
-            <button class="btn small" data-ai="generateTests" title="让 AI 追加 5 组可核对的测试到侧边栏「测试」">${icon('flask', 13)}AI 造测试数据</button>
-            <button class="btn small" data-ai="translate" title="把题面翻译为简体中文并写回题目">${icon('globe', 13)}AI 翻译题面</button>
+            <button class="btn small" data-ai="complexity" title="估算整体和关键段的时间、空间与超限风险">${icon('clock', 13)}复杂度分析</button>
+            <button class="btn small" data-ai="review" title="按严重程度检查竞赛代码并定位问题">${icon('code', 13)}竞赛代码审查</button>
+            <button class="btn small" data-ai="generateTests" title="选择类型与规模，先预览再决定是否追加">${icon('flask', 13)}AI 造测试数据</button>
           </div>
         </section>
         <section class="ai-group">
@@ -496,13 +513,15 @@
             <span class="ai-icon">${icon('message', 15)}</span>
             <div class="ai-group-text">
               <div class="ai-group-title">提问 / 找错</div>
-              <div class="ai-group-desc">结合题面与当前代码回答，或按错误症状定位 bug</div>
+              <div class="ai-group-desc">问 AI 会发送题面、当前源码（含未保存修改）、近期问答和勾选的引用。找错和找反例单独使用输入框中的症状。</div>
             </div>
           </div>
+          <div id="ai-chat"></div>
           <div class="ai-row ask-row">
             <input id="ai-input" class="text-input" placeholder="想问 AI 的问题，或错误症状…（回车直接提问）" spellcheck="false" />
             <button class="btn small primary" data-ai="ask" title="结合题面与当前代码提问">${icon('send', 12)}问 AI</button>
             <button class="btn small" data-ai="debug" title="结合错误症状定位 bug、给反例与最小修改">${icon('alert', 13)}AI 找错</button>
+            <button class="btn small" data-ai="findCounterexamples" title="根据症状和源码找输入，用本地程序验证">${icon('flask', 13)}AI 找反例</button>
           </div>
         </section>
         <section class="ai-group">
@@ -519,11 +538,265 @@
         </section>
       </div>
       <div id="ai-output" class="ai-output"></div>`;
+    conversation = window.ATTConversation($('ai-chat'), askAi, addToast);
+    mountCoach();
     updateAiOutput();
+  }
+
+  function progressLabel(progress) {
+    if (!progress) return '准备编译…';
+    return (progress.role === 'reference' ? '参考程序' : '待测程序') + ' · 已完成 ' + progress.completed + '/' + progress.total + ' 次';
+  }
+
+  const findings = {
+    pending: '候选 · 尚未核验', unverified: '仅试跑 · 未验证', notReproduced: '未复现 · 与可靠参考一致',
+    wa: '实测 WA · 与可靠参考不符', actualFailed: '实测错误 · 待测程序失败，未验证答案',
+    actualTimeout: '实测超时 · 待测程序，未验证答案', referenceFailed: '参考失败 · 未验证',
+    referenceTimeout: '参考超时 · 未验证', cancelled: '已取消 · 本轮未核验',
+  };
+  const diffViews = new WeakMap();
+  function renderCandidateDiff(box) {
+    const check = ai.candidates[box.dataset.candidateDiff].check;
+    if (!diffViews.has(check)) diffViews.set(check, { debug: false });
+    box.innerHTML = window.ATTOutputDiff.render({
+      ...check.compared, diff: check.diff,
+    }, diffViews.get(check));
+    window.ATTOutputDiff.center(box);
+  }
+
+  function checkDetails(item, index) {
+    const check = item.check;
+    if (!check) return '';
+    const labels = { verified: '可靠参考已核验', unverified: '仅试跑 · 未验证', failed: '运行失败',
+      conflict: '参考冲突 · 未验证', cancelled: '已取消' };
+    const previous = item.evidence && !['verified', 'conflict'].includes(check.status);
+    const output = (role, label) => {
+      const row = check[role];
+      if (!row) return '';
+      const name = esc(row.name) + ' @ ' + row.version.slice(0, 10);
+      if (row.error) return `<div class="candidate-reason conflict">${label} · ${name} · ${esc(row.error)}</div>`;
+      const note = row.preview !== undefined ? '（仅展示开头，按全文比较，超出候选上限）' : row.output === '' ? '（空输出）' : '';
+      return `<div>${label} · ${name} · ${row.timeMs} ms${note}</div><pre data-result="${index}" data-role="${role}"></pre>`;
+    };
+    const location = point => point.line + ' 行 ' + point.column + ' 列 ' +
+      (point.eof ? '⟂' : point.fragment ? esc(JSON.stringify(point.fragment)) + (point.truncated ? '…' : '') : '∅');
+    const difference = (title, diff) => {
+      if (!diff) return '';
+      const point = diff.firstDifference;
+      return diff.equal ? `<div>${title} · 一致</div>` :
+        `<div class="candidate-diff">${title} · 首差<br>${location(point.expected)} → ${location(point.actual)}</div>`;
+    };
+    const adopted = item.answerSource === 'reference';
+    const canAccept = check.reliable && ['verified', 'conflict'].includes(check.status) &&
+      typeof check.reference?.output === 'string' && (!adopted || item.output !== check.reference.output);
+    return `<div class="candidate-check">
+      ${previous ? `<div>上次可靠参考 · ${esc(item.evidence.name)} @ ${item.evidence.version.slice(0, 10)} · ${item.verified ? '已核验' : '冲突'}</div>` : ''}
+      <strong>${check.finding ? '候选答案' : '本次'} · ${labels[check.status]}</strong>
+      ${adopted ? '<div>原 AI 候选' + (item.aiOutput == null ? '（缺失）' : '') + '</div><pre data-original="' + index + '"></pre>' : ''}
+      ${output('reference', check.reliable ? '可靠参考' : '对照程序（未认可）')}
+      ${difference(check.adopted ? '原候选 / 参考' : '候选 / 参考', check.candidateDiff)}
+      ${output('actual', '待测实际输出')}
+      ${difference(check.reference ? '参考 / 实际' : '候选 / 实际', check.actualDiff)}
+      ${check.diff ? '<div class="output-diff" data-candidate-diff="' + index + '"></div>' : ''}
+      ${canAccept ? '<button class="btn small tonal" data-generation="accept" data-index="' + index + '">采用参考值…</button>' : ''}
+    </div>`;
+  }
+
+  function renderGeneration(el) {
+    if (el.firstElementChild?.dataset.preview === String(ai.requestId)) return;
+    const { status, options, kinds, limits, candidates = [], issues = [] } = ai;
+    const hunt = options.hunt;
+    const label = kinds.find(item => item.id === options.kind).label;
+    const summary = `${label} · 目标规模 ${options.scale} · ${options.includeCode ? '题面与源码' : '仅题面'}`;
+    const button = (op, title, primary = false) =>
+      `<button class="btn small ${primary ? 'primary' : ''}" data-generation="${op}">${title}</button>`;
+    const dismiss = button('dismiss', '关闭');
+    let body = '';
+    if (status === 'reviewCode') {
+      body = `<strong>运行前核对完整源码 · 输入 #${ai.indices.map(i => i + 1).join('、#')}</strong>
+        <span>在本机编译和运行以下版本，可能访问本机文件。请先审阅全部内容。AI 生成的参考程序仅供试跑。</span>
+        ${ai.sources.map((source, i) => `<div>${i ? '参考程序' : '待测程序'} · ${esc(source.name)} @ ${source.version.slice(0, 10)}</div>
+          <pre tabindex="0" data-source="${i}"></pre>`).join('')}
+        <div class="ai-row">${button('back', '返回预览')}${button('execute', '确认运行方式…', true)}</div>`;
+    } else if (status === 'start' && ai.checking) {
+      body = `<div class="ai-row"><span class="spinner"></span><span role="status" id="check-progress">${progressLabel(ai.progress)}</span>
+        ${button('cancel', '取消运行')}${dismiss}</div>`;
+    } else if (status === 'start' || status === 'confirm') {
+      const progress = ai.similar ? '正在寻找同类输入…' : ai.replacing === undefined ? '正在生成 ' + options.count + ' 组候选…' : '正在重生成 #' + (ai.replacing + 1) + '…';
+      body = `<div role="status" class="ai-row"><span class="spinner"></span>${status === 'start'
+        ? progress + button('cancel', '取消生成') : esc(ai.prompt || '等待确认追加…')}</div>`;
+    } else if (status === 'imported') {
+      body = `<div role="status">已追加 ${ai.added} 组测试（#${ai.imported.join('、#')}），未导入 ${ai.skipped} 组。
+        可靠参考已核验 ${ai.verified} 组，未验证 ${ai.added - ai.verified} 组。请在「测试」侧栏核对。</div><div class="ai-row">${dismiss}</div>`;
+    } else if (status === 'done') {
+      body = `<strong>${candidates.length} 组候选 · ${candidates.some(item => item.check) ? candidates.filter(item => item.verified).length + ' 组已核验' : '期望值未验证'}</strong>
+        ${hunt ? '<span>本批可靠参考确认 WA ' + candidates.filter(item => item.check?.finding === 'wa').length +
+          ' 组。请核对输入是否满足题面，模型猜测不作为判错依据。</span>' : ''}
+        <span>只追加勾选的新测试。重复、答案冲突或缺少输出的候选不能导入。</span>
+        <div class="ai-row">${button('all', '全选可导入项')}${button('none', '取消全选')}${button('refresh', '重新核对')}</div>
+        <span id="gen-selection" role="status"></span>
+        <div class="ai-row">${button('verify', '选择参考解核验…', true)}${button('trial', '无参考试跑…')}</div>
+        <span class="ai-group-desc">运行勾选的输入，不记成绩。无法导入的项目可单独勾选「仅运行」。试跑一致仍属未验证。</span>
+        ${candidates.map((item, index) => `<section class="ai-candidate">
+          <div class="ai-row"><label><input type="checkbox" data-select="${index}"
+            ${ai.review[index].status !== 'new' ? 'disabled' : ''} ${ai.selected.includes(index) ? 'checked' : ''}>
+            <strong>#${index + 1} · ${esc(item.source.provider)} · ${esc(label)}</strong></label>
+            <button class="btn small tonal" data-generation="regenerate" data-index="${index}"
+              aria-label="重生成第 ${index + 1} 组">重生成</button></div>
+          <div class="candidate-reason ${ai.review[index].status}">${esc(ai.review[index].reason)}</div>
+          ${ai.review[index].status === 'new' ? '' : `<label><input type="checkbox" data-extra="${index}"
+            ${ai.extra?.includes(index) ? 'checked' : ''}> 仅运行 #${index + 1}</label>`}
+          ${hunt ? '<strong class="candidate-finding" data-finding="' + (item.check?.finding || 'pending') + '">' +
+            findings[item.check?.finding || 'pending'] + '</strong>' : ''}
+          <div>${hunt ? '可能的触发原因' : '设计意图'}　${esc(item.intent)}</div>
+          <div>输入${item.input === '' ? '（空输入）' : ''}</div><pre data-input="${index}"></pre>
+          <div>${item.answerSource === 'reference' ? '已采用的参考值' : 'AI 候选输出'}${item.output === null ? '（缺失）' : item.output === '' ? '（空输出）' : ''} · ${item.verified ? '已核验' : '未验证'}</div>
+          ${item.output === null ? '' : `<pre data-output="${index}"></pre>`}
+          ${checkDetails(item, index)}
+          ${hunt ? `<div class="ai-row">
+            <button class="btn small" data-generation="stress" data-index="${index}" title="用本组输入重新审阅并运行独立参考解和待测程序">送入对拍复测…</button>
+            <button class="btn small" data-generation="similar" data-index="${index}" ${candidates.length >= limits.count ? 'disabled' : ''}
+              title="再次发送当前源码、本组输入、触发原因和本次状态，保留原候选">继续找同类</button></div>` : ''}
+        </section>`).join('')}
+        <div class="ai-row">${button('import', '追加', true)}${button('edit', '调整参数')}${dismiss}</div>`;
+    } else {
+      body = `<div class="generation-fields">
+        <label>类型<select id="gen-kind" class="text-input" ${hunt ? 'disabled' : ''}>${kinds.map(item =>
+          `<option value="${item.id}" ${item.id === options.kind ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}</select></label>
+        <label>数量（1～${limits.count}）<input class="text-input" id="gen-count" type="number" min="1" max="${limits.count}" required value="${options.count}"></label>
+        <label>规模（1～${limits.scale}）<input class="text-input" id="gen-scale" type="number" min="1" max="${limits.scale}" required value="${options.scale}"></label>
+        </div>
+        <span class="ai-group-desc">规模指 n、序列长度等主要数据量。题目约束优先，压力输入每组最多 32 KiB，可能缩小。</span>
+        ${hunt && options.observation ? '<div>将发送本题上次失败摘录</div><pre>' + esc(JSON.stringify(options.observation, null, 2)) + '</pre>' : ''}
+        <label>${hunt ? '错误症状与补充描述' : '补充要求'}（选填）<textarea class="text-input" id="gen-extra" maxlength="${limits.requirements}" rows="2" placeholder="例如，包含重复值和负数"></textarea></label>
+        <label><input type="checkbox" id="gen-code" ${options.includeCode ? 'checked' : ''}> 向 AI 发送当前源码（含未保存内容，最多 3 万字符，代码弱点必选）</label>
+        <span class="ai-group-desc">将发送题面与最多 3 组样例。生成后先预览，确认前不会修改测试。</span>
+        <div class="ai-row">${button('generate', status === 'error' ? '重试生成' : '生成候选', true)}${dismiss}</div>`;
+    }
+    el.innerHTML = `<div class="ai-group ai-generation" data-preview="${ai.requestId}">
+      <div class="ai-group-head"><span class="ai-icon">${icon('flask', 15)}</span>
+        <div class="ai-group-text"><div class="ai-group-title">${hunt ? 'AI 找反例' : 'AI 测试候选'}</div>
+        ${['configure', 'error'].includes(status) ? '' : `<div class="ai-group-desc">${esc(summary)}</div>`}</div>
+      </div>
+      ${ai.error ? `<div role="alert" class="error-box">${esc(ai.error)}</div>` : ''}
+      ${ai.notice ? `<div role="status">${esc(ai.notice)}</div>` : ''}
+      ${issues.length ? `<ul class="generation-issues">${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}</ul>` : ''}
+      ${body}</div>`;
+    // 使用文本节点，避免 Markdown、HTML 和 <pre> 首行换行折叠。
+    el.querySelectorAll('[data-source]').forEach(node => { node.textContent = ai.sources[node.dataset.source].sourceCode; });
+    el.querySelectorAll('[data-original]').forEach(node => { node.textContent = candidates[node.dataset.original].aiOutput ?? ''; });
+    el.querySelectorAll('[data-result]').forEach(node => {
+      const row = candidates[node.dataset.result].check[node.dataset.role];
+      node.textContent = row.output ?? row.preview;
+    });
+    el.querySelectorAll('[data-input]').forEach(node => { node.textContent = candidates[node.dataset.input].input; });
+    el.querySelectorAll('[data-output]').forEach(node => { node.textContent = candidates[node.dataset.output].output; });
+    if (status === 'done') {
+      el.querySelectorAll('[data-candidate-diff]').forEach(renderCandidateDiff);
+      el.querySelectorAll('[data-select], [data-extra]').forEach(node => node.addEventListener('change', () => updateSelection(true)));
+      updateSelection(false);
+    }
+    if ($('gen-extra')) {
+      $('gen-extra').value = options.requirements;
+      $('gen-kind').addEventListener('change', () => {
+        if ($('gen-kind').value === 'stress' && $('gen-scale').value === '10') $('gen-scale').value = '1000';
+      });
+    }
+    el.scrollIntoView({ block: 'start' });
+  }
+
+  function updateSelection(notify) {
+    const selected = Array.from(document.querySelectorAll('[data-select]:checked:not(:disabled)'), node => Number(node.dataset.select));
+    ai.selected = selected;
+    const submit = document.querySelector('[data-generation="import"]');
+    submit.disabled = !selected.length || selected.length > ai.remaining;
+    submit.textContent = '追加 ' + selected.length + ' 组…';
+    $('gen-selection').textContent = `已选 ${selected.length} 组` +
+      (selected.length > ai.remaining ? `，最多还可追加 ${ai.remaining} 组，请减少选择。` : '');
+    const extra = Array.from(document.querySelectorAll('[data-extra]:checked'), node => Number(node.dataset.extra));
+    if (notify) askAi('generateTests', { op: 'select', requestId: ai.requestId, selected, extra });
+  }
+
+  function generationAction(op, index) {
+    if (ai?.action !== 'generateTests') return;
+    if (op === 'all' || op === 'none') {
+      document.querySelectorAll('[data-select]:not(:disabled)').forEach(node => { node.checked = op === 'all'; });
+      if (op === 'none') document.querySelectorAll('[data-extra]').forEach(node => { node.checked = false; });
+      return updateSelection(true);
+    }
+    const payload = { op, requestId: ai.requestId };
+    if (op === 'verify' || op === 'trial') {
+      payload.extra = Array.from(document.querySelectorAll('[data-extra]:checked'), node => Number(node.dataset.extra));
+    }
+    if (['regenerate', 'accept', 'stress', 'similar'].includes(op)) payload.index = Number(index);
+    if (ai.status === 'done') payload.selected = ai.selected;
+    if (op === 'generate') {
+      const kind = $('gen-kind').value;
+      $('gen-code').required = kind === 'weakness';
+      if (!['gen-count', 'gen-scale', 'gen-code'].every(id => $(id).reportValidity())) return;
+      payload.options = {
+        kind, count: $('gen-count').valueAsNumber, scale: $('gen-scale').valueAsNumber,
+        requirements: $('gen-extra').value, includeCode: $('gen-code').checked,
+      };
+    }
+    askAi('generateTests', payload);
+  }
+
+  function renderAnalysis(el) {
+    const { report, status, requestId, stale } = ai;
+    const id = requestId + '-' + status + (stale ? '-old' : '');
+    if (el.firstElementChild?.dataset.report === id) return;
+    const busy = status === 'start';
+    const complexity = ai.action === 'complexity';
+    const field = (label, text) => `<div class="analysis-field"><strong>${label}</strong>${esc(text)}</div>`;
+    const costs = item => field('时间', item.time) + field('空间', item.space);
+    function finding(item, index) {
+      const level = complexity ? '' : `<span class="analysis-level" data-level="${esc(item.severity)}">${esc(item.severity)}风险</span>`;
+      const location = item.line && !stale
+        ? `<button class="btn small" data-analysis="locate" data-index="${index}" title="在当前源文件中定位">第 ${item.line} 行</button>`
+        : `<span class="ai-group-desc">${stale ? '旧版本' : '无法定位'}</span>`;
+      return `<section class="analysis-item">
+        <div class="ai-row">${level}<strong>${esc(item.title)}</strong>${location}</div>
+        ${complexity ? costs(item) : ''}
+        ${field('依据', item.evidence)}
+        ${complexity ? '' : field('触发条件', item.trigger)}
+        ${field(complexity ? '优化方案' : '修改建议', item.suggestion)}
+      </section>`;
+    }
+    let body;
+    if (busy) body = '<div class="ai-row" role="status"><span class="spinner"></span>正在分析当前源码…</div>';
+    else if (status === 'error') body = `<div class="error-box" role="alert">${esc(ai.error)}</div>`;
+    else if (status === 'cancelled') body = '<div role="status">已停止分析。</div>';
+    else body = `
+      ${stale ? '<div class="analysis-stale" role="status">源码已变化或无法核对。以下仅为旧版本说明，请重新分析。</div>' : ''}
+      ${field('结论', report.summary)}
+      ${field('条件与假设', report.assumptions)}
+      ${complexity ? costs(report) + field('超时风险', report.timeRisk) + field('超内存风险', report.spaceRisk) : ''}
+      <div class="ai-group-title">${complexity ? '关键代码段' : '审查发现'} · ${report.items.length}</div>
+      ${report.items.map(finding).join('')}
+      <div class="ai-group-desc">AI 判断可能有误，请结合题面和本地测试核实。</div>`;
+    el.innerHTML = `<div class="ai-result-card ai-analysis" data-report="${id}">
+      <div class="ai-result-head">
+        <span class="ai-result-title">${esc(ai.title)}</span>
+        <button class="btn small" data-analysis="${busy ? 'cancel' : 'retry'}">${busy ? '停止' : status === 'done' ? '重新分析' : '重试'}</button>
+      </div>${body}</div>`;
+    if (busy) el.scrollIntoView({ block: 'start' });
   }
 
   function updateAiOutput() {
     const el = $('ai-output');
+    conversation?.update(S?.chat, ['start', 'confirm', 'reviewCode'].includes(ai?.status));
+    coach?.update(ai);
+    if (el && !ai && S?.chat?.turns.length) {
+      el.replaceChildren();
+      return;
+    }
+    if (el && isCoach(ai?.action)) {
+      el.replaceChildren();
+      return;
+    }
+    if (el && isAnalysis(ai?.action)) return renderAnalysis(el);
+    if (el && ai?.action === 'generateTests') return renderGeneration(el);
     if (!el) return;
     if (!ai) {
       el.innerHTML =
@@ -569,6 +842,7 @@
           <button class="btn" data-cmd="att.randomProblem">${icon('shuffle', 14)}随机一题</button>
           <button class="btn ghost" data-cmd="att.importProblems">${icon('download', 14)}导入 JSON</button>
         </div>
+        <div data-coach-slot></div>
         <div class="hero-stats">
           <div class="stat"><b>${esc(s.total)}</b><span>我的题目</span></div>
           <div class="stat"><b>${esc(s.solved)}</b><span>已通过</span></div>
@@ -582,6 +856,7 @@
           <div class="tip"><b>3</b><span>没有 Companion 也能直接爬题：Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge。</span></div>
         </div>
       </div>`;
+    mountCoach();
   }
 
   // ===== 整体渲染 =====
@@ -738,6 +1013,23 @@
       }
       const btn = event.target.closest('button');
       if (!btn) return;
+      if (btn.dataset.generation) return generationAction(btn.dataset.generation, btn.dataset.index);
+      if (btn.dataset.diff && ai?.options?.hunt) {
+        const box = btn.closest('[data-candidate-diff]');
+        if (!box) return;
+        const index = Number(box.dataset.candidateDiff);
+        const check = ai.candidates[index].check;
+        const op = btn.dataset.diff;
+        if (window.ATTOutputDiff.change(diffViews.get(check), op)) return renderCandidateDiff(box);
+        if (op === 'next' || op === 'copy') askAi('generateTests', { op, index, requestId: ai.requestId, cursor: check.diff.cursor });
+        return;
+      }
+      if (btn.dataset.analysis && isAnalysis(ai?.action)) {
+        const op = btn.dataset.analysis;
+        const payload = { op, requestId: ai.requestId };
+        if (op === 'locate') payload.index = Number(btn.dataset.index);
+        return askAi(ai.action, payload);
+      }
       if (btn.dataset.apply) {
         post({ type: 'applyCode', code: (ai && ai.code) || '', language: S ? S.language : 'cpp' });
         return;
@@ -750,21 +1042,16 @@
       if (!action) return;
       if (action === 'hint') {
         askAi('hint', { level: Number(btn.dataset.level) || 1 });
+      } else if (action === 'findCounterexamples') {
+        askAi(action, { symptom: $('ai-input').value.trim() });
       } else if (action === 'debug') {
         askAi('debug', { symptom: ($('ai-input') && $('ai-input').value.trim()) || '' });
       } else if (action === 'ask') {
-        const question = ($('ai-input') && $('ai-input').value.trim()) || '';
-        if (!question) {
-          addToast('warn', '请先输入要问的问题');
-          if ($('ai-input')) $('ai-input').focus();
-          return;
-        }
-        askAi('ask', { question });
-      } else if (action === 'editorial') {
-        askAi('editorial');
-      } else if (action === 'translate') {
-        askAi('translate');
+        conversation.submit();
+      } else if (action === 'editorial' || action === 'translate' || isAnalysis(action)) {
+        askAi(action);
       } else if (action === 'generateTests') {
+        if (ai?.action === 'generateTests') $('ai-output').scrollIntoView({ block: 'start' });
         askAi('generateTests');
       }
     });
@@ -772,9 +1059,7 @@
       const target = event.target;
       if (!target || target.id !== 'ai-input' || event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
-      const question = String(target.value || '').trim();
-      if (!question) return;
-      askAi('ask', { question });
+      conversation.submit();
     });
 
     $('empty').addEventListener('click', (event) => {
@@ -791,19 +1076,24 @@
     switch (message.type) {
       case 'state': {
         const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
+        const needsStatement = S?.needsStatement;
         const prevOj = S ? S.oj : '';
         S = message.state;
         testCount = S.testCount ?? S.tests?.length ?? 0;
         const newKey = S.empty ? '__empty__' : S.key;
+        if (newKey !== prevKey || S.needsStatement !== needsStatement) {
+          coach?.root.remove();
+          coach = null;
+        }
         if (newKey !== prevKey) {
-          activeTab = 'statement';
+          activeTab = S.chat?.turns.length || S.ai?.fromDiff || S.ai?.action === 'generateTests' || isAnalysis(S.ai?.action) || isCoach(S.ai?.action) ? 'ai' : 'statement';
+          conversation = null;
+          $('tab-ai').replaceChildren();
           statementKey = null;
           statementSource = null;
           aiControlsKey = null;
-          ai = S.ai || null;
-        } else if (!S.empty) {
-          if (S.ai) ai = S.ai;
         }
+        ai = S.ai || null;
         if (prevOj && prevOj !== S.oj) aiControlsKey = null;
         if (typeof S.statementZoom === 'number') statementZoom = clampZoom(S.statementZoom);
         busy = S.busy || '';
@@ -831,6 +1121,28 @@
         busy = message.busy || '';
         renderBusy();
         break;
+      case 'candidateDiff': {
+        if (!ai?.options?.hunt || ai.requestId !== message.requestId) break;
+        const check = ai.candidates[message.index]?.check;
+        if (!check?.diff || check.diff.cursor !== message.cursor) break;
+        const box = document.querySelector('[data-candidate-diff="' + message.index + '"]');
+        if (!box) break;
+        diffViews.get(check).wrapped = message.diff.number === 1 ? check.diff.number : 0;
+        check.diff = message.diff;
+        renderCandidateDiff(box);
+        break;
+      }
+      case 'verificationProgress':
+        if (ai?.checking && ai.requestId === message.requestId) {
+          ai.progress = message.progress;
+          if ($('check-progress')) $('check-progress').textContent = progressLabel(ai.progress);
+        }
+        break;
+      case 'chat':
+        if (!message.chat || S?.key !== message.key || message.chat.revision < S.chat?.revision) break;
+        S.chat = message.chat;
+        if (activeTab === 'ai') updateAiOutput();
+        break;
       case 'ai':
         ai = message.ai;
         if (ai && ai.status === 'start' && S && !S.empty) {
@@ -838,7 +1150,8 @@
           renderTabs();
         }
         renderBusy();
-        if (activeTab === 'ai') updateAiOutput();
+        if (S?.empty) coach?.update(ai);
+        else if (activeTab === 'ai') updateAiOutput();
         renderTabs();
         break;
       case 'showTab':

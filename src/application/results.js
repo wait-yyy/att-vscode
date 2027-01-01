@@ -4,7 +4,7 @@ const { workSnapshot, readTests } = require('./test-cases');
 const { cleanTests } = require('../core/problem-record');
 
 // 切换编辑器不影响原题进度，但不能把迟到的结果记到复用编号的另一道题。
-function recordResult(store, target, result, evaluatedTests) {
+function recordResult(store, target, result, evaluatedTests, valid = () => true) {
   const { problem, language } = target;
   if (!(problem.id > 0)) return false;
   return store.transaction(() => {
@@ -17,8 +17,10 @@ function recordResult(store, target, result, evaluatedTests) {
       const tests = readTests(store.root, target)?.tests ?? snapshot.tests;
       if (JSON.stringify(cleanTests(tests)) !== JSON.stringify(evaluatedTests)) return false;
     }
+    if (!valid()) return false;
     store.recordRun({
       problemId: latest.id, title: latest.title, language,
+      channel: evaluatedTests ? 'local' : 'oj', startedAt: result.startedAt,
       verdict: result.verdict || 'OTHERS',
       passed: result.passed, total: result.total, timeMs: Number(result.timeMs) || 0,
     });

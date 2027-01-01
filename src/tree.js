@@ -4,13 +4,12 @@
 // 同时实现 TreeDragAndDropController：可把题目拖进自定义文件夹（也支持把文件夹拖到另一个文件夹里调整层级）。
 
 const { createHash } = require('node:crypto');
-const path = require('node:path');
 const vscode = require('vscode');
-const catalog = require('./platforms/catalog');
+const { siteIcons, siteByLabel } = require('./ui/site-icons');
 const statement = require('./core/statement');
 const { sourceGroupOf } = require('./core/problem-record');
 const { buildProblemTree, SOURCE_ORDER: GROUP_ORDER } = require('./core/problem-list');
-const { listRegistry, listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
+const { listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
 
 const DRAG_MIME = 'application/vnd.code.tree.att.problems';
 
@@ -24,12 +23,11 @@ function dragRevision(problem) {
 const GROUP_ICONS = {
   ...Object.fromEntries(SITE_ORDER.map(id => [siteLabelOf(id), 'globe'])),
   Companion: 'plug',
+  CPH: 'extensions',
+  'ATT 入门': 'mortar-board',
   导入: 'json',
   其他: 'file-code',
 };
-
-// 来源平台分组名 → 网站 id（用于给「按来源平台分组」也配上原站图标）
-const SOURCE_SITE_IDS = Object.fromEntries(SITE_ORDER.map(id => [siteLabelOf(id), id]));
 
 function escapeMarkdown(text) {
   return String(text == null ? '' : text).replace(/[\\`*_{}[\]()#+\-.!|>]/g, '\\$&');
@@ -44,50 +42,52 @@ class ProblemTreeProvider {
     this.onDidChangeTreeData = this._emitter.event;
     this.dragMimeTypes = [DRAG_MIME];
     this.dropMimeTypes = [DRAG_MIME];
-    // 各 OJ 网站的原版图标（resources/icons/sites/<site>.png|svg）
-    this.siteIcons = new Map();
-    if (ctx?.resourceRoot) {
-      for (const site of SITE_ORDER) {
-        const icon = catalog.byId(site)?.icon || site + '.png';
-        this.siteIcons.set(site, vscode.Uri.file(path.join(ctx.resourceRoot, 'icons', 'sites', icon)));
-      }
-    }
+    this.siteIcons = siteIcons(ctx.resourceRoot);
   }
 
   refresh() {
     // 首次加载前和根节点已失效时，下一次 getChildren 都会读取最新数据。
     // 不重复清空宿主的节点映射，避免打断正在展开的分组。
-    if (!this._rootRead) return;
+    if (!this._rootRead || this._disposed) return;
+    // VS Code 逐层异步请求已展开的分组。此时清空根节点会使在途的子节点 ID 失效。
+    if (this._grouped) {
+      if (!this._pendingRefresh) this.deferRefresh();
+      return;
+    }
     this._rootRead = false;
     this._emitter.fire();
   }
 
+  deferRefresh() {
+    clearTimeout(this._pendingRefresh);
+    this._pendingRefresh = setTimeout(() => {
+      this._pendingRefresh = undefined;
+      if (this._disposed || !this._rootRead) return;
+      this._rootRead = false;
+      this._emitter.fire();
+    }, 200);
+  }
+
   dispose() {
+    this._disposed = true;
+    clearTimeout(this._pendingRefresh);
+    this._pendingRefresh = undefined;
     this._emitter.dispose();
   }
 
-  // Store 保存或重新加载题单时更换数组，分组和每个节点的提示共用本轮映射。
-  registry() {
-    const lists = this.ctx.store.lists();
-    if (!this._registry || this._lists !== lists) {
-      this._lists = lists;
-      this._registry = listRegistry(lists);
-    }
-    return this._registry;
-  }
-
   config() {
-    const problems = this.ctx.store.problems();
     const view = this.ctx.problemViewConfig();
+    const result = this.ctx.searchProblems(view.query ?? (view.hideSolved ? { solved: false } : {}));
+    const problems = result.items.map(item => item.problem);
     return {
       view,
       groups: buildProblemTree(problems, {
         ...view,
         progress: this.ctx.store.loadProgress(),
-        lists: this.registry(),
+        lists: this.ctx.store.listRegistry(),
         folders: this.ctx.store.folders(),
       }),
-      hasProblems: problems.length > 0,
+      hasProblems: result.total > 0,
     };
   }
 
@@ -149,12 +149,12 @@ class ProblemTreeProvider {
     return item;
   }
 
-  /** 网站节点对应的原站图标（找不到图标文件时返回 null，回退到 ThemeIcon）。 */
+  /** 网站、平台和已登记来源的题单使用站点标识，网站下的比赛和文件夹仍显示类型。 */
   siteIconFor(node) {
     if (node?.kind !== 'group') return null;
     let site = '';
-    if (node.mode === 'origin' && !node.contestKey) site = node.site || '';
-    else if (node.mode === 'source') site = SOURCE_SITE_IDS[node.group] || '';
+    if ((node.mode === 'origin' && !node.contestKey) || node.mode === 'list') site = node.site;
+    else if (node.mode === 'source') site = siteByLabel.get(node.group);
     return site ? this.siteIcons.get(site) || null : null;
   }
 
@@ -169,7 +169,7 @@ class ProblemTreeProvider {
       if (node.site === 'other') return 'file-code';
       return 'globe';
     }
-    if (node.mode === 'category') return node.group === '未分类' ? 'folder' : 'tag';
+    if (node.mode === 'category') return node.group === '未分类' ? 'folder' : 'bookmark';
     if (node.mode === 'status') return node.group === '已通过' ? 'pass-filled' : 'circle-outline';
     if (node.mode === 'difficulty') return 'dashboard';
     if (node.mode === 'tag') return node.group === '无标签' ? 'circle-slash' : 'tag';
@@ -180,7 +180,7 @@ class ProblemTreeProvider {
     const md = new vscode.MarkdownString();
     md.appendMarkdown(`**${escapeMarkdown(problem.title)}**\n\n`);
     md.appendText(`${sourceGroupOf(problem)} · 难度 ${statement.difficultyLabel(problem.difficulty)} · ${problem.time_limit} ms / ${problem.memory_limit} MB\n`);
-    const registry = this.registry();
+    const registry = this.ctx.store.listRegistry();
     const origin = originOf(problem, registry);
     if (origin.contestLabel && origin.contestLabel !== '单题') md.appendText(`网址分类：${origin.siteLabel} › ${origin.contestLabel}\n`);
     const memberships = listMemberships(problem, registry);
@@ -202,13 +202,17 @@ class ProblemTreeProvider {
 
   getChildren(node) {
     if (!node) {
+      clearTimeout(this._pendingRefresh);
+      this._pendingRefresh = undefined;
       this._rootRead = true;
       const { groups, view } = this.config();
+      this._grouped = groups.length > 0 && view.groupBy !== 'none';
       if (!groups.length) return [];
       if (view.groupBy === 'none') return groups[0].problems.map((problem) => ({ kind: 'problem', problem }));
       return groups.map((group) => this.toGroupNode(group));
     }
     if (node.kind === 'group') {
+      if (this._pendingRefresh) this.deferRefresh();
       if (node.mode === 'folder') {
         // 自定义文件夹：先列子文件夹，再列直属题目
         const out = (node.children || []).map((group) => this.toGroupNode(group));

@@ -8,6 +8,8 @@ node_modules/**
 .github/**
 .att/**
 .temp/**
+**/{.att,.temp,.cph}/**
+coverage/**
 
 # 各类开发配置与杂物
 .gitignore
@@ -18,7 +20,20 @@ node_modules/**
 tsconfig.json
 *.vsix
 *.tgz
-*.log
 package-lock.json
 RELEASING.md
-HANDOFF.md
+**/{HANDOFF,AGENTS}.md
+docs/*-ACCEPTANCE.md
+
+# 本地配置、凭据和调试记录。vsce 不使用 .gitignore 过滤这些文件。
+**/.codex/**
+**/.env
+**/.env.*
+**/{.npmrc,.netrc,_netrc}
+**/{auth.json,credentials.json,cookie.json,cookies.json,cookies.txt}
+**/secrets.{json,yaml,yml,toml}
+**/*.{pem,key,p12,pfx,ppk}
+**/id_{rsa,dsa,ecdsa,ed25519}
+**/*.{log,log.gz,har,har.gz}
+**/*.{pcap,pcapng,pcap.gz,pcapng.gz,saz}
+**/*.log.[0-9]*

@@ -8,8 +8,8 @@ const judge = require('./judge');
 const { samePath, includesPath } = require('./library');
 
 // 文件可能换题。页面回执和未保存草稿按来源隔离，改名或编辑样例不改变身份。
-function targetKey(prefix, file, { problem, dataPath }) {
-  const identity = JSON.stringify([problem.id, problem.source_url || '', dataPath]);
+function targetKey(prefix, file, { problem, dataPath, sourceKey }) {
+  const identity = JSON.stringify([problem.id, problem.source_url || '', problem.source_url ? dataPath : sourceKey || dataPath]);
   return prefix + ':' + file + '#' + createHash('sha256').update(identity).digest('hex').slice(0, 24);
 }
 
@@ -65,6 +65,7 @@ function resolveFile(filename, root, cphSettings, standaloneSettings) {
       statementMarkdown: standalone.statementMarkdown,
       testsPath: standalone.testsPath,
       dataPath: standalone.dataPath,
+      sourceKey: standalone.sourceKey,
       cphSource: standalone.cphSource,
       filePath,
       language,

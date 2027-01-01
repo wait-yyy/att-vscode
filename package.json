@@ -40,6 +40,12 @@
     "onView:att.problems"
   ],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "ATT 会在本机编译和运行代码，请先确认工作区可信。"
+    }
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -83,6 +89,12 @@
         "title": "打开指定题目（内部）",
         "category": "ATT",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "att.problems.filter",
+        "title": "题库高级筛选、抽题与组赛",
+        "category": "ATT",
+        "icon": "$(filter)"
       },
       {
         "command": "att.problems.view",
@@ -199,6 +211,48 @@
         "icon": "$(play)"
       },
       {
+        "command": "att.stress.open",
+        "title": "自动对拍",
+        "category": "ATT",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "att.stress.start",
+        "title": "开始自动对拍",
+        "category": "ATT",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "att.stress.pause",
+        "title": "暂停自动对拍",
+        "category": "ATT",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "att.stress.resume",
+        "title": "继续自动对拍",
+        "category": "ATT",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "att.stress.stop",
+        "title": "终止自动对拍",
+        "category": "ATT",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "att.stress.replay",
+        "title": "重放自动对拍指定轮次",
+        "category": "ATT",
+        "icon": "$(debug-rerun)"
+      },
+      {
+        "command": "att.stress.showFailure",
+        "title": "查看自动对拍首次失败",
+        "category": "ATT",
+        "icon": "$(bug)"
+      },
+      {
         "command": "att.compile",
         "title": "仅编译检查",
         "category": "ATT",
@@ -231,7 +285,8 @@
       {
         "command": "att.toggleCompanion",
         "title": "启用 / 停用 Companion 接收器",
-        "category": "ATT"
+        "category": "ATT",
+        "icon": "$(plug)"
       },
       {
         "command": "att.cphSubmit",
@@ -270,6 +325,18 @@
         "icon": "$(bug)"
       },
       {
+        "command": "att.ai.complexity",
+        "title": "AI 复杂度分析",
+        "category": "ATT",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "att.ai.review",
+        "title": "AI 竞赛代码审查",
+        "category": "ATT",
+        "icon": "$(checklist)"
+      },
+      {
         "command": "att.ai.ask",
         "title": "问 AI（当前题）",
         "category": "ATT",
@@ -289,7 +356,7 @@
       },
       {
         "command": "att.ai.generateTests",
-        "title": "AI 造测试数据（5 组）",
+        "title": "AI 造测试数据",
         "category": "ATT",
         "icon": "$(beaker)"
       },
@@ -314,7 +381,8 @@
       {
         "command": "att.ai.settings",
         "title": "打开 AI 设置",
-        "category": "ATT"
+        "category": "ATT",
+        "icon": "$(settings-gear)"
       },
       {
         "command": "att.refresh",
@@ -381,10 +449,77 @@
         "title": "打开牛客登录页（保持登录态以便提交）",
         "category": "ATT",
         "icon": "$(sign-in)"
+      },
+      {
+        "command": "att.training",
+        "title": "训练中心 · 热力图与统计表",
+        "category": "ATT",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "att.calibrateTraining",
+        "title": "校准训练统计",
+        "category": "ATT",
+        "icon": "$(target)"
+      },
+      {
+        "command": "att.contest",
+        "title": "模拟比赛、倒计时与复盘",
+        "category": "ATT",
+        "icon": "$(watch)"
+      },
+      {
+        "command": "att.welcome",
+        "title": "首次使用向导",
+        "category": "ATT",
+        "icon": "$(mortar-board)"
+      },
+      {
+        "command": "att.diagnose",
+        "title": "环境检测与一键诊断",
+        "category": "ATT",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "att.importCph",
+        "title": "将当前 CPH 题目和样例存入 ATT 题库",
+        "category": "ATT",
+        "icon": "$(file-symlink-file)"
+      },
+      {
+        "command": "att.getActivityHeatmap",
+        "title": "读取年度训练热力图数据",
+        "category": "ATT",
+        "icon": "$(calendar)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "att.training",
+          "when": "view == att.problems",
+          "group": "navigation@0"
+        },
+        {
+          "command": "att.stress.open",
+          "when": "view == att.problems",
+          "group": "training@0"
+        },
+        {
+          "command": "att.contest",
+          "when": "view == att.problems",
+          "group": "training@1"
+        },
+        {
+          "command": "att.diagnose",
+          "when": "view == att.problems",
+          "group": "training@2"
+        },
+        {
+          "command": "att.problems.filter",
+          "when": "view == att.problems",
+          "group": "training@0"
+        },
         {
           "command": "att.problems.view",
           "when": "view == att.problems",
@@ -514,6 +649,7 @@
         }
       ],
       "commandPalette": [
+        { "command": "att.getActivityHeatmap", "when": "false" },
         {
           "command": "att.openProblemById",
           "when": "false"
@@ -631,12 +767,13 @@
           "description": "C/C++ 栈大小（MB，Windows 以 -Wl,--stack 传入，避免深递归爆栈）；0 表示不设置"
         },
         "att.compiler.extraArgs": {
+          "scope": "machine",
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "description": "追加到 C/C++ 编译命令的额外参数（如 -DDEBUG）"
+          "description": "追加到 C/C++ 编译命令的额外参数（如 -DDEBUG）。仅使用当前机器的用户设置，忽略工作区设置。"
         },
         "att.template.path": {
           "type": "string",
@@ -906,9 +1043,10 @@
           "description": "浏览器登录时复用日常 Edge / Chrome 的用户配置（直接沿用已登录的牛客等网站账号，不必重复登录）。开启后若日常浏览器正在运行，会提示先关闭，绝不强杀现有浏览器进程"
         },
         "att.tests.autoRunOnSave": {
+          "scope": "machine",
           "type": "boolean",
           "default": false,
-          "description": "保存当前题目的源文件时自动编译并运行全部测试（结果显示在侧边栏「测试」与面板「结果」）"
+          "description": "保存当前题目的源文件时自动编译并运行全部测试。仅允许在用户设置中启用，请只运行可信代码。"
         },
         "att.kouhu.language": {
           "type": "string",
@@ -945,7 +1083,7 @@
     "viewsWelcome": [
       {
         "view": "att.problems",
-        "contents": "还没有题目。\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n[$(folder-opened) 迁移旧题库](command:att.migrateLibrary) · [打开全局数据目录](command:att.openWorkDir)\n\n全部文件夹共用这份题库。使用 CPH 时，可直接打开它生成的源文件读取样例。"
+        "contents": "还没有题目。\n\n[$(book) 首次使用向导](command:att.welcome) · [环境检测](command:att.diagnose)\n\n[$(cloud-download) 爬取题目](command:att.crawl) · [$(json) 导入题目 JSON](command:att.importProblems) · [$(radio-tower) Companion 接收器](command:att.companion)\n\n[$(folder-opened) 迁移旧题库](command:att.migrateLibrary) · [打开全局数据目录](command:att.openWorkDir)\n\n全部文件夹共用这份题库。打开 CPH 生成的源文件可读取样例，或在测试侧栏将题目存入 ATT。"
       }
     ]
   },

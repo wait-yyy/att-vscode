@@ -12,25 +12,7 @@ const WebSocket = require('ws');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * 让任意 Promise 在限定时间内返回；超时或失败时返回 fallback（可为值或函数），绝不悬挂。
- * 用于保证网络校验、CDP 调用、页面检查都不会把登录流程卡死。
- */
-function withTimeout(promise, ms, fallback) {
-  const limit = Number(ms) > 0 ? Number(ms) : 1000;
-  const pick = () => (typeof fallback === 'function' ? fallback() : fallback);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const timer = setTimeout(() => finish(pick()), limit);
-    Promise.resolve(promise).then(finish, () => finish(pick()));
-  });
-}
+const { withTimeout } = require('../../infrastructure/operation');
 
 // ===== 浏览器定位 =====
 

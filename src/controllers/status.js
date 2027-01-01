@@ -27,9 +27,10 @@ function updateStatusBar(ctx) {
     return;
   }
   ctx.statusBar.command = 'att.openPanel';
-  const aiBusy = !!(ctx.aiState && ctx.aiState.status === 'start');
+  const aiBusy = ctx.aiState?.status === 'start' || ctx.conversations?.pending;
   if (ctx._runBusy || ctx._submitBusy || aiBusy) {
-    const label = ctx._runBusy ? ctx._busyLabel || '运行中…' : ctx._submitBusy ? ctx._busyLabel || '提交中…' : ctx.aiState.title || 'AI 处理中…';
+    const label = ctx._runBusy ? ctx._busyLabel || '运行中…' : ctx._submitBusy ? ctx._busyLabel || '提交中…' :
+      ctx.conversations?.pending ? '问 AI…' : ctx.aiState?.title || 'AI 处理中…';
     ctx.statusBar.text = `$(sync~spin) ${label}`;
     ctx.statusBar.tooltip = 'ATT 正在处理…';
     ctx.statusBar.show();

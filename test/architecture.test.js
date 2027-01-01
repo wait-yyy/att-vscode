@@ -34,7 +34,7 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
       if (file.startsWith('src/controllers/') || file === 'src/commands.js' || file === 'src/library-controller.js') {
         assert.doesNotMatch(dep.path, /^(?:(?:node:)?(?:fs|http|https|child_process)\b|src\/(?:context\.js|engine\/|core\/store\.js|infrastructure\/))/, file);
       }
-      if (/^src\/(?:tree|panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
+      if (/^src\/(?:tree|panel|tests-view|settings-panel|kouhu-panel|stress-panel)\.js$/.test(file)) {
         assert.doesNotMatch(dep.path, /^(?:node:fs|src\/(?:core\/store|engine\/|infrastructure\/|context\.js))/, file);
       }
       if (!dep.external) visit(dep.path, [...chain, file]);
@@ -64,7 +64,8 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
       else checkPure(dep.path);
     }
   }
-  for (const file of ['problem-list', 'problem-record', 'problem-origin', 'oj', 'progress', 'companion']) {
+  for (const file of ['problem-list', 'problem-search', 'problem-record', 'problem-origin', 'oj', 'progress', 'companion', 'output-comparison',
+    'stress', 'stress-performance', 'test-candidates', 'recommendations']) {
     checkPure('src/core/' + file + '.js');
   }
 });

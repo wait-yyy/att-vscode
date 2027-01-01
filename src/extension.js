@@ -122,6 +122,18 @@ function activate(extContext) {
   );
 
   registerCommands(ctx);
+  // onStartupFinished 也会激活扩展，只在用户首次查看空题库时邀请体验。
+  const current = ctx;
+  const offerWelcome = async () => {
+    if (!treeView.visible || current._disposed || extContext.globalState.get('att.welcomeOffered')) return;
+    await extContext.globalState.update('att.welcomeOffered', true);
+    if (current._disposed || current.store.problems().length) return;
+    const pick = await vscode.window.showInformationMessage('欢迎使用 ATT。可先检测编程环境，再用离线例题跑通第一次测试。', '打开使用向导', '稍后');
+    if (pick === '打开使用向导' && !current._disposed) current.training.ensure('guide');
+  };
+  const onVisible = () => offerWelcome().catch(() => current.log('首次使用提示未能保存。'));
+  extContext.subscriptions.push(treeView.onDidChangeVisibility(onVisible));
+  onVisible();
 
   extContext.subscriptions.push(
     vscode.languages.registerCodeLensProvider(
@@ -132,7 +144,10 @@ function activate(extContext) {
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       if (editor) ctx.syncActive();
     }),
-    vscode.workspace.onDidChangeTextDocument((event) => ctx.clearDiagnosticsIfMatch(event.document)),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      ctx.clearDiagnosticsIfMatch(event.document);
+      if (event.contentChanges.length) ctx.markAnalysisStale(event.document);
+    }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       ctx.handleDocumentSaved(document).catch((error) => ctx.log('保存后自动运行测试失败：' + (error && error.message ? error.message : error)));
     }),
@@ -154,8 +169,9 @@ function activate(extContext) {
 
 function deactivate() {
   if (ctx) {
-    ctx.dispose();
+    const drained = ctx.dispose();
     ctx = null;
+    return drained;
   }
 }
 

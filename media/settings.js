@@ -125,7 +125,7 @@
         ? accounts
             .map(
               (item) => `<div class="st-account ${item.active ? 'active' : ''}">
-                <span class="st-account-oj">${esc(item.label || item.oj)}</span>
+                <span class="st-account-oj" data-oj="${esc(item.label || item.oj)}">${esc(item.label || item.oj)}</span>
                 <span class="st-account-name">${esc(item.username || '（未命名）')}</span>
                 <span class="st-account-tags">${item.active ? '<span class="chip ok">当前</span>' : ''}${item.hasCookie ? '<span class="chip muted">已存 Cookie</span>' : '<span class="chip warn">无 Cookie</span>'}</span>
               </div>`,

@@ -4,6 +4,8 @@
 
 const vscode = require('vscode');
 const ports = require('./controller-ports');
+const { calibrateTraining } = require('./controllers/calibration');
+const { registerStress } = require('./controllers/stress');
 
 function registerCommands(window) {
   const ctx = ports.commands(window);
@@ -11,6 +13,7 @@ function registerCommands(window) {
     ctx.subscribe(vscode.commands.registerCommand(id, handler));
   };
   const targetUri = (arg) => (arg && arg.fsPath ? arg : null);
+  window.runCandidateStress = registerStress(reg, ports.stress(window));
 
   reg('att.openPanel', async (arg) => {
     if (targetUri(arg)) {
@@ -31,9 +34,17 @@ function registerCommands(window) {
   });
 
   reg('att.settings.open', () => ctx.openSettingsPanel());
+  reg('att.training', () => ctx.training.ensure('stats'));
+  reg('att.calibrateTraining', () => ctx.tasks.run('calibration', () => calibrateTraining(ports.calibration(window))));
+  reg('att.contest', () => ctx.training.ensure('contest'));
+  reg('att.welcome', () => ctx.training.ensure('guide'));
+  reg('att.diagnose', () => ctx.training.ensure('guide', true));
+  reg('att.getActivityHeatmap', year => ctx.heatmap(year));
+  reg('att.importCph', () => ctx.importCph());
 
-  reg('att.openProblem', () => ctx.openProblemQuickPick());
+  reg('att.openProblem', arg => ctx.openProblemQuickPick(arg?.query));
 
+  reg('att.problems.filter', () => ctx.training.ensure('filter'));
   reg('att.problems.view', () => ctx.problemViewOptions());
 
   reg('att.setProblemCategory', (arg) => ctx.setProblemCategory(arg));
@@ -75,7 +86,7 @@ function registerCommands(window) {
     return ctx.openProblem(id);
   });
 
-  reg('att.randomProblem', () => ctx.randomProblem());
+  reg('att.randomProblem', arg => ctx.randomProblem(arg?.query));
 
   reg('att.deleteProblem', (arg) => ctx.deleteProblem(arg));
 
@@ -156,9 +167,13 @@ function registerCommands(window) {
     await ctx.runAi('debug', { symptom });
   });
 
+  reg('att.ai.complexity', () => ctx.runAi('complexity'));
+  reg('att.ai.review', () => ctx.runAi('review'));
+
   reg('att.ai.ask', async () => {
     if (!ctx.currentTarget) return void vscode.window.showWarningMessage('请先把光标放在一道题的源文件里。');
     const active = ctx.tasks.capture();
+    const revision = ctx.conversations.revision;
     const question = await vscode.window.showInputBox({
       title: '问 AI',
       prompt: '结合当前题面与代码提问',
@@ -166,7 +181,7 @@ function registerCommands(window) {
       ignoreFocusOut: true,
     });
     if (!question || !active()) return;
-    await ctx.runAi('ask', { question });
+    await ctx.runAi('ask', { op: 'send', revision, question, refs: [] });
   });
 
   reg('att.ai.editorial', async () => {

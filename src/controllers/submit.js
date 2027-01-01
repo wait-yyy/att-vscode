@@ -61,6 +61,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   }
   const code = await ctx.readSource(t.filePath);
   const settings = config.submitSettings();
+  let startedAt;
 
   const runSubmit = async (activeCookie) => {
     if (ctx._submitBusy || ctx._runBusy || !active() || ctx.currentTarget?.key !== t.key) {
@@ -68,6 +69,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
       return null;
     }
     if (!code.trim()) throw new Error('当前文件为空，未提交');
+    startedAt = Date.now();
     ctx._submitBusy = true;
     ctx._busyLabel = `正在提交到 ${label}…`;
     ctx.updateStatusBar();
@@ -239,11 +241,11 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
   });
   if (active()) ctx.testsView.reveal(true);
 
-  if (outcome.done && t.problem.id > 0) {
+  if (outcome.done && !outcome.timeout && t.problem.id > 0) {
     try {
       const saved = ctx.recordResult(t, {
         verdict: outcome.verdict, passed: outcome.verdict === 'AC' ? 1 : 0,
-        total: 1, timeMs: outcome.timeMs,
+        total: 1, timeMs: outcome.timeMs, startedAt,
       });
       if (saved) ctx.refreshTree();
     } catch (error) {

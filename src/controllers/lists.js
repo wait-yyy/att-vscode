@@ -5,6 +5,13 @@ const path = require('node:path');
 const config = require('../config');
 const problemOrigin = require('../core/problem-origin');
 const { GROUP_OPTIONS, SORT_OPTIONS } = require('../core/problem-list');
+const { siteIcons } = require('../ui/site-icons');
+
+const GROUP_ICONS = {
+  origin: 'globe', source: 'layers', list: 'library', folder: 'folder', category: 'bookmark',
+  status: 'checklist', difficulty: 'dashboard', tag: 'tag', none: 'list-flat',
+};
+const SORT_ICONS = { recent: 'history', id: 'symbol-numeric', title: 'symbol-text', difficulty: 'dashboard', tests: 'beaker' };
 
 /** 侧边栏题库视图配置（分类方式 / 排序 / 隐藏已通过）。 */
 function problemViewConfig(ctx) {
@@ -15,13 +22,14 @@ function problemViewConfig(ctx) {
 async function problemViewOptions(ctx) {
   const settings = ctx.problemViewConfig();
   const items = [];
+  items.push({ label: '$(filter) 高级筛选、抽题与组赛', filter: true });
   items.push({ label: '分类方式', kind: vscode.QuickPickItemKind.Separator });
   for (const [value, label] of GROUP_OPTIONS) {
-    items.push({ label: `${settings.groupBy === value ? '$(check)' : '$(list-tree)'} ${label}`, description: settings.groupBy === value ? '当前' : '', group: 'groupBy', value });
+    items.push({ label: `$(${GROUP_ICONS[value]}) ${label}`, description: settings.groupBy === value ? '$(check) 当前' : '', group: 'groupBy', value });
   }
   items.push({ label: '排序方式', kind: vscode.QuickPickItemKind.Separator });
   for (const [value, label] of SORT_OPTIONS) {
-    items.push({ label: `${settings.sortBy === value ? '$(check)' : '$(sort-precedence)'} ${label}`, description: settings.sortBy === value ? '当前' : '', group: 'sortBy', value });
+    items.push({ label: `$(${SORT_ICONS[value]}) ${label}`, description: settings.sortBy === value ? '$(check) 当前' : '', group: 'sortBy', value });
   }
   items.push({ label: '显示过滤', kind: vscode.QuickPickItemKind.Separator });
   items.push({
@@ -34,6 +42,7 @@ async function problemViewOptions(ctx) {
     title: 'ATT · 题库分类与排序',
     placeHolder: '选择分类方式 / 排序方式 / 是否隐藏已通过（立即生效）',
   });
+  if (pick?.filter) return vscode.commands.executeCommand('att.problems.filter');
   if (!pick || !pick.group) return;
   await config.cfg().update(`problems.${pick.group}`, pick.value, vscode.ConfigurationTarget.Global);
   ctx.refreshTree();
@@ -90,6 +99,7 @@ async function saveProblemToList(ctx, arg) {
   if (!problem) return;
   const lists = ctx.store.lists();
   const primaryKey = problem.listKey || '';
+  const icons = siteIcons(ctx.resourceRoot);
   const collections = Array.isArray(problem.collections) ? problem.collections : [];
   const items = [];
   items.push({ label: '$(add) 新建题单并保存…', description: '输入新题单名称，创建后把这道题保存进去', action: 'new' });
@@ -97,7 +107,8 @@ async function saveProblemToList(ctx, arg) {
     const isPrimary = list.key === primaryKey;
     const saved = isPrimary || collections.includes(list.key);
     items.push({
-      label: `${saved ? '$(check)' : '$(library)'} ${list.name}`,
+      iconPath: icons.get(list.site) || new vscode.ThemeIcon('library'),
+      label: saved ? `$(check) ${list.name}` : list.name,
       description: isPrimary ? '来源题单（爬取时自动归入）' : saved ? '已保存到该题单 · 选择可移出' : `保存到该题单${list.url ? ' · ' + list.url : ''}`,
       action: saved && !isPrimary ? 'remove' : isPrimary ? 'primary' : 'add',
       listKey: list.key,
@@ -155,8 +166,12 @@ async function openListFolder(ctx, listKey) {
       vscode.window.showInformationMessage('还没有题单：爬取一个题单 / 比赛，或右键题目「保存到题单…」新建。');
       return;
     }
+    const icons = siteIcons(ctx.resourceRoot);
     const pick = await vscode.window.showQuickPick(
-      lists.map((list) => ({ label: `$(library) ${list.name}`, description: `.att/work/${list.folder}/`, key: list.key })),
+      lists.map((list) => ({
+        iconPath: icons.get(list.site) || new vscode.ThemeIcon('library'),
+        label: list.name, description: `.att/work/${list.folder}/`, key: list.key,
+      })),
       { title: '打开题单文件夹', placeHolder: '选择题单' },
     );
     if (!pick) return;

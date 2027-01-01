@@ -86,7 +86,7 @@ function richMarkdown(html, base) {
   return normalizeMarkdown(htmlToCleanMarkdown(withImages)).trim();
 }
 
-function makeProblem({ title, difficulty = 'medium', tags, description, input_format = '', output_format = '', constraints = '', time_limit = 2000, memory_limit = 256, source_url, source, tests = [], extra = {} }) {
+function makeProblem({ title, difficulty = '', tags, description, input_format = '', output_format = '', constraints = '', time_limit = 2000, memory_limit = 256, source_url, source, tests = [], extra = {} }) {
   return {
     title: String(title || '未命名题目').trim(),
     difficulty,

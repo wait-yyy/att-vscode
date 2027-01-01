@@ -110,22 +110,7 @@ async function loginWithPassword(oj, username, password, options = {}) {
   }
 }
 
-/** 在限定时间内完成一个 Promise；超时或失败都返回 fallback（不抛错、不悬挂）。 */
-function withTimeout(promise, ms, fallback) {
-  const limit = Number(ms) > 0 ? Number(ms) : 1000;
-  const pick = () => (typeof fallback === 'function' ? fallback() : fallback);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const timer = setTimeout(() => finish(pick()), limit);
-    Promise.resolve(promise).then(finish, () => finish(pick()));
-  });
-}
+const { withTimeout } = require('../../infrastructure/operation');
 async function verifyLoginOnce(oj, cookie, options = {}) {
   const requestImpl = options.requestImpl || smartRequest;
   const cookies = parseCookieString(String(cookie || ''));

@@ -3,9 +3,12 @@
 const config = require('./config');
 const engine = require('./engine');
 const catalog = require('./platforms/catalog');
-const { receiveProblem, importRecords } = require('./application/imports');
+const { receiveProblem, importRecords, importCph } = require('./application/imports');
 const { saveCrawl, mergeStatement } = require('./application/crawl');
 const { recordResult } = require('./application/results');
+const { activityHeatmap } = require('./core/activity');
+const calibrationService = require('./application/calibration');
+const { libraryRoot, samePath } = require('./core/library');
 const { mergeTranslation } = require('./application/translation');
 const { changeCollection, changeCategory, removeProblem } = require('./application/problem-edits');
 const { checkSubmitTarget } = require('./controllers/targets');
@@ -64,11 +67,11 @@ function definePort({ read = [], write = [], call = [], settings = [], services 
 }
 
 const commands = definePort({
-  read: ['currentTarget', 'storageRoot'],
+  read: ['currentTarget', 'storageRoot', 'conversations'],
   call: [
     'accountsInteractive', 'browserLoginCommand', 'compileCheck', 'cphSubmit', 'crawlInteractive',
     'createFolderInteractive', 'cyclePanelLayout', 'deleteFolder', 'deleteProblem', 'ensureTargetFor',
-    'importProblems', 'kouhuPanel.ensure', 'lensesChanged.fire', 'library.choose', 'loginInteractive',
+    'importProblems', 'importCph', 'training.ensure', 'kouhuPanel.ensure', 'lensesChanged.fire', 'library.choose', 'loginInteractive',
     'manageTemplates', 'moveProblemToFolderInteractive', 'openFolderDisk', 'openKouhuInteractive',
     'openListFolder', 'openProblem', 'openProblemQuickPick', 'openSettingsPanel', 'openTestsView',
     'panel.ensure', 'problemViewOptions', 'pushState', 'randomProblem', 'refetchStatement',
@@ -80,12 +83,35 @@ const commands = definePort({
   settings: ['getLLMConfig', 'setApiKey'],
   provide: window => ({
     subscribe: disposable => window.ext.subscriptions.push(disposable),
+    heatmap: year => {
+      window.library.refresh();
+      return activityHeatmap(window.store.loadProgress().activity, year);
+    },
     testConnection: cfg => engine.llm.llmTest(cfg),
   }),
 });
 
+const calibration = definePort({
+  call: ['tasks.capture', 'refreshTree', 'updateStatusBar', 'pushState'],
+  provide: window => {
+    const store = window.store;
+    return {
+      currentLibrary: () => {
+        if (store !== window.store || store.root !== window.storageRoot) return false;
+        try {
+          return samePath(store.root, libraryRoot(config.cfg().inspect('storage.path')?.globalValue));
+        } catch { return false; }
+      },
+      preview: name => calibrationService.preview(store, name),
+      listBackups: () => calibrationService.listBackups(store),
+      failure: error => error instanceof calibrationService.CalibrationError ? error.message :
+        '题库读取、写入或版本检查失败，请检查权限和其他窗口的更新后重新预览。',
+    };
+  },
+});
+
 const accounts = definePort({
-  read: ['settingsPanel.exists'],
+  read: ['resourceRoot', 'settingsPanel.exists'],
   call: [
     'accountsInteractive', 'browserLoginInteractive', 'cookieForOj', 'loginWithPasswordInteractive',
     'manageAccountForOj', 'pasteCookieInteractive', 'pushState', 'settingsPanel.sendState',
@@ -99,16 +125,16 @@ const accounts = definePort({
 });
 
 const ai = definePort({
-  read: ['currentTarget'],
+  read: ['currentTarget', '_failedTestSaves', 'lastResult', 'conversations', 'storageRoot'],
   write: ['aiState'],
   call: [
-    'appendTests', 'buildState', 'ensureAiReady', 'panel.ensure', 'panel.post', 'panel.showTab', 'pushAi',
-    'readSource', 'refreshTree', 'refreshWorkdirCaches', 'tasks.capture', 'tasks.run', 'toast',
-    'translateCurrent', 'updateStatusBar',
+    'appendTests', 'buildState', 'ensureAiReady', 'panel.ensure', 'panel.post', 'panel.showTab', 'pushAi', 'runCandidateStress',
+    'readSource', 'refreshActiveFile', 'refreshTree', 'refreshWorkdirCaches', 'tasks.cancel', 'tasks.capture', 'tasks.run', 'toast',
+    'resolveTarget', 'sourceViewColumn', 'translateCurrent', 'updateStatusBar',
   ],
   settings: ['getLLMConfig'],
   services: [
-    'llm.llmChat', 'testCases.extractTestCaseArray', 'translator.translateProblemFree',
+    'llm.llmChat', 'testCases.parseCandidates', 'translator.translateProblemFree',
     'translator.translateProblemWithLLM',
   ],
   provide: window => ({
@@ -198,25 +224,36 @@ const folders = definePort({
   },
 });
 
+const stress = definePort({
+  read: ['currentTarget', 'stressSource', 'storageRoot', 'stressLibraryChanged', '_failedTestSaves'],
+  write: ['stressResult'],
+  call: ['ensureAiReady', 'runAi', 'readSource', 'refreshActiveFile', 'tasks.capture', 'tasks.run', 'tasks.cancel',
+    'stressPanel.ensure', 'stressPanel.update', 'stressPanel.reveal', 'stressPanel.setAi', 'resolveTarget', 'appendTests'],
+  settings: ['getLLMConfig'],
+  services: ['llm.llmChat'],
+  provide: window => ({ subscribe: disposable => window.ext.subscriptions.push(disposable) }),
+});
+
 const judgeActions = definePort({
-  read: ['_disposed', '_submitBusy', 'currentTarget'],
+  read: ['_disposed', '_submitBusy', 'currentTarget', 'conversations'],
   write: ['_busyLabel', '_runBusy', 'diagUri', 'lastResult'],
   call: [
     '_failedTestSaves.has', 'applyDiagnostics', 'buildTestsViewState', 'diagnostics.clear', 'diagnostics.set', 'log',
     'openTestsView', 'panel.post', 'readSource', 'refreshActiveFile', 'refreshTree', 'tasks.cancel',
-    'tasks.capture', 'testsView.refresh', 'testsView.reveal', 'testsView.update', 'toast', 'updateStatusBar',
+    'tasks.capture', 'tasks.captureTestRun', 'testsView.refresh', 'testsView.reveal', 'testsView.update', 'toast', 'updateStatusBar',
   ],
   provide: window => ({
-    recordResult: (target, result, tests) => recordResult(window.store, target, result, tests),
+    recordResult: (target, result, tests, valid) => recordResult(window.store, target, result, tests, valid),
   }),
 });
 
 const kouhu = definePort({
-  read: ['currentTarget', 'resourceRoot'],
-  write: ['lastResult', 'lastSubmit'],
+  read: ['currentTarget', 'resourceRoot', 'stressLibraryChanged', '_failedTestSaves'],
+  provide: () => ({ readText }),
+  write: ['lastResult', 'lastSubmit', 'kouhuSave'],
   call: [
     'ensureAiReady', 'kouhuPanel.ensure', 'kouhuPanel.generate', 'openUntitled', 'pushState',
-    'renderKouhuSummary', 'tasks.capture',
+    'renderKouhuSummary', 'tasks.capture', 'resolveTarget', 'readSource', 'kouhuPanel.preview',
   ],
   services: ['kouhu.createKouhuService', 'llm.llmChat'],
 });
@@ -247,20 +284,22 @@ const library = definePort({
 });
 
 const lifecycle = definePort({
-  read: ['currentTarget', '_runBusy', 'settingsPanel.exists'],
-  write: ['_receiverOverride', '_disposed', '_loginBrowser'],
+  provide: window => ({ clearTrainingPreviews: () => window.training?.clearPreviews() }),
+  read: ['currentTarget', '_runBusy', 'settingsPanel.exists', 'aiState', 'conversations'],
+  write: ['_receiverOverride', '_disposed', '_loginBrowser', 'stressResult', 'stressLibraryChanged', 'kouhuSave'],
   call: [
     'configureCompanion', 'lensesChanged.fire', 'library.offerMigration', 'library.refresh', 'log',
-    'panel.refreshTheme', 'pushState', 'refreshAiStatus', 'refreshTree', 'runTests',
+    'panel.refreshTheme', 'pushAi', 'pushState', 'refreshAiStatus', 'refreshTree', 'runTests',
     'settingsPanel.sendState', 'syncActive', 'testsView.refreshTheme', 'kouhuPanel.refreshTheme', 'updateStatusBar',
-    'tasks.dispose', 'panel.dispose', 'settingsPanel.dispose', 'kouhuPanel.dispose', 'testsView.dispose',
+    'tasks.cancel', 'tasks.dispose', 'panel.dispose', 'training.dispose', 'settingsPanel.dispose', 'kouhuPanel.dispose', 'testsView.dispose',
+    'stressPanel.reset', 'stressPanel.dispose',
     'treeProvider.dispose', 'library.dispose', 'companion.stop', 'lensesChanged.dispose',
     'statusBar.dispose', 'aiStatusBar.dispose', 'output.dispose', 'diagnostics.dispose',
   ],
 });
 
 const lists = definePort({
-  read: ['_disposed', 'store.workRoot', 'treeView.selection'],
+  read: ['resourceRoot', '_disposed', 'store.workRoot', 'treeView.selection'],
   call: [
     'log', 'problemViewConfig', 'pushState', 'refreshTree', 'refreshWorkdirCaches',
     'store.categories', 'store.findListByName', 'store.findWorkDir', 'store.getList',
@@ -278,7 +317,7 @@ const lists = definePort({
 });
 
 const login = definePort({
-  read: ['settingsPanel.exists'],
+  read: ['resourceRoot', 'settingsPanel.exists'],
   call: [
     'browserLoginInteractive', 'log', 'loginWithPasswordInteractive', 'pasteCookieInteractive', 'pushState',
     'settingsPanel.sendState', 'showCookieGuide',
@@ -323,11 +362,11 @@ const moves = definePort({
 });
 
 const problems = definePort({
-  read: ['_disposed'],
+  read: ['resourceRoot', '_disposed'],
   call: [
     'cleanupEmptyParents', 'existingSourceLanguage', 'log', 'openProblem',
     'prepareProblem', 'pushState', 'readTemplateText', 'refreshTree', 'refreshWorkdirCaches',
-    'showSourceAndPanel', 'store.getProblem', 'store.isSolved', 'store.problems',
+    'showSourceAndPanel', 'store.getProblem', 'searchProblems',
     'syncActive', 'workdirOptions',
   ],
   provide(window) {
@@ -352,7 +391,7 @@ const settings = definePort({
 
 const status = definePort({
   read: [
-    '_busyLabel', '_disposed', '_runBusy', '_submitBusy', 'aiState', 'aiStatusBar', 'currentTarget',
+    '_busyLabel', '_disposed', '_runBusy', '_submitBusy', 'aiState', 'aiStatusBar', 'currentTarget', 'conversations',
     'settingsPanel.exists', 'statusBar', 'treeView',
   ],
   write: ['_statusRequest', 'aiConfigured'],
@@ -380,17 +419,19 @@ const submit = definePort({
 
 const targets = definePort({
   read: ['_disposed', 'storageRoot'],
-  write: ['currentTarget', 'lastResult'],
-  call: ['lensesChanged.fire', 'pushState', 'refreshActiveFile', 'resolveTarget', 'updateStatusBar'],
+  write: ['currentTarget', 'lastResult', 'stressSource', 'stressResult'],
+  call: ['lensesChanged.fire', 'pushState', 'refreshActiveFile', 'resolveTarget', 'updateStatusBar',
+    'tasks.cancel', 'stressPanel.reset'],
 });
 
 const testCases = definePort({
+  provide: window => ({ importCphSnapshot: target => importCph(window.store, target) }),
   read: ['_failedTestSaves', '_recentTargets', 'storageRoot'],
   write: ['currentTarget', 'lastResult'],
   call: [
-    'buildTestsViewState', 'followCphTests', 'handleSaveTests', 'lensesChanged.fire', 'log',
+    'buildTestsViewState', 'followCphTests', 'importCph', 'openProblem', 'refreshTree', 'handleSaveTests', 'lensesChanged.fire', 'log',
     'openExternalUrl', 'panel.ensure', 'panel.showTab', 'pushState', 'refreshActiveFile', 'resolveTarget',
-    'runTests', 'saveTargetTests', 'submitAuto', 'submitBrowser', 'tasks.capture', 'testsView.post',
+    'runAi', 'runTests', 'saveTargetTests', 'submitAuto', 'submitBrowser', 'tasks.cancel', 'tasks.capture', 'tasks.invalidateTests', 'testsView.post',
     'testsView.refresh', 'toast', 'workdirOptions',
   ],
 });
@@ -398,7 +439,7 @@ const testCases = definePort({
 const views = definePort({
   read: [
     '_busyLabel', '_disposed', '_runBusy', '_submitBusy', 'aiConfigured', 'aiState', 'currentTarget',
-    'kouhuPanel.exists', 'lastResult', 'panel.exists', 'statementZoom',
+    'kouhuPanel.exists', 'lastResult', 'panel.exists', 'statementZoom', 'conversations',
   ],
   write: ['lastSubmit'],
   call: [
@@ -416,6 +457,6 @@ const workdirs = definePort({
 });
 
 module.exports = {
-  commands, accounts, ai, browserLogin, companion, crawl, folders, judgeActions, kouhu, layout,
+  commands, accounts, ai, browserLogin, calibration, companion, crawl, folders, judgeActions, kouhu, layout, stress,
   library, lifecycle, lists, login, messages, moves, problems, settings, status, submit, targets, testCases, views, workdirs,
 };

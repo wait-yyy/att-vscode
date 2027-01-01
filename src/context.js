@@ -9,6 +9,7 @@ const path = require('node:path');
 const config = require('./config');
 const ports = require('./controller-ports');
 const { viewPorts } = require('./application/view-ports');
+const { searchProblems } = require('./application/problem-search');
 const { KouhuHistory } = require('./infrastructure/storage/kouhu-history');
 const { Store } = require('./core/store');
 const { LibraryController } = require('./library-controller');
@@ -18,6 +19,8 @@ const { AttPanel } = require('./panel');
 const { TestsSidebarProvider } = require('./tests-view');
 const { KouhuPanel } = require('./kouhu-panel');
 const { SettingsPanel } = require('./settings-panel');
+const { TrainingPanel } = require('./training-panel');
+const { StressPanel } = require('./stress-panel');
 const settings = require('./controllers/settings');
 const layout = require('./controllers/layout');
 const workdirs = require('./controllers/workdirs');
@@ -64,7 +67,7 @@ class Context {
         vscode.window.showErrorMessage(error.message);
       },
     });
-    const views = viewPorts(this, new KouhuHistory(this.storageRoot, extContext.globalState));
+    const views = viewPorts(this, new KouhuHistory(this.storageRoot, extContext.globalState), ports.ai(this).llm);
     this.library = new LibraryController(ports.library(this));
     this.treeProvider = new ProblemTreeProvider(views.tree);
     this.treeView = null;
@@ -72,6 +75,8 @@ class Context {
     this.testsView = new TestsSidebarProvider(views.tests);
     this.kouhuPanel = new KouhuPanel(views.kouhu);
     this.settingsPanel = new SettingsPanel(views.settings);
+    this.training = new TrainingPanel(views.training);
+    this.stressPanel = new StressPanel(views.stress);
     this.version = (extContext.extension && extContext.extension.packageJSON && extContext.extension.packageJSON.version) || '';
     this.lensesChanged = new vscode.EventEmitter();
     this._cphInstalled = config.cphSettings().installed;
@@ -100,7 +105,10 @@ class Context {
 
   refreshActiveFile() { return targets.refreshActiveFile(ports.targets(this)); }
 
-  refreshTree() { return status.refreshTree(ports.status(this)); }
+  refreshTree() {
+    status.refreshTree(ports.status(this));
+    if (!this._disposed) this.training?.refresh();
+  }
   updateViewDescription() { return status.updateViewDescription(ports.status(this)); }
   updateStatusBar() { return status.updateStatusBar(ports.status(this)); }
   refreshAiStatus() { return status.refreshAiStatus(ports.status(this)); }
@@ -160,26 +168,29 @@ class Context {
   openUntitled(code, language) { return problems.openUntitled(ports.problems(this), code, language); }
   openProblem(id) { return problems.openProblem(ports.problems(this), id); }
   existingSourceLanguage(workDir) { return problems.existingSourceLanguage(ports.problems(this), workDir); }
-  openProblemQuickPick() { return problems.openProblemQuickPick(ports.problems(this)); }
-  randomProblem() { return problems.randomProblem(ports.problems(this)); }
+  searchProblems(query) { return searchProblems(this.store, query); }
+  openProblemQuickPick(query) { return problems.openProblemQuickPick(ports.problems(this), query); }
+  randomProblem(query) { return problems.randomProblem(ports.problems(this), query); }
   deleteProblem(arg) { return problems.deleteProblem(ports.problems(this), arg); }
 
   runTests(options) { return this.tasks.run(null, () => judgeActions.runTests(ports.judgeActions(this), options)); }
   compileCheck() { return this.tasks.run('compile', () => judgeActions.compileCheck(ports.judgeActions(this))); }
-  applyDiagnostics(target, result) { return judgeActions.applyDiagnostics(ports.judgeActions(this), target, result); }
+  applyDiagnostics(target, result, valid) { return judgeActions.applyDiagnostics(ports.judgeActions(this), target, result, valid); }
   clearDiagnosticsIfMatch(doc) { return judgeActions.clearDiagnosticsIfMatch(ports.judgeActions(this), doc); }
 
   followCphTests() { return testCases.followCphTests(ports.testCases(this)); }
-  saveTargetTests(rawTests, t, revision) { return testCases.saveTargetTests(ports.testCases(this), rawTests, t, revision); }
+  importCph() { return testCases.importCph(ports.testCases(this)); }
+  saveTargetTests(rawTests, t, revision, appendOnly) { return testCases.saveTargetTests(ports.testCases(this), rawTests, t, revision, appendOnly); }
   handleSaveTests(rawTests, announce, t, revision) { return testCases.handleSaveTests(ports.testCases(this), rawTests, announce, t, revision); }
-  appendTests(target, newTests) { return testCases.appendTests(ports.testCases(this), target, newTests); }
+  appendTests(target, newTests, revision) { return testCases.appendTests(ports.testCases(this), target, newTests, revision); }
 
   handleWebviewMessage(message) { return messages.handleWebviewMessage(ports.messages(this), message); }
   openExternalUrl(rawUrl) { return messages.openExternalUrl(ports.messages(this), rawUrl); }
 
   pushAi(state) { return ai.pushAi(ports.ai(this), state); }
+  markAnalysisStale(document) { return ai.markAnalysisStale(ports.ai(this), document); }
   ensureAiReady() { return ai.ensureAiReady(ports.ai(this)); }
-  runAi(action, payload) { return ai.runAi(ports.ai(this), action, payload); }
+  runAi(action, payload, currentDiff) { return ai.runAi(ports.ai(this), action, payload, currentDiff); }
   translateCurrent(cfg) { return ai.translateCurrent(ports.ai(this), cfg); }
 
   renderKouhuSummary(result) { return kouhu.renderKouhuSummary(ports.kouhu(this), result); }
@@ -246,7 +257,7 @@ class Context {
       hasEditor: !!vscode.window.activeTextEditor,
     });
   }
-  dispose() { return lifecycle.dispose(ports.lifecycle(this)); }
+  dispose() { return this._closing ??= lifecycle.dispose(ports.lifecycle(this)); }
 }
 
 module.exports = { Context, AI_TITLES, HINT_LEVEL_LABELS };

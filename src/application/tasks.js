@@ -5,6 +5,7 @@ const { taskSignal, withSignal } = require('../infrastructure/operation');
 class TaskScope {
   constructor() {
     this.running = new Map();
+    this.cleanups = new Set();
     this.timers = new Set();
     this.generation = 0;
     this.closed = false;
@@ -17,10 +18,27 @@ class TaskScope {
     return () => !this.closed && !signal?.aborted && (!targetBound || generation === this.generation);
   }
 
+  // 一个窗口同时只有一轮本地评测。切题只影响展示，编辑原题才作废该轮记账。
+  captureTestRun(key) {
+    const active = this.capture(false);
+    const run = { key };
+    this.testRun = run;
+    return () => active() && this.testRun === run;
+  }
+
+  invalidateTests(key) {
+    if (this.testRun?.key === key) this.testRun = undefined;
+  }
+
   changeTarget() {
     this.generation++;
     this.cancel('ai');
+    this.cancel('chat');
+    this.cancel('diffDebug');
     this.cancel('compile');
+    this.cancel('stress');
+    this.cancel('stressAi');
+    this.cancel('stressAnalysis');
     this.cancel('kouhu');
   }
 
@@ -36,7 +54,7 @@ class TaskScope {
     const controller = new AbortController();
     this.running.set(key, controller);
     try {
-      return await withSignal(controller.signal, operation);
+      return await withSignal(controller.signal, operation, this.cleanups);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {
@@ -59,6 +77,8 @@ class TaskScope {
     this.running.clear();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
+    // 只等进程关闭和目录清理，不阻塞在面板交互、登录或网络返回上。
+    return Promise.allSettled(this.cleanups).then(() => undefined);
   }
 }
 

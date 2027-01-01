@@ -5,8 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { Store, readJson, writeJson, withLibraryLock, checkedLibraryPath, MAX_RUNS } = require('./store');
+const { Store, readJson, writeJson, withLibraryLock, checkedLibraryPath } = require('./store');
+const { retainRecentRuns } = require('./progress');
 const { updateWorkdir } = require('./workspace');
+const { analyzeProgress, timestamp } = require('./progress-analysis');
+const { count } = require('./activity');
 
 const INDEX_FILES = ['problems.json', 'progress.json', 'lists.json', 'folders.json'];
 
@@ -85,31 +88,73 @@ function copyFiles(source, target, { skipCache = false, skipped = [] } = {}) {
   }
 }
 
-function mergeProgress(target, source, mapping) {
-  for (const [oldId, id] of mapping) {
-    const entry = source.problems[oldId];
-    if (!entry) continue;
-    const current = target.problems[id] || {};
-    const latest = (entry.lastAt || '') > (current.lastAt || '') ? entry : current;
-    target.problems[id] = {
-      ...current, ...entry, ...latest,
-      solved: !!(entry.solved || current.solved),
-      solvedAt: [entry.solvedAt, current.solvedAt].filter(Boolean).sort()[0] || null,
-      attempts: Number(entry.attempts || 0) + Number(current.attempts || 0),
-      lastOpenedAt: [entry.lastOpenedAt, current.lastOpenedAt].filter(Boolean).sort().pop(),
-    };
-  }
-  const runs = source.runs.filter((run) => mapping.has(Number(run.problemId)))
-    .map((run) => ({ ...run, problemId: String(mapping.get(Number(run.problemId))) }));
-  target.runs = [...target.runs, ...runs].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-MAX_RUNS);
+function mergeProblemProgress(current, entry) {
+  const latest = timestamp(entry.lastAt) > timestamp(current.lastAt) ? entry : current;
+  const opened = timestamp(entry.lastOpenedAt) > timestamp(current.lastOpenedAt) ? entry : current;
+  const first = !current.solvedAt || (entry.solvedAt && timestamp(entry.solvedAt) < timestamp(current.solvedAt))
+    ? entry : current;
+  return {
+    ...current, ...entry, ...latest,
+    solved: !!(entry.solved || current.solved),
+    solvedAt: first.solvedAt,
+    solvedDate: first.solvedDate,
+    attempts: (current.attempts || 0) + entry.attempts,
+    lastOpenedAt: Number.isFinite(timestamp(opened.lastOpenedAt)) ? opened.lastOpenedAt : undefined,
+  };
+}
+
+function mergeProgress(target, source, mapping, report) {
+  // 加总前分别核实两库的首过，不能借用另一库同一天的计数。
+  const base = analyzeProgress(target);
+  const incoming = analyzeProgress(source);
+  // 映射后尝试数和最早时刻会合并，不能把原来存疑的 AC 当作已核实的复刷。
+  const destinations = new Set(mapping.values());
+  const protect = (run, analysis) => run.verdict === 'AC' && !analysis.counted.has(String(run.problemId))
+    ? { ...run, firstSolveUnverified: true } : run;
+  const original = target.runs.map(run => destinations.has(Number(run.problemId)) ? protect(run, base) : run);
   for (const [date, day] of Object.entries(source.activity)) {
     if (!/^\d{4}-\d\d-\d\d$/.test(date)) continue;
     const current = target.activity[date] || {};
     target.activity[date] = {
-      runs: Number(current.runs || 0) + Number(day.runs || 0),
-      solved: Number(current.solved || 0) + Number(day.solved || 0),
+      ...current,
+      runs: count(current.runs) + count(day.runs),
+      solved: count(current.solved) + count(day.solved),
     };
   }
+  for (const [oldId, id] of mapping) {
+    const key = String(id);
+    const entry = incoming.problems.get(String(oldId));
+    if (!entry) continue;
+    const current = base.problems.get(key) || {};
+    const merged = mergeProblemProgress(current, entry);
+    target.problems[key] = merged;
+    base.problems.set(key, merged);
+
+    // 同一目标题可能对应多个旧编号。只保留已入账的最早一次，同日也只扣一次。
+    const first = base.counted.get(key);
+    const next = incoming.counted.get(String(oldId));
+    if (report && current.solved && entry.solved && (!first || !next)) {
+      (report.unresolvedFirstSolves ??= []).push({
+        oldId, id, reason: '首过时间、原始本地日期或当日计数无法核实，保留汇总',
+      });
+    }
+    if (!next) continue;
+    if (first) {
+      const later = first.time <= next.time ? next : first;
+      const day = target.activity[later.day];
+      const solved = count(day?.solved);
+      if (solved) target.activity[later.day] = { ...day, solved: solved - 1 };
+    }
+    if (!first || next.time < first.time) base.counted.set(key, next);
+  }
+  const runs = source.runs.filter((run) => mapping.has(Number(run.problemId)))
+    .map(run => {
+      // 比赛编号只在原库有效，源库练习也不能归到目标库的某一场。
+      const { contestId, practiceStartedAt, ...detail } = protect(run, incoming);
+      return { ...detail, problemId: String(mapping.get(Number(run.problemId))) };
+    });
+  const sorted = [...original, ...runs].sort((a, b) => timestamp(a.at) - timestamp(b.at));
+  target.runs = retainRecentRuns(target.problems, sorted);
   return target;
 }
 
@@ -185,7 +230,7 @@ function mergeProblems(store, old, report, options, key) {
     // 复制中断时不留下半份可打开的题目。快照中的原始代码始终保留。
     const staging = fs.mkdtempSync(path.join(path.dirname(old.root), 'work-'));
     copyFiles(dir, staging, { skipCache: true, skipped: report.skipped });
-    updateWorkdir(staging, problem, { ...options, writeCphCache: false });
+    updateWorkdir(staging, problem, { ...options, writeCphCache: false, migrationSource: source });
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.renameSync(staging, target);
     targetDirs.set(problem.id, target);
@@ -247,7 +292,7 @@ function migrateLibrary(destination, source, options = {}) {
     for (const name of ['templates', 'standalone', 'kouhu-history.json']) {
       copyFiles(path.join(snap, name), path.join(root, name), { skipped: report.skipped });
     }
-    const merged = mergeProgress(progress, old.loadProgress(), mapping);
+    const merged = mergeProgress(progress, old.loadProgress(), mapping, report);
     merged.migrations = { ...merged.migrations, [key]: report };
     store.saveProgress(merged);
     writeJson(reportPath, report);

@@ -4,7 +4,10 @@ const vscode = require('vscode');
 const path = require('node:path');
 const config = require('../config');
 const statement = require('../core/statement');
-const { sourceGroupOf } = require('../core/problem-record');
+const { ProblemQueryError } = require('../core/problem-search');
+const { randomId } = require('../application/problem-search');
+const { detectOjByUrl } = require('../core/oj');
+const { siteIcons, siteByLabel } = require('../ui/site-icons');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
 function prepareProblem(ctx, id, index, opened) {
@@ -37,45 +40,74 @@ function existingSourceLanguage(ctx, workDir) {
   return ctx.existingLanguage(workDir);
 }
 
-async function openProblemQuickPick(ctx) {
-  const problems = ctx.store.problems();
-  if (!problems.length) {
+function search(ctx, query) {
+  try {
+    const result = ctx.searchProblems(query);
+    if (result.unknownTests) {
+      vscode.window.showWarningMessage(`有 ${result.unknownTests} 题无法核对工作目录或测试，已从测试条件的结果中排除。`);
+    }
+    if (result.total && !result.count) {
+      vscode.window.showInformationMessage('没有符合检索条件的题目。');
+      return;
+    }
+    return result;
+  } catch (error) {
+    if (!(error instanceof ProblemQueryError)) throw error;
+    vscode.window.showWarningMessage(error.message);
+  }
+}
+
+async function openProblemQuickPick(ctx, query) {
+  const result = search(ctx, query);
+  if (!result) return;
+  if (!result.total) {
     const pick = await vscode.window.showInformationMessage('还没有题目。可以爬取一道题、导入 JSON，或在浏览器用 Competitive Companion 发送题目。', '爬取题目', '导入 JSON', 'Companion 状态');
     if (pick === '爬取题目') vscode.commands.executeCommand('att.crawl');
     else if (pick === '导入 JSON') vscode.commands.executeCommand('att.importProblems');
     else if (pick === 'Companion 状态') vscode.commands.executeCommand('att.companion');
     return;
   }
-  const items = problems
-    .slice()
-    .sort((a, b) => sourceGroupOf(a).localeCompare(sourceGroupOf(b)) || b.id - a.id)
-    .map((problem) => ({
-      label: `${ctx.store.isSolved(problem.id) ? '$(pass-filled) ' : '$(file-code) '}${problem.title}`,
-      description: `${problem.category ? problem.category + ' · ' : ''}${sourceGroupOf(problem)} · ${statement.difficultyLabel(problem.difficulty)} · ${problem.tests.length} 例`,
-      detail: problem.source_url || `#${problem.id}`,
-      id: problem.id,
-    }));
+  const icons = siteIcons(ctx.resourceRoot);
+  const items = result.items
+    .sort((a, b) => a.group.localeCompare(b.group) || b.problem.id - a.problem.id)
+    .map(({ problem, group, solved, token, listNames, testCount }) => {
+      const site = siteByLabel.get(group) || detectOjByUrl(problem.source_url);
+      const status = solved ? '$(pass-filled) 已通过 · ' : '';
+      return {
+        iconPath: icons.get(site) || new vscode.ThemeIcon('file-code'),
+        label: problem.title,
+        description: `${status}${problem.category ? problem.category + ' · ' : ''}${group} · ${statement.difficultyLabel(problem.difficulty)} · ${testCount ?? problem.tests.length} ${testCount == null ? '原题样例' : '用例'}`,
+        detail: [`#${problem.id}`, token, ...listNames, ...problem.tags, problem.source_url].filter(Boolean).join(' · '),
+        id: problem.id,
+      };
+    });
   const pick = await vscode.window.showQuickPick(items, {
-    title: 'ATT · 打开题目',
+    title: `ATT · 打开题目（${result.count} 题）`,
     placeHolder: '输入关键词过滤，回车打开（会在 .att/work 下准备源文件与题面面板）',
     matchOnDescription: true,
     matchOnDetail: true,
   });
-  if (pick) await ctx.openProblem(pick.id);
+  if (!pick || ctx._disposed) return;
+  const original = result.items.find(item => item.problem.id === pick.id)?.problem;
+  const current = ctx.store.getProblem(pick.id);
+  if (!current || !original || current.source_url !== original.source_url ||
+      (query && !ctx.searchProblems(query).ids.includes(pick.id))) {
+    vscode.window.showWarningMessage('题目或检索结果已变化，请重新选择。');
+    return;
+  }
+  await ctx.openProblem(pick.id);
 }
 
-async function randomProblem(ctx) {
-  const problems = ctx.store.problems();
-  if (!problems.length) {
+async function randomProblem(ctx, query) {
+  const result = search(ctx, query);
+  if (!result) return;
+  if (!result.total) {
     const pick = await vscode.window.showInformationMessage('「我的题目」还是空的：先爬取 / Companion / 导入一道题吧。', '爬取题目', '导入 JSON');
     if (pick === '爬取题目') vscode.commands.executeCommand('att.crawl');
     else if (pick === '导入 JSON') vscode.commands.executeCommand('att.importProblems');
     return;
   }
-  let candidates = problems.filter((p) => !ctx.store.isSolved(p.id));
-  if (!candidates.length) candidates = problems;
-  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-  await ctx.openProblem(chosen.id);
+  await ctx.openProblem(randomId(result));
 }
 
 async function deleteProblem(ctx, arg) {

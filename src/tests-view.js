@@ -2,7 +2,7 @@
 
 // 侧边栏「测试」视图：在侧边栏独立管理 / 运行当前题目的测试用例（WebviewView）。
 
-const { page, WebviewSession } = require('./ui/webview');
+const { page, WebviewSession, siteResourceRoots } = require('./ui/webview');
 const vscode = require('vscode');
 const config = require('./config');
 const { buildThemeCss } = require('./ui-theme');
@@ -23,10 +23,11 @@ class TestsSidebarProvider {
     const { webview } = webviewView;
     // VS Code 更改 options 时可能立即重载现有 HTML。先放一个禁用所有资源的页面。
     webview.html = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">`;
-    webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
+    webview.options = { enableScripts: true, localResourceRoots: siteResourceRoots(mediaRoot) };
     this.session = new WebviewSession(webviewView, this.ctx, message => this.ctx.handleTestsViewMessage(message), () => {
       this.view = null;
       this.visible = false;
+      this.ctx.close?.();
     });
     this.session.onVisibility(() => {
       this.visible = !!webviewView.visible;
@@ -66,7 +67,8 @@ class TestsSidebarProvider {
 
   buildHtml(webview, mediaRoot) {
     return page(webview, mediaRoot, {
-      title: 'ATT 测试', bodyClass: 'sidebar-body', script: 'tests-view.js',
+      siteIcons: true,
+      title: 'ATT 测试', bodyClass: 'sidebar-body', script: ['output-diff.js', 'tests-view.js'],
     });
   }
 }

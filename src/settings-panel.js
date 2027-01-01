@@ -2,7 +2,7 @@
 
 // 「ATT 设置」独立面板：把分散在 settings.json 里的配置、AI Key、OJ 账号、界面文字颜色集中到一个页面。
 
-const { page, WebviewSession } = require('./ui/webview');
+const { page, WebviewSession, siteResourceRoots } = require('./ui/webview');
 const vscode = require('vscode');
 const { SETTINGS_SCHEMA } = require('./settings-schema');
 
@@ -25,7 +25,7 @@ class SettingsPanel {
       return;
     }
     const mediaRoot = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('att.settings', 'ATT 设置', { viewColumn, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] });
+    const panel = vscode.window.createWebviewPanel('att.settings', 'ATT 设置', { viewColumn, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: siteResourceRoots(mediaRoot) });
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
     this.panel = panel;
     this.session = new WebviewSession(panel, this.ctx, message => this.handleMessage(message), () => {
@@ -100,6 +100,7 @@ class SettingsPanel {
 
   buildHtml(webview, mediaRoot) {
     return page(webview, mediaRoot, {
+      siteIcons: true,
       title: 'ATT 设置', bodyClass: 'st-body', style: 'settings.css', script: 'settings.js', schema: SETTINGS_SCHEMA,
     });
   }

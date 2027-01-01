@@ -3,8 +3,11 @@
 // 独立「口胡通道」面板：口述思路 → 按口述生成代码 → 独立审查，带历史记录。
 // 与主题目面板（题面/结果/AI）分离，可通过命令或主面板 AI 标签的入口打开。
 
-const { page, WebviewSession } = require('./ui/webview');
+const { page, WebviewSession, siteResourceRoots } = require('./ui/webview');
 const vscode = require('vscode');
+const { randomUUID } = require('node:crypto');
+const { CandidateError } = require('./core/test-candidates');
+const { analysisFailure } = require('./application/code-analysis');
 const config = require('./config');
 const judge = require('./core/judge');
 const ojCore = require('./core/oj');
@@ -24,6 +27,7 @@ class KouhuPanel {
     this.ctx = ctx;
     this.panel = null;
     this.busy = false;
+    this.revision = 0;
   }
 
   get exists() {
@@ -33,10 +37,13 @@ class KouhuPanel {
   get historyFile() { return this.ctx.history.historyFile; }
   get history() { return this.ctx.history.history; }
 
-  async updateHistory(change) {
+  async updateHistory(change, legacy = false) {
     const session = this.session;
-    const list = await this.ctx.history.update(change);
-    session?.post({ type: 'history', history: list });
+    const valid = this.ctx.capture();
+    await this.ctx.history.update(change);
+    if (valid() && session === this.session && this.ctx.libraryCurrent) {
+      session?.post({ type: 'history', history: this.list(legacy), legacy });
+    }
   }
 
   context() {
@@ -47,7 +54,7 @@ class KouhuPanel {
       if (ref) ojLabel = ojCore.ojLabel(ref.oj);
     }
     return {
-      key: t?.key,
+      key: t?.key, revision: this.revision, generation: this.ctx.generation, libraryCurrent: this.ctx.libraryCurrent,
       problem: t
         ? {
             title: t.problem.title,
@@ -62,8 +69,64 @@ class KouhuPanel {
     };
   }
 
+  // 不把其他题、旧版未归属记录或整份重放输入一起推给页面。
+  records(legacy = false) {
+    if (!this.ctx.libraryCurrent) return [];
+    const scope = this.ctx.scope;
+    return this.history.filter(item => legacy ? !item.scope : scope && item.scope === scope);
+  }
+
+  list(legacy = false) {
+    return this.records(legacy).map(({ id, ts, title, kind, languageLabel, decisions, samples, stress, ready }) =>
+      ({ id, ts, title, kind, languageLabel, count: decisions?.length, sample: samples?.verdict, stress: stress?.verdict, ready }));
+  }
+
+  detail(item) {
+    if (!item) return null;
+    const { replay, previousCode, scope, baseline, problemVersion, ...view } = item;
+    if (replay) {
+      view.replayReference = replay.reference?.slice(0, 10);
+      view.savedReference = replay.savedReference;
+    }
+    return { ...view, legacy: !scope, hasPrevious: !!previousCode, hasReplay: !!replay };
+  }
+
   buildState() {
-    return { context: this.context(), history: this.history };
+    return { context: this.context(), history: this.list(), entry: this.detail(this.records()[0]) };
+  }
+
+  // 只读文档使用独立 URI，差异与确认展示的都是这一刻的原文。
+  async preview(title, text, active, candidate) {
+    const session = this.session;
+    const valid = () => session === this.session && active();
+    if (!valid()) return;
+    if (!this.provider) {
+      this.documents = new Map();
+      this.provider = vscode.workspace.registerTextDocumentContentProvider('att-kouhu', {
+        provideTextDocumentContent: uri => this.documents.get(uri.path),
+      });
+    }
+    const documents = this.documents;
+    const uri = name => vscode.Uri.from({ scheme: 'att-kouhu', path: '/' + randomUUID() + '/' + name + '.txt' });
+    const left = uri(title);
+    const right = uri('候选代码');
+    documents.set(left.path, text);
+    try {
+      const options = { preview: false, viewColumn: this.panel.viewColumn === vscode.ViewColumn.One ?
+        vscode.ViewColumn.Beside : vscode.ViewColumn.One };
+      if (candidate !== undefined) {
+        documents.set(right.path, candidate);
+        await vscode.commands.executeCommand('vscode.diff', left, right, title + ' ↔ 口胡候选', options);
+        return;
+      }
+      const doc = await vscode.workspace.openTextDocument(left);
+      if (!valid()) return;
+      await vscode.window.showTextDocument(doc, options);
+      if (valid()) return doc;
+    } finally {
+      documents.delete(left.path);
+      documents.delete(right.path);
+    }
   }
 
   ensure(preserveFocus = true, viewColumn = vscode.ViewColumn.Beside) {
@@ -73,13 +136,14 @@ class KouhuPanel {
       return;
     }
     const mediaRoot = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('att.kouhu', 'ATT 口胡通道', { viewColumn, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] });
+    const panel = vscode.window.createWebviewPanel('att.kouhu', 'ATT 口胡通道', { viewColumn, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: siteResourceRoots(mediaRoot) });
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
     this.panel = panel;
     this.session = new WebviewSession(panel, this.ctx, message => this.handleMessage(message), () => {
       this.panel = null;
-      this.ctx.cancel();
-      this.busy = false;
+      this.invalidate();
+      this.provider?.dispose();
+      this.provider = null;
     });
     panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
   }
@@ -98,20 +162,29 @@ class KouhuPanel {
     this.post({ type: 'toast', level, message });
   }
 
+  contextSignature() {
+    const { revision, ...context } = this.context();
+    return JSON.stringify(context);
+  }
+
   sendInit() {
     if (!this.panel) return;
     const state = this.buildState();
-    this.signature = JSON.stringify(state.context);
+    this.signature = this.contextSignature();
     this.post({ type: 'init', state });
   }
 
   syncContext() {
-    if (!this.panel) return;
-    const context = this.context();
-    const signature = JSON.stringify(context);
-    if (this.signature === signature) return;
-    this.signature = signature;
-    this.post({ type: 'context', context });
+    if (!this.panel || this.signature === this.contextSignature()) return;
+    this.invalidate();
+    this.sendInit();
+  }
+
+  invalidate() {
+    this.revision++;
+    this.ctx.cancel();
+    this.job = null;
+    this.busy = false;
   }
 
   refreshTheme() {
@@ -119,116 +192,101 @@ class KouhuPanel {
   }
 
   async addHistory(entry) {
-    await this.updateHistory((list) => [entry, ...list.filter((item) => item.id !== entry.id)]);
+    await this.updateHistory(list => [entry, ...list.filter(item => item.id !== entry.id)]);
   }
 
   async handleMessage(message) {
     if (!message || typeof message !== 'object') return;
-    const session = this.session;
-    if (['generate', 'applyToSource'].includes(message.type) && message.key !== this.ctx.currentTarget?.key) return;
-    switch (message.type) {
-      case 'ready':
-        this.sendInit();
-        break;
-      case 'generate':
-        await this.generate(String(message.narration || ''), String(message.language || 'auto'));
-        break;
-      case 'applyCode':
-        await this.ctx.openUntitled(String(message.code || ''), String(message.language || 'cpp'));
-        if (session === this.session) this.toast('ok', '已在新文件中打开生成的代码');
-        break;
-      case 'applyToSource': {
-        const ok = await this.ctx.overwriteCurrentSource(String(message.code || ''), String(message.language || ''));
-        if (ok && session === this.session) this.toast('ok', '已写入当前题目的源文件');
-        break;
+    if (!this.panel && this.session) return;
+    if (message.type === 'ready') return this.sendInit();
+    if (message.type === 'command' && ['att.openProblem', 'att.settings.open', 'att.ai.setApiKey',
+      'att.openPanel', 'att.accounts'].includes(message.name)) return vscode.commands.executeCommand(message.name);
+    if (!this.ctx.libraryCurrent) return this.toast('warn', '题库已切换，请重载窗口。');
+    // 未挂载页面时仅保留旧版历史管理接口。
+    if (this.panel && (message.key !== this.ctx.currentTarget?.key || message.revision !== this.revision ||
+        message.generation !== this.ctx.generation)) return;
+    if (message.type === 'cancel') {
+      if (this.busy) {
+        this.invalidate();
+        this.post({ type: 'cancelled', revision: this.revision });
       }
-      case 'copy':
-        await vscode.env.clipboard.writeText(String(message.text || ''));
-        if (session === this.session) this.toast('ok', '已复制到剪贴板');
-        break;
-      case 'historyDelete': {
-        await this.updateHistory((list) => list.filter((item) => item.id !== message.id));
-        break;
-      }
-      case 'historyClear': {
-        await this.updateHistory(() => []);
-        if (session === this.session) this.toast('ok', '已清空口胡历史');
-        break;
-      }
-      case 'openPanel':
-        await vscode.commands.executeCommand('att.openPanel');
-        break;
-      case 'command':
-        if (['att.openProblem', 'att.settings.open', 'att.ai.setApiKey', 'att.openPanel', 'att.accounts'].includes(message.name)) {
-          await vscode.commands.executeCommand(message.name);
-        }
-        break;
-      default:
-        break;
+      return;
     }
+    if (this.busy) return;
+    const legacy = message.legacy === true || !this.panel;
+    if (message.type === 'historyList') {
+      this.post({ type: 'history', legacy, history: this.list(legacy) });
+      return;
+    }
+    if (message.type === 'historyClear' || message.type === 'historyDelete') {
+      const scope = this.ctx.scope;
+      const matches = item => (legacy ? !item.scope : scope && item.scope === scope) &&
+        (message.type === 'historyClear' || item.id === message.id);
+      return this.updateHistory(list => list.filter(item => !matches(item)), legacy);
+    }
+    if (message.type === 'historyOpen') {
+      const item = this.records(legacy).find(row => row.id === message.id);
+      if (item) this.post({ type: 'result', entry: this.detail(item), revision: ++this.revision });
+      return;
+    }
+    if (message.type === 'copy' && typeof message.text === 'string' && message.text.length <= 100000) {
+      await vscode.env.clipboard.writeText(message.text);
+      return this.toast('ok', '已复制到剪贴板');
+    }
+    if (message.type === 'applyCode' && typeof message.code === 'string' && message.code.length <= 100000 &&
+        judge.isSupportedLanguage(message.language)) return this.ctx.openUntitled(message.code, message.language);
+    if (legacy || !this.panel || !['check', 'generate', 'select', 'draft', 'save', 'diff', 'samples',
+      'stress', 'replay', 'write'].includes(message.type)) return;
+    const parent = message.id && this.records().find(item => item.id === message.id);
+    if (message.id && !parent) return this.post({ type: 'error', message: '版本已删除或超出历史容量，请重新打开。' });
+    const { narration, language, type, code, decision, withEvidence, side, role, drafts, options } = message;
+    if (!LANGUAGES.some(item => item.id === language) || (narration != null && typeof narration !== 'string')) return;
+    return this.generate(narration, language, { parent, action: type, code, decision, withEvidence: withEvidence === true,
+      side, role, drafts, options, keepReference: message.keepReference === true });
   }
 
-  async generate(narration, languageChoice) {
-    if (this.busy) {
-      this.toast('warn', '上一次口胡生成还没结束，请稍候…');
-      return;
-    }
-    const text = String(narration || '').trim();
-    if (!text) {
-      this.post({ type: 'error', message: '请先在左侧写下你的口述思路。' });
-      return;
-    }
-    const t = this.ctx.currentTarget;
-    if (!t) {
-      this.post({ type: 'error', message: '请先打开一道题的源文件（口胡生成会结合当前题面与语言）。' });
-      return;
+  async generate(narration, languageChoice, options = { action: 'check' }) {
+    if (this.busy) return this.toast('warn', '请先取消当前操作。');
+    if (!this.ctx.currentTarget || !this.ctx.libraryCurrent) {
+      return this.post({ type: 'error', message: '请先打开本题源文件，切库后请重载窗口。' });
     }
     const session = this.session;
-    const active = this.ctx.capture();
-    const valid = () => active() && session === this.session && this.panel;
+    const captured = this.ctx.capture();
+    const scope = this.ctx.scope;
+    const job = this.job = {};
+    const live = () => this.job === job && captured() && this.ctx.libraryCurrent && session === this.session && !!this.panel;
     this.busy = true;
-    this.post({ type: 'progress', message: '正在准备口胡生成…' });
+    this.post({ type: 'progress', message: '正在准备…' });
+    let response = { type: 'cancelled' };
     try {
-      const generated = await this.ctx.generateKouhu({
-        narration: text,
-        languageChoice,
-        onProgress: (progress) => valid() && this.post({ type: 'progress', message: (progress && progress.message) || '口胡生成中…' }),
+      const result = await this.ctx.generateKouhu({
+        ...options, narration, languageChoice, live,
+        onProgress: ({ message }) => live() && this.post({ type: 'progress', message }),
       });
-      if (!valid()) return;
-      if (!generated) {
-        this.post({ type: 'error', message: '尚未配置 AI API Key，无法口胡生成。' });
-        return;
+      if (!live() || !result) return;
+      if (result.draft) response = { type: 'draft', draft: result.draft };
+      else if (result.viewed) response = { type: 'viewed' };
+      else {
+        const entry = { ...result, scope };
+        await this.addHistory(entry);
+        if (live()) response = { type: 'result', entry: this.detail(entry) };
       }
-      const entry = {
-        id: `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-        ts: Date.now(),
-        title: t.problem.title,
-        language: generated.language,
-        languageLabel: generated.languageLabel,
-        narration: text,
-        markdown: generated.markdown,
-        code: generated.result.code || '',
-        auditPassed: !!(generated.result.audit && generated.result.audit.passed),
-      };
-      await this.addHistory(entry);
-      if (!valid()) return;
-      this.post({ type: 'result', entry });
-      this.ctx.log(`口胡生成完成：${t.problem.title}（${generated.languageLabel}，审查${entry.auditPassed ? '通过' : '未通过'}）`);
     } catch (error) {
-      if (!valid()) return;
-      const message = error && error.message ? error.message : String(error);
-      this.post({ type: 'error', message });
-      this.ctx.log('口胡生成失败：' + message);
+      response = { type: 'error', message: error instanceof CandidateError || error instanceof RangeError ?
+        error.message : analysisFailure(error) };
     } finally {
-      if (session === this.session) {
+      if (this.job === job && session === this.session) {
+        this.job = null;
         this.busy = false;
-        if (!active()) session?.post({ type: 'cancelled' });
+        this.revision++;
+        session?.post({ ...(captured() && this.ctx.libraryCurrent ? response : { type: 'cancelled' }), revision: this.revision });
       }
     }
   }
 
   buildHtml(webview, mediaRoot) {
     return page(webview, mediaRoot, {
+      siteIcons: true,
       title: 'ATT 口胡通道', bodyClass: 'kp-body', style: 'kouhu.css', script: 'kouhu.js', rich: true,
     });
   }

@@ -104,7 +104,7 @@ function companionToProblem(data, existing = null) {
   const problem = {
     id,
     title: name,
-    difficulty: 'medium',
+    difficulty: '',
     tags: [...new Set(tags)],
     description: '',
     input_format: '',
@@ -211,7 +211,8 @@ function problemFromImport(raw) {
   return {
     id: Number.isSafeInteger(idNum) && idNum > 0 ? idNum : undefined,
     title: base.title,
-    difficulty: ['easy', 'medium', 'hard'].includes(p.difficulty) ? p.difficulty : base.difficulty,
+    difficulty: p.difficulty ?? '',
+    ...(p.rating == null ? {} : { rating: p.rating }),
     tags: [...new Set([...(Array.isArray(p.tags) ? p.tags : []).map(String), '导入'])],
     description: String(p.description ?? ''),
     input_format: String(p.input_format ?? p.inputFormat ?? ''),

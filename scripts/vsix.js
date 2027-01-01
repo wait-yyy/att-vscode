@@ -12,21 +12,50 @@ const defaultVsix = path.join(root, `${manifest.name}-${manifest.version}.vsix`)
 // vsce 会生成元数据、改写 Markdown 中的相对链接，并对许可证重命名。
 const generated = new Set(['extension.vsixmanifest', '[Content_Types].xml', 'extension/readme.md', 'extension/changelog.md']);
 
+// 不能把资源目录里偶然出现的任意文件视为应交付文件。新增资源须同时核对打包清单。
+function packageSources() {
+  const names = new Set(['LICENSE', 'package.json', 'README.md', 'CHANGELOG.md',
+    path.posix.normalize(manifest.main), manifest.icon, 'resources/kouhu/SKILL.md',
+    'media/vendor/markdown-it/LICENSE', 'media/vendor/markdown-it/markdown-it.min.js',
+    'media/vendor/katex/LICENSE', 'media/vendor/katex/katex.min.js', 'media/vendor/katex/katex.min.css']);
+  const add = (dir, files) => files.forEach(file => names.add(dir + '/' + file));
+  add('media', ['att-activity.svg', 'icon.svg', 'conversation.js', 'idea-coach.js', 'kouhu.css', 'kouhu.js',
+    'output-diff.js', 'problem-filter.js', 'recommendations.js', 'rich-text.js', 'settings.css', 'settings.js',
+    'shrink.js', 'stress-performance.js', 'stress.css', 'stress.js', 'tests-view.js', 'training.css',
+    'training.js', 'webview.css', 'webview.js']);
+  add('resources/icons/sites', ['atcoder.png', 'codeforces.png', 'hdu.png', 'luogu.png', 'nowcoder.png',
+    'qoj.svg', 'vjudge.png']);
+  add('docs', ['ARCHITECTURE-AUDIT.md', 'ARCHITECTURE.md', 'CPH-PARITY.md', 'DATA-FLOW.md', 'DEVELOPMENT.md',
+    'GLOBAL-LIBRARY.md', 'LICENSE-att-web.txt', 'MODULES.md', 'PAT生成与发布指南.md', 'PERFORMANCE.md',
+    'REFACTORING-PLAN.md', 'REFACTORING-REPORT.md', 'TROUBLESHOOTING.md', 'VERIFICATION.md', 'VERSIONING.md']);
+  const katex = 'media/vendor/katex';
+  const css = fs.readFileSync(path.join(root, katex, 'katex.min.css'), 'utf8');
+  for (const [, font] of css.matchAll(/url\(["']?(fonts\/KaTeX_[\w-]+\.woff2)["']?\)/g)) names.add(katex + '/' + font);
+  return names;
+}
+
+function verifyPackageList(files) {
+  const missing = packageSources();
+  for (const file of files) {
+    if (!missing.delete(file)) throw new Error('打包清单含未批准或重复的文件，请核对 .vscodeignore');
+  }
+  if (missing.size) throw new Error('打包清单缺少 ' + [...missing].join(', '));
+}
+
 function expectedFiles() {
-  const names = new Set([...generated, 'extension/LICENSE.txt', 'extension/package.json',
-    'extension/' + path.posix.normalize(manifest.main), 'extension/' + manifest.icon,
-    'extension/media/tests-view.js', 'extension/resources/kouhu/SKILL.md',
-    'extension/docs/CPH-PARITY.md', 'extension/docs/GLOBAL-LIBRARY.md',
-    'extension/docs/TROUBLESHOOTING.md', 'extension/docs/VERIFICATION.md']);
-  for (const dir of ['media', 'resources', 'docs']) {
-    for (const file of fs.readdirSync(path.join(root, dir), { recursive: true })) {
-      if (file.split(path.sep).some((part) => part.startsWith('.'))) continue;
-      if (fs.lstatSync(path.join(root, dir, file)).isFile()) {
-        names.add(path.posix.join('extension', dir, ...file.split(path.sep)));
-      }
-    }
+  const names = new Set(generated);
+  for (const file of packageSources()) {
+    if (!['README.md', 'CHANGELOG.md'].includes(file)) names.add('extension/' + (file === 'LICENSE' ? 'LICENSE.txt' : file));
   }
   return names;
+}
+
+function verifyIdentity(xml) {
+  const identities = xml.match(/<Identity\b[^>]*>/g) || [];
+  if (identities.length !== 1 || !['Id', 'Publisher', 'Version'].every((key, index) =>
+    identities[0].includes(' ' + key + '="' + [manifest.name, manifest.publisher, manifest.version][index] + '"'))) {
+    throw new Error('VSIX 标识、发布者或版本与 package.json 不一致');
+  }
 }
 
 async function verifyVsix(file = defaultVsix, destination) {
@@ -40,6 +69,7 @@ async function verifyVsix(file = defaultVsix, destination) {
       if (!missing.delete(name)) throw new Error('VSIX 出现未预期或重复的文件 ' + name);
       if (!entry.uncompressedSize) throw new Error('VSIX 文件为空 ' + name);
       const data = await buffer(await zip.openReadStreamPromise(entry));
+      if (name === 'extension.vsixmanifest') verifyIdentity(data.toString('utf8'));
       if (!generated.has(name)) {
         const source = name === 'extension/LICENSE.txt' ? 'LICENSE' : name.slice('extension/'.length);
         if (!data.equals(fs.readFileSync(path.join(root, source)))) {
@@ -63,4 +93,4 @@ async function verifyVsix(file = defaultVsix, destination) {
   console.log(`[vsix] ${path.basename(file)} · 已核对 ${files.size} 个文件`);
 }
 
-module.exports = { verifyVsix, defaultVsix };
+module.exports = { verifyVsix, defaultVsix, verifyPackageList, packageSources, verifyIdentity };

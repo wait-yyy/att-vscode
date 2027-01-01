@@ -5,17 +5,29 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
-const { createHash } = require('node:crypto');
 const net = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
 
 // 测试脚本位于解包目录外。让宿主按受测扩展的路径提供 VS Code API。
 const vscode = createRequire(path.join(process.env.ATT_EXTENSION_PATH, 'package.json'))('vscode');
 
-// 独立按 CPH parser.ts 的规则构造样本，不能用待验证的 ATT 路径函数生成预期值。
-function cphCachePathFor(file) {
-  const hash = createHash('md5').update(file).digest('hex');
-  return path.join(path.dirname(file), '.cph', `.${path.basename(file)}_${hash}.prob`);
+async function checkCphImport(root, external) {
+  const doc = await vscode.workspace.openTextDocument(external.source);
+  await vscode.window.showTextDocument(doc);
+  assert.equal(doc.fileName, external.source, '外部样本应按上游使用的源码路径命名');
+  // 入库后命令等待「打开 ATT 题目」通知。仅在隔离窗口关闭通知，保持原文件激活。
+  const exec = vscode.commands.executeCommand;
+  const imported = exec('att.importCph').then(() => true);
+  for (let attempt = 0; ; attempt++) {
+    if (await Promise.race([imported, delay(100, false)])) break;
+    if (attempt >= 50) assert.fail('等待 CPH 入库命令完成超时');
+    await exec('notifications.clearAll');
+  }
+  const db = JSON.parse(fs.readFileSync(path.join(root, 'problems.json')));
+  const matches = db.filter(p => p.source_url === external.url);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].source, 'cph');
+  assert.deepEqual(matches[0].tests, [{ input: '10', output: '42' }]);
 }
 
 async function checkPanel(command, viewType) {
@@ -57,6 +69,49 @@ async function checkCustomReceiver(root) {
   await cfg.update('companion.enabled', false, vscode.ConfigurationTarget.Global);
 }
 
+// 双窗口退出后的独占临时库。通过真实 Quick Pick 命令操作，不向 ATT 传入确认参数。
+async function checkCalibration(root, log) {
+  const exec = vscode.commands.executeCommand;
+  const file = path.join(root, 'progress.json');
+  const p = JSON.parse(fs.readFileSync(file));
+  const [date, day] = Object.entries(p.activity).find(([, value]) => value.runs > value.solved);
+  const solved = day.solved;
+  day.solved++;
+  const original = JSON.stringify(p, null, 2) + '\n';
+  fs.writeFileSync(file, original);
+  await exec('att.refresh');
+  const readDay = async () => (await exec('att.getActivityHeatmap', Number(date.slice(0, 4))))
+    .days.find(d => d.date === date).solved;
+  assert.equal(await readDay(), solved + 1);
+  const interact = async (...steps) => {
+    let done = false;
+    const command = exec('att.calibrateTraining').then(() => { done = true; });
+    for (const index of steps) {
+      await delay(450);
+      assert.equal(done, false, '选择流程提前结束');
+      if (index === 1) await exec('workbench.action.quickOpenSelectNext');
+      await exec(index === -1 ? 'workbench.action.closeQuickOpen' : 'workbench.action.acceptSelectedQuickOpenItem');
+    }
+    for (let i = 0; i < 50 && !done; i++) await delay(100);
+    assert.ok(done, '等待校准选择结束超时');
+    await command;
+  };
+  await interact(0, -1);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.ok(!fs.existsSync(path.join(root, 'backups', 'calibration')));
+  log('训练统计 · 预览取消未写入');
+  await interact(0, 0, 1);
+  assert.equal(await readDay(), solved);
+  assert.equal(fs.readdirSync(path.join(root, 'backups', 'calibration')).length, 1);
+  await interact(0, 0);
+  assert.equal(fs.readdirSync(path.join(root, 'backups', 'calibration')).length, 1);
+  log('训练统计 · 确认校准、热力图和二次零变化通过');
+  await interact(1, 0, 0, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.equal(await readDay(), solved + 1);
+  log('训练统计 · 选择备份、预览、确认恢复与原始字节核对通过');
+}
+
 async function run() {
   const runDir = process.env.ATT_TEST_RUN_DIR;
   assert.ok(runDir && path.basename(runDir).startsWith('att-host-'), '必须使用专用临时目录');
@@ -73,9 +128,18 @@ async function run() {
     assert.equal(path.relative(process.env.ATT_EXTENSION_PATH, ext.extensionPath), '', '实际加载的扩展目录与指定目录不一致');
     const cph = vscode.extensions.getExtension('DivyanshuAgrawal.competitive-programming-helper');
     assert.equal(!!cph, spec.cph);
-    if (cph) await cph.activate();
-    await ext.activate();
+    if (cph) {
+      await cph.activate();
+      assert.ok(cph.isActive);
+    }
+    if (spec.install) {
+      await vscode.commands.executeCommand('att.problems.focus');
+      for (let i = 0; i < 50 && !ext.isActive; i++) await delay(100);
+      assert.ok(ext.isActive, '安装版未通过视图或启动事件激活');
+    } else await ext.activate();
+    assert.equal(vscode.workspace.isTrusted, true, '隔离测试工作区未获得信任');
     const commands = await vscode.commands.getCommands(true);
+    if (cph) assert.ok(commands.includes('cph.runTestCases'));
     for (const { command } of ext.packageJSON.contributes.commands) assert.ok(commands.includes(command), command);
     log(`${spec.name} · VS Code ${vscode.version} ATT ${ext.packageJSON.version} CPH ${cph?.packageJSON.version || 'off'} · 命令可用`);
     const exec = vscode.commands.executeCommand;
@@ -90,23 +154,31 @@ async function run() {
     if (spec.cph) {
       assert.ok(!codes.some((item) => item?.command === 'att.cphSubmit'));
       assert.equal(fs.existsSync(path.join(path.dirname(source.fileName), '.cph')), false, 'CPH 下 ATT 不生成缓存目录');
-      const f = path.join(runDir, 'external.cpp');
-      fs.writeFileSync(f, 'int main(){}');
-      const prob = cphCachePathFor(vscode.Uri.file(f).fsPath);
-      const raw = JSON.stringify({ name: 'CPH 测试', srcPath: f, url: 'https://codeforces.com/contest/1/problem/A', tests: [{ input: '10', output: '42', id: 17 }] });
-      fs.mkdirSync(path.dirname(prob), { recursive: true });
-      fs.writeFileSync(prob, raw);
-      const doc = await vscode.workspace.openTextDocument(f);
+      const { external, live } = spec.fixtures;
+      await checkCphImport(root, external);
+      const { source: file, prob } = live;
+      assert.equal(path.dirname(prob), path.join(runDir, '.cph'));
+      assert.notEqual(prob, external.prob);
+      const raw = fs.readFileSync(prob, 'utf8');
+      const doc = await vscode.workspace.openTextDocument(file);
       await vscode.window.showTextDocument(doc);
       const commands = await lenses(doc.uri);
       assert.ok(commands.some((item) => item?.command === 'att.runSamples' && item.title.includes('(1)')));
+      assert.equal(fs.readFileSync(prob, 'utf8'), raw);
+      const changed = JSON.parse(raw);
+      changed.tests.push({ input: '11', output: '43', id: 18 });
+      fs.writeFileSync(prob, JSON.stringify(changed));
+      assert.ok((await lenses(doc.uri)).some(item => item?.command === 'att.runSamples' && item.title.includes('(2)')));
+      assert.equal(fs.readFileSync(prob, 'utf8'), JSON.stringify(changed));
+      fs.writeFileSync(prob, raw);
+      assert.ok((await lenses(doc.uri)).some(item => item?.command === 'att.runSamples' && item.title.includes('(1)')));
       assert.equal(fs.readFileSync(prob, 'utf8'), raw);
       await checkCustomReceiver(root);
       await vscode.workspace.getConfiguration('att').update('editor.codeLens', false, vscode.ConfigurationTarget.Global);
       assert.ok(!(await lenses(doc.uri)).some((item) => item?.command?.startsWith('att.')));
       await vscode.workspace.getConfiguration('att').update('editor.codeLens', true, vscode.ConfigurationTarget.Global);
       await exec('att.openProblemById', spec.id);
-      log('CPH 共存 · 只读样例、提交入口、自定义端口实际收题与 CodeLens 开关通过');
+      log('CPH 共存 · 样例入库、实时刷新 1 → 2 → 1、提交入口、自定义端口实际收题与 CodeLens 开关通过');
     }
     await exec('att.tests.open');
     if (name === 'second') assert.equal(vscode.window.activeColorTheme.kind, vscode.ColorThemeKind.HighContrast);
@@ -132,13 +204,22 @@ async function run() {
       assert.ok(!fs.existsSync(path.join(dir.uri.fsPath, '.att')), '新工作区不应出现 .att');
     }
     await exec('att.refresh');
+    const calendar = await exec('att.getActivityHeatmap');
+    assert.ok(calendar.totals.runs >= spec.attempts);
+    assert.ok(calendar.days.length >= 365);
+    await checkPanel('att.training', 'att.training');
+    if (name === 'empty') await checkCalibration(root, log);
+    await checkPanel('att.contest', 'att.training');
+    await checkPanel('att.welcome', 'att.training');
     await checkPanel('att.openPanel', 'att.panel');
     await checkPanel('att.settings.open', 'att.settings');
     await checkPanel('att.kouhu.open', 'att.kouhu');
+    await checkPanel('att.stress.open', 'att.stress');
+    log(spec.name + ' · 已打开独立对拍面板');
     // TreeView 的刷新是异步批处理，命令没有完成回执。避免在渲染过程中关闭测试窗口。
     await exec('att.problems.focus');
     await delay(1000);
-    log(`${spec.name} · 全局路径、真实判题、进度及题面、设置、口胡标签页通过`);
+    log(`${spec.name} · 全局路径、真实判题、进度、年度热力图、训练中心及题面、设置、口胡标签页通过`);
     fs.writeFileSync(path.join(runDir, spec.name + '.ok'), 'ok');
   } catch (error) {
     log(String(error.stack || error));

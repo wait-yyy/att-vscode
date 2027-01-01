@@ -5,7 +5,8 @@
 
 const path = require('node:path');
 const evaluator = require('../engine/services/evaluator');
-const { normalizeOutput, truncate } = require('./statement');
+const { truncate } = require('./statement');
+const { judgeOutput } = require('./output-comparison');
 
 const LANGUAGE_BY_EXT = {
   '.cpp': 'cpp',
@@ -84,6 +85,16 @@ function verdictOf(cases) {
   return 'WA';
 }
 
+// 临时运行不提供期望，也不生成判题成绩。调用方按 slotIndex 接收已完成的整项。
+function runProgram(program, inputs, { problem, settings, signal, onResult } = {}) {
+  return evaluator.handleRunBatch(program.language, program.sourceCode, inputs, {
+    ...buildCompileOptions(program.language, settings),
+    timeoutMs: clampNumber(problem?.time_limit, 200, 15000, DEFAULT_TIME_LIMIT_MS),
+    memoryLimitMB: clampNumber(problem?.memory_limit, 64, 2048, DEFAULT_MEMORY_LIMIT_MB),
+    signal, onResult,
+  });
+}
+
 /**
  * 编译并跑一组件测试（CPH 的 Run All / Run Single）：编译一次，逐例对比输出并给出 AC/WA/TLE/RE/CE 判定。
  *
@@ -91,6 +102,7 @@ function verdictOf(cases) {
  * @param {string} input.language cpp | c | python | java
  * @param {string} input.sourceCode
  * @param {{input: string, output: string}[]} input.tests
+ * @param {'cph'|'strict'} [input.comparisonMode] 默认 cph
  * @param {number} [input.timeLimitMs]
  * @param {number} [input.memoryLimitMB]
  * @param {object} [input.compileOptions]
@@ -142,16 +154,11 @@ async function runTests(input) {
   }
 
   const cases = (batch.results || []).map((result, index) => {
-    const expected = normalizeOutput(tests[index].output);
-    const actual = normalizeOutput(result.stdout);
     const exitCode = typeof result.code === 'number' ? result.code : -1;
-    const pass = !result.timeOut && !result.outputExceeded && exitCode === 0 && actual === expected;
     return {
       index,
       input: tests[index].input,
-      expected,
-      actual,
-      pass,
+      ...judgeOutput(tests[index].output, result, input.comparisonMode),
       timeMs: Number(result.time) || 0,
       timeOut: !!result.timeOut,
       exitCode,
@@ -164,7 +171,9 @@ async function runTests(input) {
   const passed = cases.filter((item) => item.pass).length;
   return {
     ...base,
-    verdict: verdictOf(cases),
+    verdict: batch.stopped || verdictOf(cases),
+    error: batch.stopped === 'OLE' ? '整组输出超过 16 MiB，已停止并仅展示此前的结果。' :
+      batch.stopped === 'TLE' ? '整组运行达到 60 秒上限，已停止。' : '',
     passed,
     cases,
     timeMs: cases.reduce((sum, item) => sum + item.timeMs, 0),
@@ -205,6 +214,10 @@ module.exports = {
   isSupportedLanguage,
   buildCompileOptions,
   verdictOf,
+  withProgramTask: evaluator.withProgramTask,
+  runCommand: evaluator.runCommand,
+  ProgramError: evaluator.ProgramError,
+  runProgram,
   runTests,
   compileOnly,
 };

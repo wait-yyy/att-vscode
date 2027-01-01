@@ -2,7 +2,7 @@
 
 // 题面 / AI 面板（Webview）。只负责生命周期与 HTML 骨架，业务由 Context 处理。
 
-const { page, WebviewSession } = require('./ui/webview');
+const { page, WebviewSession, siteResourceRoots } = require('./ui/webview');
 const vscode = require('vscode');
 const config = require('./config');
 const { buildThemeCss } = require('./ui-theme');
@@ -34,7 +34,7 @@ class AttPanel {
       'att.panel',
       'ATT 题目面板',
       { viewColumn: column, preserveFocus },
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaRoot] },
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: siteResourceRoots(mediaRoot) },
     );
     panel.iconPath = vscode.Uri.joinPath(mediaRoot, 'icon.svg');
     this.panel = panel;
@@ -73,7 +73,8 @@ class AttPanel {
 
   buildHtml(webview, mediaRoot) {
     return page(webview, mediaRoot, {
-      title: 'ATT', script: 'webview.js', rich: true,
+      siteIcons: true,
+      title: 'ATT', script: ['output-diff.js', 'idea-coach.js', 'conversation.js', 'webview.js'], rich: true,
       body: `<div id="app">
   <div id="busy-bar" hidden><span class="spinner"></span><span id="busy-label"></span></div>
   <header id="header"></header>

@@ -426,3 +426,30 @@
   border-radius: 6px;
   flex: none;
 }
+
+/* 口述、对拍副本和验证证据沿用同一组主题色。 */
+.kp-actions, .kp-card-head, .kp-code-actions, .kp-head, .kp-busy, .kp-side-head { flex-wrap: wrap; }
+.kp-grid > *, .kp-hist-main, .kp-program, .kp-card { min-width: 0; }
+.kp-review, .kp-verification, .kp-result { overflow-wrap: anywhere; }
+.kp-group, .kp-result details, .kp-verification, .kp-evidence { display: block; margin-block: 12px; }
+.kp-result summary { color: var(--vscode-textLink-foreground); cursor: pointer; }
+.kp-result ol, .kp-group ol { margin: 6px 0; padding-inline-start: 1.6em; }
+.kp-verbatim, .kp-group li, .kp-verification pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kp-verbatim, .kp-verification { margin-top: 10px; padding-block: 8px; border-top: 1px solid var(--vscode-panel-border); }
+.kp-verification pre { max-height: 22em; overflow: auto; }
+.kp-result .kp-program { box-sizing: border-box; font-family: var(--vscode-editor-font-family, monospace); resize: vertical; tab-size: 4; }
+#kp-code { min-height: 15em; }
+#kp-decision { min-height: 5em; }
+#kp-status:empty { display: none; }
+.kp-number { width: 6em; padding: 4px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+button.kp-hist-main { flex: 1; padding: 0; background: transparent; color: inherit; border: 0; text-align: start; font: inherit; cursor: pointer; }
+.kp-side > button { margin: 8px; }
+.kp :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .kp-head, .kp-wrap { padding: 8px; }
+  .kp-grid { grid-template-columns: minmax(0, 1fr); }
+  .kp-card { padding: 10px; }
+  .kp-actions .toolbar-spacer { display: none; }
+  .kp .btn { white-space: normal; }
+}
+.vscode-high-contrast .kp-card, .vscode-high-contrast-light .kp-card { border-color: var(--vscode-contrastBorder); }

@@ -4,12 +4,13 @@ const vscode = require('vscode');
 const config = require('../config');
 const { samePath } = require('../core/library');
 const { resolveFile } = require('../core/target');
+const { detectLanguage } = require('../core/judge');
 
 function refreshActiveFile(ctx) {
   const current = ctx.currentTarget;
   if (!current) return;
   const target = ctx.resolveTarget(vscode.Uri.file(current.filePath));
-  if (!target || current.cphSource !== target.cphSource || current.dataPath !== target.dataPath ||
+  if (!target || current.key !== target.key || current.cphSource !== target.cphSource || current.dataPath !== target.dataPath ||
       JSON.stringify([current.problem, current.statementMarkdown]) !== JSON.stringify([target.problem, target.statementMarkdown])) {
     ctx.currentTarget = target;
     ctx.lastResult = null;
@@ -56,7 +57,17 @@ function checkSubmitTarget(ctx, target) {
 function syncActive(ctx) {
   const editor = vscode.window.activeTextEditor;
   const uri = editor && editor.document ? editor.document.uri : null;
+  // 只读对拍预览与报告仍属于发起题目。
+  if (uri?.scheme === 'att-stress' || uri?.scheme === 'att-kouhu') return;
   const target = ctx.resolveTarget(uri);
+  // 独立文件模式关闭时也允许取当前源，不为此创建题目或持久化测试。
+  const previousSource = ctx.stressSource;
+  ctx.stressSource = !target && uri?.scheme === 'file' && detectLanguage(uri.fsPath) ? uri.fsPath : undefined;
+  if (!target && !ctx.currentTarget && previousSource !== ctx.stressSource) {
+    ctx.tasks.cancel('stress');
+    ctx.stressResult = null;
+    ctx.stressPanel.reset();
+  }
   ctx.currentTarget = target;
   vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
   ctx.pushState();

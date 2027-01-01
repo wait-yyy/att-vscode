@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const { isCoach } = require('../core/idea-coach');
 
 async function handleWebviewMessage(ctx, message) {
   if (!message || typeof message !== 'object') return;
@@ -63,6 +64,11 @@ async function handleWebviewMessage(ctx, message) {
       }
       break;
     case 'ai':
+      if (!isCoach(message.action) && !['hint', 'ask', 'debug', 'editorial', 'translate', 'generateTests', 'findCounterexamples', 'complexity', 'review'].includes(message.action)) return;
+      if (message.payload !== undefined && (!message.payload || typeof message.payload !== 'object' || Array.isArray(message.payload))) return;
+      if (message.action === 'ask' && !message.payload?.op) return;
+      if (message.action === 'findCounterexamples' && Object.entries(message.payload || {}).some(
+        ([key, value]) => key !== 'symptom' || typeof value !== 'string')) return;
       await ctx.runAi(message.action, message.payload || {});
       break;
     case 'kouhu':

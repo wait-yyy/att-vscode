@@ -17,6 +17,13 @@ async function readText(file) {
   return fs.promises.readFile(file, 'utf8');
 }
 
+async function sourceIdentity(file) {
+  const real = await fs.promises.realpath(file);
+  const stat = await fs.promises.stat(real, { bigint: true });
+  if (!stat.isFile() || stat.size > 2097152n) throw new Error('需要不超过 2 MiB 的普通文件');
+  return { real, inode: stat.ino ? String(stat.dev) + '/' + String(stat.ino) : null };
+}
+
 async function readImport(file) {
   const text = await readText(file);
   try {
@@ -30,6 +37,10 @@ function ensureText(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (!fs.existsSync(file)) fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
   return file;
+}
+
+function createText(file, content) {
+  fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
 }
 
 function writeJson(file, value) {
@@ -100,4 +111,4 @@ function checkedLibraryPath(root, target) {
   return target;
 }
 
-module.exports = { readText, readImport, ensureText, readJson, writeJson, replaceFile, withLibraryLock, revision, checkedLibraryPath };
+module.exports = { readText, sourceIdentity, readImport, ensureText, createText, readJson, writeJson, replaceFile, withLibraryLock, revision, checkedLibraryPath };

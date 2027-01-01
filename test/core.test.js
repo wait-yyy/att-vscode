@@ -448,3 +448,27 @@ test('judge: Python 运行与语法错误', { skip: !hasCommand(PYTHON_BIN) && `
   const parsed = diagnostics.parseCompileDiagnostics(bad.compileError, { language: 'python' });
   assert.ok(parsed.length >= 1);
 });
+
+test('judge: 非法 UTF-8 stdout 不得匹配合法替换字符，合法 UTF-8 仍可通过', { skip: !hasCommand(PYTHON_BIN) && `未安装 ${PYTHON_BIN}`, timeout: 60000 }, async () => {
+  const expected = '\uFFFD';
+  const invalid = await judge.runTests({
+    language: 'python',
+    sourceCode: 'import sys\nsys.stdout.buffer.write(bytes([255]))\n',
+    tests: [{ input: '', output: expected }],
+    timeLimitMs: 3000,
+  });
+  assert.equal(invalid.verdict, 'WA');
+  assert.equal(invalid.passed, 0);
+  assert.equal(invalid.cases[0].pass, false);
+  assert.equal(invalid.cases[0].actual, expected);
+  assert.equal(invalid.cases[0].comparison, null);
+
+  const valid = await judge.runTests({
+    language: 'python',
+    sourceCode: 'import sys\nsys.stdout.buffer.write(bytes([239, 191, 189]))\n',
+    tests: [{ input: '', output: expected }],
+    timeLimitMs: 3000,
+  });
+  assert.equal(valid.verdict, 'AC');
+  assert.equal(valid.passed, 1);
+});

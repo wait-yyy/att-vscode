@@ -244,6 +244,19 @@ svg.ico {
   color: var(--att-bad);
 }
 
+[data-oj] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+[data-oj]::before {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: center / contain no-repeat;
+}
+
 .meta-chip {
   display: inline-flex;
   align-items: center;
@@ -1572,7 +1585,51 @@ kbd {
   gap: 8px;
 }
 
+#ai-chat, .chat-history, .chat-turn {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#ai-chat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  font-size: 13px;
+}
+#ai-chat summary { cursor: pointer; }
+.chat-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-tools select.text-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.chat-history, .chat-refs > div {
+  overflow: auto;
+  max-height: min(54vh, 520px);
+  border: 1px solid var(--vscode-contrastBorder, var(--att-border));
+  border-radius: 8px;
+}
+.chat-refs > div { max-height: 158px; margin-top: 6px; }
+.chat-refs label { display: block; padding: 5px 8px; cursor: pointer; }
+.chat-turn { padding: 12px; }
+.chat-turn + .chat-turn { border-top: 1px solid var(--vscode-contrastBorder, var(--att-border)); }
+.chat-turn .markdown-body { overflow-x: auto; }
+.chat-question {
+  white-space: pre-wrap;
+  border-left: 3px solid var(--vscode-focusBorder, var(--att-accent));
+  padding-left: 8px;
+  margin-bottom: 6px;
+}
+.chat-turn .btn { margin-top: 6px; }
+#ai-chat :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
 .ask-row .text-input {
+  min-width: 0;
   flex: 1 1 240px;
   width: auto;
   min-height: 32px;
@@ -1637,6 +1694,184 @@ kbd {
 
 .ai-output {
   min-height: 60px;
+}
+
+.ai-analysis,
+.ai-generation {
+  overflow-wrap: anywhere;
+  border-color: var(--vscode-contrastBorder, var(--att-border-strong));
+}
+
+.ai-analysis .ai-result-head {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.analysis-item {
+  margin: 10px 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--vscode-contrastBorder, var(--att-border));
+}
+
+.analysis-field {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  margin: 7px 0;
+}
+
+.analysis-field strong {
+  margin-right: 0.8em;
+  color: var(--att-muted);
+}
+
+.analysis-level {
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.analysis-level[data-level="高"] { color: var(--vscode-errorForeground, var(--att-bad)); }
+.analysis-level[data-level="中"],
+.analysis-stale { color: var(--vscode-editorWarning-foreground, var(--att-warn)); }
+
+.idea-coach {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-color: var(--vscode-contrastBorder, var(--att-border-soft));
+}
+
+.idea-coach fieldset,
+.coach-source,
+.coach-inputs,
+.coach-pair {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.idea-coach fieldset > button { justify-self: start; }
+.idea-coach .text-input {
+  display: block;
+  margin-top: 5px;
+  min-width: 0;
+  border-color: var(--vscode-contrastBorder, var(--att-border));
+  font-family: inherit;
+}
+.idea-coach select.text-input {
+  min-height: 32px;
+  padding: 5px 8px;
+  background: var(--vscode-dropdown-background, var(--att-input-bg));
+  color: var(--vscode-dropdown-foreground, var(--att-fg));
+}
+.coach-output {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vscode-contrastBorder, var(--att-border));
+}
+.coach-output .ai-row { padding: 0; }
+.coach-output ul { padding-inline-start: 1.5em; }
+.coach-pair { margin-top: 6px; }
+.coach-pair > div {
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--att-bg);
+  border: 1px solid var(--vscode-contrastBorder, var(--att-border-soft));
+  border-radius: var(--att-radius-xs);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.coach-pair b { margin-right: 0.7em; color: var(--att-accent); }
+@container (min-width: 420px) {
+  .coach-pair, .coach-inputs:has([data-side="B"]:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.generation-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 10px;
+}
+
+.ai-generation .text-input {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  margin-top: 5px;
+  resize: vertical;
+  color: var(--vscode-input-foreground, var(--att-fg));
+  background: var(--vscode-input-background, var(--att-bg));
+  border-color: var(--vscode-contrastBorder, var(--att-border-strong));
+}
+
+.generation-issues {
+  margin: 0;
+  padding: 6px 8px 6px 26px;
+  border-left: 3px solid var(--att-warn);
+  max-height: 9em;
+  overflow: auto;
+}
+
+.ai-candidate {
+  min-width: 0;
+  border-top: 1px solid var(--vscode-contrastBorder, var(--att-border));
+  padding-top: 12px;
+  line-height: 1.65;
+}
+
+.ai-candidate label {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.ai-candidate input:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.candidate-reason { color: var(--vscode-descriptionForeground, var(--att-fg)); }
+.candidate-finding {
+  border-inline-start: 3px solid var(--vscode-focusBorder, currentColor);
+  padding-inline-start: 8px;
+  overflow-wrap: anywhere;
+}
+.candidate-finding:is([data-finding="wa"], [data-finding^="actual"]) {
+  border-color: var(--vscode-errorForeground, currentColor);
+}
+.candidate-reason.conflict, .candidate-reason.missing, .tv-answer-source {
+  color: var(--vscode-editorWarning-foreground, var(--att-warn));
+  overflow-wrap: anywhere;
+}
+.tv-answer-source { display: block; margin: 4px 0; font-size: 0.92em; }
+
+.candidate-check {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--vscode-contrastBorder, var(--vscode-focusBorder));
+  background: var(--vscode-textBlockQuote-background);
+}
+.candidate-diff {
+  color: var(--vscode-editorWarning-foreground, var(--att-warn));
+  overflow-wrap: anywhere;
+}
+.ai-generation pre {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0 8px;
+  padding: 8px;
+  max-height: 14em;
+  overflow: auto;
+  white-space: pre;
+  background: var(--att-code-bg);
+  font: var(--att-code-size) var(--vscode-editor-font-family, monospace);
 }
 
 .ai-result-card {
@@ -2199,23 +2434,93 @@ body.sidebar-body {
   border-top: 1px dashed color-mix(in srgb, var(--att-fg) 12%, transparent);
 }
 
-.tv-diff-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  padding: 5px 7px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--att-bad) 24%, transparent);
-  background: color-mix(in srgb, var(--att-bad) 9%, transparent);
-  color: var(--att-bad);
-  font-size: 11px;
-  line-height: 1.45;
-  word-break: break-word;
+.output-diff,
+.od-side {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.tv-diff-hint .ico {
-  flex: none;
-  margin-top: 1px;
+.od-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.od-bar strong {
+  color: var(--att-fg);
+  margin-right: auto;
+}
+
+.od-bar .btn[aria-pressed="true"] {
+  color: var(--att-accent-fg);
+  background: var(--att-accent);
+  border-color: var(--att-border-strong);
+}
+
+.od-bar [data-diff="next"],
+.od-bar [data-diff="debug"] {
+  color: var(--att-link);
+}
+
+.od-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.od-sides.od-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.od-label {
+  color: var(--att-muted);
+  font-size: 11px;
+}
+
+.od-label b {
+  color: var(--att-fg);
+}
+
+.od-side pre {
+  position: relative;
+  margin: 3px 0 0;
+  padding: 6px;
+  font: var(--att-code-size) / 1.65 var(--att-mono);
+  color: var(--att-fg);
+  background: var(--att-code-bg);
+  border: 1px solid var(--att-border);
+  border-radius: var(--att-radius-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  max-height: 12em;
+  overflow: auto;
+  user-select: text;
+}
+
+.od-token {
+  background: color-mix(in srgb, var(--att-warn) 18%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.od-side mark {
+  color: var(--att-accent-fg);
+  background: var(--att-accent);
+  outline: 1px solid var(--vscode-contrastActiveBorder, var(--att-fg));
+  font-weight: bold;
+}
+
+.od-cut {
+  color: var(--att-muted);
+}
+
+.output-diff :focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, var(--att-link));
+  outline-offset: 1px;
 }
 
 .tv-actual-label {

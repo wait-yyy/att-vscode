@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const outputDiff = require('../application/output-diff');
 const workspaceCore = require('../core/workspace');
 const { cleanTests } = require('../core/problem-record');
 const testFiles = require('../application/test-cases');
@@ -12,6 +13,22 @@ function testAccess(ctx) {
     resolve: file => ctx.resolveTarget(vscode.Uri.file(file)),
     workdirOptions: () => ctx.workdirOptions(),
   };
+}
+
+async function importCph(ctx) {
+  ctx.refreshActiveFile();
+  const target = ctx.currentTarget;
+  if (!target?.cphSource || !target.tests.length) {
+    return vscode.window.showInformationMessage('请先打开带有 CPH 样例的源文件。');
+  }
+  if (ctx._failedTestSaves.has(target.key)) return ctx.toast('warn', '请先解决侧栏测试保存冲突。');
+  const { problem, created } = ctx.importCphSnapshot(target);
+  ctx.refreshTree();
+  const message = created ? `已将「${problem.title}」和 ${problem.tests.length} 组用例存入 ATT，不复制源码。` :
+    `ATT 已有「${problem.title}」，保留原有题面、用例和源码。`;
+  if (await vscode.window.showInformationMessage(message, '打开 ATT 题目') === '打开 ATT 题目') {
+    await ctx.openProblem(problem.id);
+  }
 }
 
 async function followCphTests(ctx) {
@@ -32,12 +49,18 @@ async function followCphTests(ctx) {
   }
 }
 
-function saveTargetTests(ctx, rawTests, t = ctx.currentTarget, revision) {
-  const tests = testFiles.saveTests(testAccess(ctx), t, rawTests, revision);
+function invalidateTests(ctx, key) {
+  ctx.tasks.invalidateTests(key);
+  if (ctx.lastResult?.key === key) ctx.lastResult = null;
+  if (ctx.currentTarget?.key === key) ctx.tasks.cancel('diffDebug');
+}
+
+function saveTargetTests(ctx, rawTests, t = ctx.currentTarget, revision, appendOnly) {
+  const tests = testFiles.saveTests(testAccess(ctx), t, rawTests, revision, appendOnly);
   if (t.kind !== 'work' && t.cphSource) t.cphSource = 'override';
   t.tests = tests;
   t.problem = { ...t.problem, tests };
-  if (ctx.lastResult?.key === t.key) ctx.lastResult = null;
+  invalidateTests(ctx, t.key);
   ctx.lensesChanged.fire();
   return tests;
 }
@@ -57,17 +80,53 @@ function handleSaveTests(ctx, rawTests, announce, t = ctx.currentTarget, revisio
   }
 }
 
-function appendTests(ctx, target, newTests) {
+function appendTests(ctx, target, newTests, revision) {
   const appended = cleanTests(newTests);
   if (!appended.length) return 0;
-  ctx.saveTargetTests([...target.tests, ...appended], target);
+  ctx.saveTargetTests([...target.tests, ...appended], target, revision, true);
   if (target === ctx.currentTarget) ctx.pushState();
   return appended.length;
 }
 
+async function handleDifference(ctx, message) {
+  const { key, index, cursor, action } = message;
+  if (key !== ctx.currentTarget?.key || ctx._failedTestSaves.has(key)) return;
+  const item = outputDiff.matchSelection(ctx.lastResult, message);
+  if (!item) return;
+  const current = () => outputDiff.matchSelection(ctx.lastResult, message) === item && !ctx._failedTestSaves.has(key);
+  if (action === 'edit') {
+    // 防抖保存之前，面板中的结果已经失效。
+    ctx.tasks.cancel('diffDebug');
+  } else if (action === 'next') {
+    ctx.testsView.post({ type: 'difference', key, index, cursor, diff: outputDiff.nextSelection(item) });
+  } else if (action === 'copy') {
+    const active = ctx.tasks.capture();
+    try {
+      await vscode.env.clipboard.writeText(outputDiff.formatDifference(item));
+      if (active() && current()) ctx.toast('ok', '已复制当前差异');
+    } catch {
+      if (active() && current()) ctx.toast('error', '复制差异失败，请检查剪贴板权限。');
+    }
+  } else if (action === 'debug') {
+    await ctx.runAi('debug', { symptom: outputDiff.debugSymptom(item) }, current);
+  } else if (action === 'hunt') {
+    await ctx.runAi('findCounterexamples', { index });
+  }
+}
+
 async function handleTestsViewMessage(ctx, message) {
   if (!message || typeof message !== 'object') return;
+  // 侧栏在防抖期即占用当前版本。正常保存回执会清除此标记或换成失败序号。
+  if (message.type === 'editing') {
+    invalidateTests(ctx, message.key);
+    if (ctx._recentTargets.has(message.key) && !ctx._failedTestSaves.has(message.key)) {
+      ctx._failedTestSaves.set(message.key, 0);
+    }
+    return;
+  }
   if (message.type === 'save') {
+    // 增删用例直接发 save。即使写盘失败，也已经编辑了当轮用例。
+    invalidateTests(ctx, message.key);
     const target = ctx._recentTargets.get(message.key);
     if (!target) {
       ctx._failedTestSaves.set(message.key, message.seq);
@@ -89,15 +148,18 @@ async function handleTestsViewMessage(ctx, message) {
     if (ok && target === ctx.currentTarget) ctx.pushState();
     return;
   }
-  if (['run', 'runIndex', 'submit', 'followCph'].includes(message.type) &&
+  if (['run', 'runIndex', 'submit', 'followCph', 'importCph'].includes(message.type) &&
       (message.key !== ctx.currentTarget?.key || ctx._failedTestSaves.has(message.key))) return;
   switch (message.type) {
+    case 'difference':
+      return handleDifference(ctx, message);
     case 'ready':
       ctx._failedTestSaves.clear();
       for (const item of Array.isArray(message.drafts) ? message.drafts : []) {
         if (typeof item?.key === 'string' && Number.isSafeInteger(item.seq)) ctx._failedTestSaves.set(item.key, item.seq);
       }
       restoreLegacyDraft(ctx._failedTestSaves, ctx.currentTarget);
+      for (const key of ctx._failedTestSaves.keys()) invalidateTests(ctx, key);
       ctx.testsView.refresh();
       break;
     case 'run':
@@ -105,6 +167,9 @@ async function handleTestsViewMessage(ctx, message) {
       break;
     case 'followCph':
       await ctx.followCphTests();
+      break;
+    case 'importCph':
+      await ctx.importCph();
       break;
     case 'reloadTests': {
       const t = ctx.currentTarget;
@@ -171,6 +236,7 @@ async function openTestsView(ctx) {
 }
 
 module.exports = {
+  importCph,
   followCphTests,
   saveTargetTests,
   handleSaveTests,

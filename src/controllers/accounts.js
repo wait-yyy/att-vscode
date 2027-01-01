@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const ojCore = require('../core/oj');
+const { siteIcons } = require('../ui/site-icons');
 
 /** 单个 OJ 的账号管理：登录 / 粘贴 Cookie / 切换已保存账号 / 删除 / 清除 Cookie。 */
 async function manageAccountForOj(ctx, oj) {
@@ -110,6 +111,7 @@ async function manageAccountForOj(ctx, oj) {
 async function accountsInteractive(ctx) {
   const accounts = await ctx.getAccounts();
   const items = [];
+  const icons = siteIcons(ctx.resourceRoot);
   for (const id of ojCore.OJ_ORDER) {
     const list = accounts[id] || [];
     const active = list.length ? await ctx.getActiveAccount(id) : null;
@@ -120,6 +122,7 @@ async function accountsInteractive(ctx) {
         : '当前 Cookie 有效'
       : '当前账号无 Cookie';
     items.push({
+      iconPath: icons.get(id),
       label: `${ojCore.ojLabel(id)}${active ? ` · ${active.username || active.id}` : ''}`,
       description: list.length
         ? `${list.length} 个账号 · ${activeNote}`
@@ -150,8 +153,10 @@ async function setCookiesInteractive(ctx, preselectedOj) {
 async function loginInteractive(ctx, preselectedOj) {
   let oj = preselectedOj && ojCore.OJ_META[preselectedOj] ? preselectedOj : '';
   if (!oj) {
+    const icons = siteIcons(ctx.resourceRoot);
     const pick = await vscode.window.showQuickPick(
       ojCore.OJ_ORDER.map((id) => ({
+        iconPath: icons.get(id),
         label: ojCore.ojLabel(id),
         description: ctx.ojLogin.supportsPasswordLogin(id) ? '浏览器登录（推荐）/ 账号密码 / 粘贴 Cookie' : '浏览器登录自动获取 Cookie（推荐）/ 粘贴 Cookie',
         oj: id,
