@@ -5,12 +5,14 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +45,7 @@ jobs:
     permissions:
       contents: write
     # 仅在推送 v* 标签时创建 GitHub Release 并上传 .vsix
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -72,3 +74,31 @@ jobs:
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  marketplace:
+    # 正式标签发布后同步。主分支构建通过时补查漏发，手动重试只同步现有正式版。
+    needs: [test, release]
+    if: >-
+      !cancelled() && (
+        (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch') ||
+        (github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.test.result == 'success') ||
+        (github.ref_type == 'tag' && needs.release.result == 'success' && !contains(github.ref_name, '-'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: att-marketplace
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Sync GitHub stable VSIX and verify Marketplace version
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: node scripts/publish-marketplace.js

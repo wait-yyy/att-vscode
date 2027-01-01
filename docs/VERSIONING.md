@@ -11,6 +11,7 @@
 | `CHANGELOG.md` | 每个版本一节，标题格式 `## [X.Y.Z] — YYYY-MM-DD` |
 | Git 标签 | `vX.Y.Z`（附注标签 `git tag -a`），与 `package.json` 版本一一对应 |
 | GitHub Release | 标题 `vX.Y.Z`，附件 `algorithm-training-tool-X.Y.Z.vsix`，由 CI 在标签推送时自动创建 |
+| VS Code Marketplace | 正式版使用 GitHub Release 原附件，市场公开版本与正式标签去掉 `v` 后一致 |
 
 ## 一键命令
 
@@ -30,9 +31,10 @@ npm run release:bump -- patch --dry-run   # 只预览，不写文件
 - [ ] 按 [验证清单](VERIFICATION.md) 执行隔离宿主、CPH 共存和界面检查
 - [ ] `CHANGELOG.md` 新版本条目已补全（新增 / 修复 / 变更）
 - [ ] `npm run package` 生成并校验 `algorithm-training-tool-X.Y.Z.vsix`，再用 `npm run test:vsix` 验证成品
-- [ ] `git add -A && git commit -m "chore(release): vX.Y.Z"`
-- [ ] `git tag -a vX.Y.Z -m "vX.Y.Z"` 并 `git push origin main --tags`
+- [ ] 核对暂存文件，提交发布版本，推送 main 并确认双系统测试通过
+- [ ] `git tag -a vX.Y.Z -m "vX.Y.Z"` 并 `git push origin vX.Y.Z`
 - [ ] GitHub Release 已由 Actions 创建，附件 `algorithm-training-tool-X.Y.Z.vsix` 可下载
+- [ ] 正式版的 `marketplace` 任务通过，公开市场版本与 GitHub 一致，并已在隔离环境安装验证
 
 ## 升级类型判定
 
@@ -46,6 +48,7 @@ npm run release:bump -- patch --dry-run   # 只预览，不写文件
 
 - `push` 到 `main` 与所有 PR：在 `ubuntu-latest` / `windows-latest` 上执行 `npm ci` → `npm run build` → `npm test` → `npm run package`，上传 VSIX 构建产物归档。
 - 推送 `v*` 标签：额外执行发布 job（`contents: write` 权限）——重新测试与打包，创建 GitHub Release 并附加 `algorithm-training-tool-*.vsix`。
+- 正式标签发布成功及主分支测试通过后，自动检查并同步最新 GitHub 正式版到 VS Code Marketplace。预发布标签和 PR 不发布到市场。配置密钥和单独重试见[市场发布配置](PAT生成与发布指南.md)。
 
 ## 兼容性约定
 

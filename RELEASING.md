@@ -1,6 +1,6 @@
 # 版本与发布说明
 
-本文档说明 `att-vscode` 的版本号规则与发布流程。版本管理基于 Git 分支、语义化版本标签（`vX.Y.Z`）与 GitHub Releases，所有发布产物（`.vsix`）统一附加在对应的 GitHub Release 上。
+每次正式更新都要同步 GitHub Releases 和 VS Code Marketplace。两个渠道使用同一份 VSIX，只有 GitHub 正式版可下载、市场公开的正式版本号一致且安装验证通过，才算发布完成。预发布标签仅用于 GitHub 测试。
 
 ## 1. 版本号规则（SemVer）
 
@@ -28,7 +28,9 @@
 
 ## 3. 发布流程（标准）
 
-1. **确认工作区干净、测试通过**
+1. **检查发布权限、工作区和测试**
+
+   首次发布或密钥到期时，按[市场发布配置](docs/PAT生成与发布指南.md)更新 GitHub Actions 仓库密钥 `VSCE_PAT`。只在独立、干净的发布目录中操作，保留其他分支的本地改动。
 
    ```bash
    git status
@@ -62,10 +64,13 @@
 4. **提交、打标签、推送**
 
    ```bash
-   git add -A
+   git add -- package.json package-lock.json CHANGELOG.md
+   git diff --cached --check
+   git diff --cached --stat
    git commit -m "chore(release): vX.Y.Z"
-   git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin main
+   # 等待 Windows、Ubuntu 构建和测试通过
+   git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
@@ -73,11 +78,18 @@
 
    推送 `v*` 标签后，GitHub Actions 的 `release` job 会构建、测试、打包，通过 `softprops/action-gh-release` 创建对应版本的 Release，自动生成 Release Notes（按提交与 PR 归类），并上传 `algorithm-training-tool-X.Y.Z.vsix`。需要在仓库设置中确认 Actions 拥有 `contents: write` 权限（工作流已声明）。
 
-6. **发布后检查**
+6. **同步 VS Code Marketplace**
+
+   正式标签的 `release` 任务成功后，`marketplace` 下载 GitHub 最新正式版附件，核验标签、大小、SHA-256 和包内发布者、扩展名、版本，再把原文件提交给市场，最长等待约 10 分钟确认公开版本。主分支推送通过测试后也会检查最新正式版并补发。版本相同则跳过，市场版本更高则停止。主分支构建包不会直接上传。
+
+   如果同步失败，保留已发布的附件和标签，按[排障步骤](docs/PAT生成与发布指南.md)检查权限和审核状态。在 [Actions → CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml) 选择 **Run workflow → main** 只重试市场同步。可用 `npm run publish:marketplace -- --dry-run` 只读检查版本差异和待发布附件。
+
+7. **发布后检查**
 
    - 打开 <https://github.com/wait-yyy/att-vscode/releases> 确认 Release 非草稿、附件存在且大小正常；
    - 用 Release 中的 `.vsix` 在干净的 VS Code 中安装一次，验证激活、面板与 Companion 接收器正常；
-   - 如需撤回，将 Release 标记为 *pre-release* 或删除 Release / tag，并发布新的 `PATCH` 版本说明原因。
+   - 在 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=waityyy.algorithm-training-tool) 核实公开正式版本与 GitHub 一致。市场仍在审核时记录为待同步。
+   - 已公开的版本如需修复，发布更高的 `PATCH` 版本并同步两个渠道，保留旧标签和发布记录。
 
 ## 4. 热修复流程（PATCH）
 
