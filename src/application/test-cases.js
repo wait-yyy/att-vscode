@@ -18,7 +18,7 @@ function readTests(root, t) {
 function followCph({ root, resolve }, t, revision) {
   return withLibraryLock(root, () => {
     const current = resolve(t.filePath);
-    if (current?.cphSource !== 'override' || current.dataPath !== t.dataPath ||
+    if (current?.cphSource !== 'override' || current.key !== t.key || current.dataPath !== t.dataPath ||
         workspaceCore.testsRevision(current.tests) !== revision) {
       throw new Error('用例或来源已变化，请刷新后重试');
     }
@@ -50,6 +50,9 @@ function saveTests({ root, resolve, workdirOptions }, t, rawTests, revision) {
     }
     const disk = readTests(root, t);
     const standalone = t.kind !== 'work' && resolve(t.filePath);
+    if (t.kind !== 'work' && standalone?.key !== t.key) {
+      throw new Error('独立文件的题目来源已变化，请重新核对用例。');
+    }
     const written = standalone ? JSON.stringify(standalone.tests) : disk && JSON.stringify(cleanTests(disk.tests));
     const changedOnDisk = written !== undefined && written !== JSON.stringify(t.tests);
     const staleEditor = revision && revision !== workspaceCore.testsRevision(t.tests);

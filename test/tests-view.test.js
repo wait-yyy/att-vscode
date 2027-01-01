@@ -44,6 +44,19 @@ function sidebar(memory = {}) {
   return { app, sent, events, receive, show, edit, click, hint, recovery, runButton, ready };
 }
 
+test('旧版路径草稿只迁入当前来源一次，换来源后不会复用', () => {
+  const memory = { state: { drafts: [{ key: 'work:a', seq: 1, revision: 'old', tests: [{ input: '手动编辑' }] }] } };
+  const v = sidebar(memory);
+  v.show('work:a#1', 'disk');
+  v.receive({ type: 'state', state: { key: 'work:a#1', legacyKey: 'work:a', tests: [], revision: 'old' } });
+  assert.match(v.app.innerHTML, /手动编辑/);
+  assert.equal(v.runButton.disabled, true);
+  assert.equal(memory.state.drafts[0].key, 'work:a#1');
+  v.show('work:a#2', 'new');
+  assert.doesNotMatch(v.app.innerHTML, /手动编辑/);
+  assert.equal(v.sent.length, 0);
+});
+
 test('侧栏重建恢复未确认草稿，禁止自动重放，重试成功后清理缓存', () => {
   const memory = {};
   const initial = sidebar(memory);

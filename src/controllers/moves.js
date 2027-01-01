@@ -38,7 +38,7 @@ async function moveProblemsToFolder(ctx, ids, folderId) {
     let updated;
     try {
       updated = ctx.store.updateProblem(id, (latest) => {
-        if (latest.folderId !== problem.folderId || (targetId && !ctx.store.getFolder(targetId)) ||
+        if (latest.source_url !== problem.source_url || latest.folderId !== problem.folderId || (targetId && !ctx.store.getFolder(targetId)) ||
             ctx.store.workDirFor({ ...latest, folderId: targetId }) !== newDir) {
           throw new Error('题目或目标文件夹已变动');
         }

@@ -5,6 +5,7 @@ const config = require('../config');
 const engine = require('../engine');
 const ojCore = require('../core/oj');
 const { recordResult } = require('../application/results');
+const { checkSubmitTarget } = require('./targets');
 const judge = require('../core/judge');
 
 /** 判断一次提交失败是否属于「登录失效 / 未登录」，需要走重新登录并重试的恢复流程。 */
@@ -96,6 +97,7 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
     ctx.log(`提交到 ${label}：${t.problem.title}（${spec.label}）`);
     try {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `提交到 ${label}…`, cancellable: false }, async (progress) => {
+        if (!active() || !checkSubmitTarget(ctx, t)) return null;
         progress.report({ message: '正在提交代码…' });
         return engine.ojSubmit.submitAndPoll({
           ref,
@@ -273,9 +275,9 @@ async function submitBrowser(ctx, t = ctx.currentTarget) {
     return;
   }
   const code = await ctx.readSource(t.filePath);
-  if (!active() || ctx.currentTarget?.key !== t.key) return;
+  if (!active() || !checkSubmitTarget(ctx, t)) return;
   await vscode.env.clipboard.writeText(code);
-  if (!active()) return;
+  if (!active() || !checkSubmitTarget(ctx, t)) return;
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);
   const submitUrl = ref ? ojCore.submitPageUrl(ref) : url;

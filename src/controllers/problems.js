@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const config = require('../config');
 const statement = require('../core/statement');
 const workspaceCore = require('../core/workspace');
-const { sourceGroupOf } = require('../core/store');
+const { sourceGroupOf } = require('../core/problem-record');
+const { removeProblem } = require('../application/problem-edits');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
 function prepareProblem(ctx, id, index) {
@@ -92,8 +93,13 @@ async function deleteProblem(ctx, arg) {
   const problem = ctx.store.getProblem(id);
   if (!problem) return;
   const pick = await vscode.window.showWarningMessage(`从「我的题目」中移除「${problem.title}」？`, { modal: true, detail: '只移除题目记录（problems.json）；.att/work 下的代码目录会保留。' }, '移除');
-  if (pick !== '移除') return;
-  ctx.store.removeProblem(problem.id);
+  if (pick !== '移除' || ctx._disposed) return;
+  try {
+    removeProblem(ctx.store, problem);
+  } catch (error) {
+    vscode.window.showWarningMessage(error.message);
+    return;
+  }
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.showInformationMessage(`已移除：${problem.title}`);
@@ -120,7 +126,7 @@ async function renameProblem(ctx, arg) {
 
   ctx.store.refreshIfChanged();
   const latest = ctx.store.getProblem(id);
-  if (!latest || latest.title !== problem.title) {
+  if (ctx._disposed || !latest || latest.title !== problem.title || latest.source_url !== problem.source_url) {
     vscode.window.showWarningMessage('题目已经被移除或改名，请刷新后重试。');
     return;
   }
@@ -131,14 +137,23 @@ async function renameProblem(ctx, arg) {
     vscode.window.showErrorMessage(`无法重命名：目标工作目录已存在（${newDir}）`);
     return;
   }
-  ctx.store.updateProblem(id, { title: newTitle, customTitle: true });
+  ctx.store.updateProblem(id, current => {
+    if (current.source_url !== latest.source_url || current.title !== latest.title ||
+        ctx.store.workDirFor({ ...current, title: newTitle }) !== newDir) {
+      throw new Error('原题或工作目录已变动，请刷新后重试。');
+    }
+    return { title: newTitle, customTitle: true };
+  });
   if (needsMove && fs.existsSync(oldDir)) {
     try {
       await ctx.movePathOnDisk(oldDir, newDir);
       ctx.cleanupEmptyParents(oldDir, newDir);
     } catch (error) {
       ctx.store.transaction(() => {
-        if (ctx.store.getProblem(id)?.title === newTitle) ctx.store.updateProblem(id, { title: problem.title, customTitle: problem.customTitle });
+        const current = ctx.store.getProblem(id);
+        if (current?.title === newTitle && current.source_url === latest.source_url) {
+          ctx.store.updateProblem(id, { title: latest.title, customTitle: latest.customTitle });
+        }
       });
       vscode.window.showErrorMessage('重命名失败：' + (error && error.message ? error.message : error));
       return;

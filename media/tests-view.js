@@ -568,6 +568,13 @@
       if (!message.state || typeof message.state.key !== 'string') return;
       const prevKey = S ? (S.empty ? '__empty__' : S.key) : null;
       const newKey = message.state.empty ? '__empty__' : message.state.key;
+      const legacy = message.state.legacyKey;
+      const restoredLegacy = legacy && drafts.has(legacy) && !drafts.has(newKey);
+      if (restoredLegacy) {
+        drafts.set(newKey, drafts.get(legacy));
+        drafts.delete(legacy);
+        keepDrafts();
+      }
       // 测试正文由 revision 标识。重复推送或仅忙碌提示变更时保留原输入框与选区。
       if (message.type === 'state' && prevKey === newKey && S.revision && S.revision === message.state.revision) {
         const summary = ({ tests, busy, result, ...rest }) => JSON.stringify([result?.ts, rest]);
@@ -583,7 +590,7 @@
       }
       if (prevKey !== newKey) flushSave();
       S = message.state;
-      if (newKey !== prevKey) {
+      if (newKey !== prevKey || restoredLegacy) {
         window.clearTimeout(saveTimer);
         saveTimer = 0;
         const draft = drafts.get(newKey);

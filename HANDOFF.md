@@ -135,3 +135,7 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 续查 · 窗口隔离和并发验证
 
 `src/application/` 增加页面接口、用例、译文与成绩写入，口胡历史迁至 `infrastructure/storage/`，索引恢复失败时继续补偿其余文件。复核上轮 `npm run verify` 日志为 274 项通过。本次 `node --test test/library.test.js test/architecture.test.js test/context.test.js` 61 项通过，含两个独立进程争写、16 条进度和一份冲突副本。重新构建并设置 CPH_DIR 后，源码 `npm run test:host` 四场景通过，两个 VS Code 1.151.1 窗口同时判同一文件，第二个使用高对比度主题。下一步复核手动归档、同路径换题和控制器依赖。
+
+## 续查 · 手动归档与来源核验
+
+`src/application/problem-edits.js` 合并手动建单与归档，确认后锁内检查原题并保留新增归属。`src/core/target.js` 区分同路径下不同题号和来源，提交前再读目标，旧版草稿以待确认状态迁入。`src/tree.js` 分组与 50 次提示共扫描一次题单，改名前后分别建表。先复现 5 项写入与提交问题、两项草稿和提示问题。修复后 Context、侧栏、题库、兼容、分组、架构合计 95 项通过。下一步限制控制器依赖并复测构建、性能和候选包。

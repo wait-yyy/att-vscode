@@ -867,3 +867,139 @@ test('本地评测与已发提交结束时不能把已换来源的题目标为�
   other.invalidate();
   assert.deepEqual(other.loadProgress().runs, []);
 });
+
+test('手动新建题单并保存时，第二份索引失败不能留下空题单', async t => {
+  const ctx = makeContext(t);
+  t.mock.method(vscode.window, 'showQuickPick', async () => ({ action: 'new' }));
+  t.mock.method(vscode.window, 'showInputBox', async () => '训练');
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === ctx.store.userFile) throw new Error('fixture manual');
+    return rename(from, to);
+  });
+  await ctx.saveProblemToList(1);
+  assert.match(messages.at(-1), /fixture manual/);
+  assert.equal(new Store({ root: ctx.storageRoot }).findListByName('训练'), null);
+  assert.equal(ctx.store.findListByName('训练'), null);
+});
+
+test('手动归档和移除在确认期间换来源时不能更改同编号的新题', async t => {
+  const ctx = makeContext(t);
+  const other = new Store({ root: ctx.storageRoot });
+  t.mock.method(vscode.window, 'showQuickPick', async () => {
+    other.updateProblem(1, { source_url: 'https://qoj.ac/problem/91' });
+    return { action: 'new' };
+  });
+  t.mock.method(vscode.window, 'showInputBox', async () => '旧题单');
+  await ctx.saveProblemToList(1);
+  t.mock.method(vscode.window, 'showWarningMessage', async () => {
+    other.updateProblem(2, { source_url: 'https://qoj.ac/problem/92' });
+    return '移除';
+  });
+  await ctx.deleteProblem(2);
+  other.invalidate();
+  assert.ok(other.getProblem(2));
+  assert.equal(other.findListByName('旧题单'), null);
+  assert.equal(other.getProblem(1).collections?.length || 0, 0);
+});
+
+test('同路径换来源并已刷新后，旧页面保存、运行和提交消息仍归原题', async t => {
+  const ctx = makeContext(t);
+  const { key, revision } = ctx.buildTestsViewState();
+  const { workDir, testsPath } = ctx.currentTarget;
+  const file = path.join(workDir, 'problem.json');
+  const bytes = fs.readFileSync(testsPath);
+  writeJson(file, { ...readJson(file), source_url: 'https://qoj.ac/problem/89' });
+  ctx.refreshActiveFile();
+  const run = t.mock.method(ctx, 'runTests', async () => {});
+  const submit = t.mock.method(ctx, 'submitAuto', async () => {});
+  await ctx.handleTestsViewMessage({ type: 'save', key, revision, tests: [{ input: '旧草稿' }], seq: 1 });
+  await ctx.handleTestsViewMessage({ type: 'run', key });
+  await ctx.handleWebviewMessage({ type: 'submit', key, method: 'auto' });
+  assert.deepEqual([run.mock.callCount(), submit.mock.callCount()], [0, 0]);
+  assert.deepEqual(fs.readFileSync(testsPath), bytes);
+  assert.equal(ctx._failedTestSaves.has(ctx.currentTarget.key), false);
+});
+
+test('提交读源码时原路径已被新题接管，不能继续投递到原站', async t => {
+  const ctx = makeContext(t);
+  const file = path.join(ctx.currentTarget.workDir, 'problem.json');
+  ctx.cookieForOj = async () => 'fixture';
+  ctx.readSource = async () => {
+    writeJson(file, { ...readJson(file), source_url: 'https://qoj.ac/problem/8' });
+    return 'print(42)';
+  };
+  const send = t.mock.method(engine.ojSubmit, 'submitAndPoll', async () => null);
+  await ctx.submitAuto();
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test('独立文件在保存前更换同名 JSON 的来源且样例相同，不生成旧题的覆盖', t => {
+  const ctx = makeContext(t);
+  const source = path.join(ctx.storageRoot, 'sample.py');
+  const file = path.join(ctx.storageRoot, 'sample.json');
+  fs.writeFileSync(source, 'print(42)');
+  const record = id => ({ name: '题目', url: 'https://qoj.ac/problem/' + id, tests: [{ input: '1', output: '42' }] });
+  writeJson(file, record(1));
+  ctx.currentTarget = ctx.resolveTarget(vscode.Uri.file(source));
+  writeJson(file, record(2));
+  assert.throws(() => ctx.saveTargetTests([{ input: 'old' }]), /来源|变化/);
+  assert.equal(fs.existsSync(ctx.currentTarget.testsPath), false);
+});
+
+test('跨窗口手动归档、移出与清空只改用户确认的题单', async t => {
+  const ctx = makeContext(t);
+  const other = new Store({ root: ctx.storageRoot });
+  const pick = t.mock.method(vscode.window, 'showQuickPick', async () => ({ action: 'new' }));
+  t.mock.method(vscode.window, 'showInputBox', async () => '训练');
+  await ctx.saveProblemToList(1);
+  const key = other.findListByName('训练').key;
+  assert.deepEqual(other.getProblem(1).collections, [key]);
+  pick.mock.mockImplementation(async () => ({ action: 'remove', listKey: key }));
+  await ctx.saveProblemToList(1);
+  assert.equal(ctx.store.getProblem(1).collections?.length || 0, 0);
+  pick.mock.mockImplementation(async () => ({ action: 'add', listKey: key }));
+  await ctx.saveProblemToList(1);
+  pick.mock.mockImplementation(async () => {
+    other.addProblemToCollection(1, other.createList('另一个窗口').key);
+    return { action: 'clear' };
+  });
+  await ctx.saveProblemToList(1);
+  assert.deepEqual(ctx.store.getProblem(1).collections, [other.findListByName('另一个窗口').key]);
+});
+
+test('旧版按路径恢复的侧栏草稿保持待确认，禁止直接运行磁盘样例', async t => {
+  const ctx = makeContext(t);
+  ctx.testsView.refresh = () => {};
+  const key = 'work:' + ctx.currentTarget.filePath;
+  await ctx.handleTestsViewMessage({ type: 'ready', drafts: [{ key, seq: 2 }] });
+  assert.equal(ctx.buildTestsViewState().legacyKey, key);
+  assert.equal(ctx._failedTestSaves.get(ctx.currentTarget.key), 2);
+});
+
+test('树节点提示和分组使用同一份题单索引，改名后使用新索引', t => {
+  const ctx = makeContext(t);
+  ctx.problemViewConfig = () => ({ groupBy: 'list' });
+  const tree = Object.assign(Object.create(ProblemTreeProvider.prototype), { ctx });
+  vscode.MarkdownString = class {
+    value = '';
+    appendText(text) { this.value += text; }
+    appendMarkdown(text) { this.value += text; }
+  };
+  t.after(() => { delete vscode.MarkdownString; });
+  let scans = 0;
+  const entries = name => {
+    const lists = [{ key: 'mine', name }];
+    lists[Symbol.iterator] = function () { scans++; return Array.prototype.values.call(this); };
+    return lists;
+  };
+  const problem = { ...ctx.store.getProblem(1), collections: ['mine'] };
+  let lists = entries('原名');
+  t.mock.method(ctx.store, 'lists', () => lists);
+  tree.getChildren();
+  for (let i = 0; i < 50; i++) assert.match(tree.tooltipFor(problem, false).value, /原名/);
+  assert.equal(scans, 1);
+  lists = entries('新名');
+  assert.match(tree.tooltipFor(problem, false).value, /新名/);
+  assert.equal(scans, 2);
+});

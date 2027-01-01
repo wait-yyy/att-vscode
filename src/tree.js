@@ -9,18 +9,12 @@ const vscode = require('vscode');
 const statement = require('./core/statement');
 const { sourceGroupOf } = require('./core/problem-record');
 const { buildProblemTree, SOURCE_ORDER: GROUP_ORDER } = require('./core/problem-list');
-const { listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
+const { listRegistry, listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
 
 const DRAG_MIME = 'application/vnd.code.tree.att.problems';
 
 const GROUP_ICONS = {
-  Codeforces: 'globe',
-  洛谷: 'globe',
-  AtCoder: 'globe',
-  牛客: 'globe',
-  QOJ: 'globe',
-  HDU: 'globe',
-  VJudge: 'globe',
+  ...Object.fromEntries(SITE_ORDER.map(id => [siteLabelOf(id), 'globe'])),
   Companion: 'plug',
   导入: 'json',
   其他: 'file-code',
@@ -70,6 +64,16 @@ class ProblemTreeProvider {
     this._emitter.dispose();
   }
 
+  // Store 保存或重新加载题单时更换数组，分组和每个节点的提示共用本轮映射。
+  registry() {
+    const lists = this.ctx.store.lists();
+    if (!this._registry || this._lists !== lists) {
+      this._lists = lists;
+      this._registry = listRegistry(lists);
+    }
+    return this._registry;
+  }
+
   config() {
     const problems = this.ctx.store.problems();
     const view = this.ctx.problemViewConfig();
@@ -78,7 +82,7 @@ class ProblemTreeProvider {
       groups: buildProblemTree(problems, {
         ...view,
         progress: this.ctx.store.loadProgress(),
-        lists: this.ctx.store.lists(),
+        lists: this.registry(),
         folders: this.ctx.store.folders(),
       }),
       hasProblems: problems.length > 0,
@@ -174,9 +178,10 @@ class ProblemTreeProvider {
     const md = new vscode.MarkdownString();
     md.appendMarkdown(`**${escapeMarkdown(problem.title)}**\n\n`);
     md.appendText(`${sourceGroupOf(problem)} · 难度 ${statement.difficultyLabel(problem.difficulty)} · ${problem.time_limit} ms / ${problem.memory_limit} MB\n`);
-    const origin = originOf(problem, this.ctx.store.lists());
+    const registry = this.registry();
+    const origin = originOf(problem, registry);
     if (origin.contestLabel && origin.contestLabel !== '单题') md.appendText(`网址分类：${origin.siteLabel} › ${origin.contestLabel}\n`);
-    const memberships = listMemberships(problem, this.ctx.store.lists());
+    const memberships = listMemberships(problem, registry);
     if (memberships.length) {
       md.appendText(`题单：${memberships.map((item) => item.name).join('、')}\n`);
     }

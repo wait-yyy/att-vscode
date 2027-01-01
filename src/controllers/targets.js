@@ -43,6 +43,16 @@ function ensureTargetFor(ctx, uri) {
   return target;
 }
 
+// 登录、确认或读取文件期间，外部工具可直接替换快照，不一定会产生编辑器事件。
+function checkSubmitTarget(ctx, target) {
+  if (ctx._disposed || ctx.currentTarget?.key !== target.key) return false;
+  const current = ctx.resolveTarget(vscode.Uri.file(target.filePath));
+  if (current?.key === target.key) return true;
+  ctx.refreshActiveFile();
+  vscode.window.showWarningMessage('题目来源已变动，请核对当前文件后重新提交。');
+  return false;
+}
+
 function syncActive(ctx) {
   const editor = vscode.window.activeTextEditor;
   const uri = editor && editor.document ? editor.document.uri : null;
@@ -57,5 +67,6 @@ module.exports = {
   refreshActiveFile,
   resolveTarget,
   ensureTargetFor,
+  checkSubmitTarget,
   syncActive,
 };

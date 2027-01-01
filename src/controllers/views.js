@@ -102,6 +102,7 @@ function buildTestsViewState(ctx) {
   return {
     empty: false,
     key: t.key,
+    legacyKey: t.legacyKey,
     title: t.problem.title,
     testsFile: t.kind === 'work' ? 'tests.json' : '全局目录 standalone/',
     cphSource: t.cphSource,

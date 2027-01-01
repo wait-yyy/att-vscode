@@ -84,6 +84,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
   }
   ctx._runBusy = false;
   ctx._busyLabel = '';
+  if (ctx._disposed) return;
 
   if (singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
     try {

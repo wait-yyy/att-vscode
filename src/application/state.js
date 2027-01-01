@@ -2,6 +2,16 @@
 
 const { testsRevision } = require('../core/workspace');
 
+// 旧版 Webview 只保存路径。升级后的第一次恢复仍须手动确认，不能自动重放。
+function restoreLegacyDraft(failed, target) {
+  if (!target || !failed?.size || failed.has(target.key)) return;
+  const legacy = (target.kind === 'work' ? 'work:' : 'file:') + target.filePath;
+  if (legacy === target.key || !failed.has(legacy)) return;
+  failed.set(target.key, failed.get(legacy));
+  failed.delete(legacy);
+  target.legacyKey = legacy;
+}
+
 // 路径可被新题复用。只改用例时保留提交记录，换题则同时失效任务和显示状态。
 function selectTarget(state, target) {
   const previous = state._target;
@@ -17,6 +27,7 @@ function selectTarget(state, target) {
   }
   // 侧栏防抖写入可能在编辑器切换后到达，只保留最近解析过的目标。
   if (target) {
+    restoreLegacyDraft(state._failedTestSaves, target);
     const recent = state._recentTargets;
     recent.delete(target.key);
     recent.set(target.key, target);
@@ -46,4 +57,4 @@ function initState(ctx, extContext) {
   ctx._loginBrowser = null;
 }
 
-module.exports = { initState, selectTarget };
+module.exports = { initState, selectTarget, restoreLegacyDraft };

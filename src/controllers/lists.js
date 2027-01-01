@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
+const { changeCollection, changeCategory } = require('../application/problem-edits');
 const problemOrigin = require('../core/problem-origin');
 const { GROUP_OPTIONS, SORT_OPTIONS } = require('../core/problem-list');
 
@@ -72,7 +73,13 @@ async function setProblemCategory(ctx, arg) {
     if (input === undefined) return;
     category = input.trim();
   }
-  ctx.store.updateProblem(id, { category });
+  if (ctx._disposed) return;
+  try {
+    changeCategory(ctx.store, problem, category);
+  } catch (error) {
+    vscode.window.showWarningMessage(error.message);
+    return;
+  }
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.setStatusBarMessage(category ? `$(folder) 已归入分类「${category}」` : `$(circle-slash) 已清除「${problem.title}」的分类`, 2500);
@@ -103,17 +110,12 @@ async function saveProblemToList(ctx, arg) {
     title: `保存到题单 · ${problem.title}`,
     placeHolder: '选择题单：已保存的可移出，未保存的保存进去；也可新建题单（Esc 取消）',
   });
-  if (!pick) return;
-  const finish = (list, message) => {
-    ctx.refreshTree();
-    ctx.pushState();
-    const workDir = ctx.store.findWorkDir(problem.id);
-    if (workDir) {
-      const updated = ctx.store.getProblem(problem.id);
-      if (updated) ctx.refreshWorkdirCaches(workDir, updated);
-    }
-    vscode.window.showInformationMessage(message);
-  };
+  if (!pick || ctx._disposed) return;
+  if (pick.action === 'primary') {
+    vscode.window.showInformationMessage(`「${problem.title}」来自题单「${problem.listName || pick.label}」，已默认归入，无需重复保存。`);
+    return;
+  }
+  let newName;
   if (pick.action === 'new') {
     const name = await vscode.window.showInputBox({
       title: `新建题单 · ${problem.title}`,
@@ -127,33 +129,23 @@ async function saveProblemToList(ctx, arg) {
       vscode.window.showWarningMessage('题单名称不能为空');
       return;
     }
-    let list;
-    try {
-      list = ctx.store.createList(clean);
-    } catch (error) {
-      vscode.window.showErrorMessage(error.message || String(error));
-      return;
-    }
-    ctx.store.addProblemToCollection(problem.id, list.key);
-    finish(list, `已保存「${problem.title}」到题单「${list.name}」。`);
+    newName = clean;
+  }
+  if (ctx._disposed) return;
+  let list;
+  try {
+    list = changeCollection(ctx.store, problem, { action: pick.action, listKey: pick.listKey, name: newName });
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
     return;
   }
-  if (pick.action === 'primary') {
-    vscode.window.showInformationMessage(`「${problem.title}」来自题单「${problem.listName || pick.label}」，已默认归入，无需重复保存。`);
-    return;
-  }
-  if (pick.action === 'add') {
-    const list = ctx.store.getList(pick.listKey);
-    ctx.store.addProblemToCollection(problem.id, pick.listKey);
-    finish(list, `已保存「${problem.title}」到题单「${list ? list.name : pick.listKey}」。`);
-  } else if (pick.action === 'remove') {
-    const list = ctx.store.getList(pick.listKey);
-    ctx.store.removeProblemFromCollection(problem.id, pick.listKey);
-    finish(list, `已把「${problem.title}」移出题单「${list ? list.name : pick.listKey}」。`);
-  } else if (pick.action === 'clear') {
-    ctx.store.updateProblem(problem.id, { collections: [] });
-    finish(null, `已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
-  }
+  ctx.refreshTree();
+  ctx.pushState();
+  const workDir = ctx.store.findWorkDir(id);
+  if (workDir) ctx.refreshWorkdirCaches(workDir, ctx.store.getProblem(id));
+  if (!list) vscode.window.showInformationMessage(`已把「${problem.title}」移出全部自定义题单（来源题单保留）。`);
+  else if (pick.action === 'remove') vscode.window.showInformationMessage(`已把「${problem.title}」移出题单「${list.name}」。`);
+  else vscode.window.showInformationMessage(`已保存「${problem.title}」到题单「${list.name}」。`);
 }
 
 /** 打开某个题单的工作文件夹（.att/work/<题单文件夹>/），不存在时先创建。 */

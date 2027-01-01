@@ -6,6 +6,7 @@ const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
 const judge = require('../core/judge');
 const { DEFAULT_PORT } = require('../companion-server');
+const { checkSubmitTarget } = require('./targets');
 
 function receiverBlockReason(ctx) {
   const { port } = config.companionSettings();
@@ -181,6 +182,7 @@ async function cphSubmit(ctx) {
     vscode.window.showWarningMessage('当前文件为空，未准备提交。');
     return;
   }
+  if (!checkSubmitTarget(ctx, t)) return;
   const payload = { empty: false, problemName: ref.contestId + ref.index, languageId, sourceCode, url: ref.url };
   if (!ctx.companion.setPendingSubmit(payload)) {
     vscode.window.showWarningMessage('上一份代码仍在等待浏览器取走，请稍后重试，或在「Companion 接收器状态」取消等待。');

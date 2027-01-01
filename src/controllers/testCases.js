@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const workspaceCore = require('../core/workspace');
 const { cleanTests } = require('../core/problem-record');
 const testFiles = require('../application/test-cases');
+const { restoreLegacyDraft } = require('../application/state');
 
 function testAccess(ctx) {
   return {
@@ -96,6 +97,7 @@ async function handleTestsViewMessage(ctx, message) {
       for (const item of Array.isArray(message.drafts) ? message.drafts : []) {
         if (typeof item?.key === 'string' && Number.isSafeInteger(item.seq)) ctx._failedTestSaves.set(item.key, item.seq);
       }
+      restoreLegacyDraft(ctx._failedTestSaves, ctx.currentTarget);
       ctx.testsView.refresh();
       break;
     case 'run':
