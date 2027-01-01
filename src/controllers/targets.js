@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const config = require('../config');
-const workspaceCore = require('../core/workspace');
 const { samePath } = require('../core/library');
 const { resolveFile } = require('../core/target');
 
@@ -14,10 +13,6 @@ function refreshActiveFile(ctx) {
       JSON.stringify([current.problem, current.statementMarkdown]) !== JSON.stringify([target.problem, target.statementMarkdown])) {
     ctx.currentTarget = target;
     ctx.lastResult = null;
-    if (!target || current.problem.source_url !== target.problem.source_url) {
-      ctx.lastSubmit = null;
-      ctx.aiState = null;
-    }
     vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
     ctx.pushState();
     ctx.lensesChanged.fire();
@@ -42,9 +37,6 @@ function ensureTargetFor(ctx, uri) {
   const target = ctx.resolveTarget(uri);
   if (!target) return null;
   ctx.currentTarget = target;
-  ctx.lastResult = null;
-  ctx.lastSubmit = null;
-  ctx.aiState = null;
   vscode.commands.executeCommand('setContext', 'att.activeProblem', true);
   ctx.pushState();
   ctx.updateStatusBar();
@@ -55,15 +47,6 @@ function syncActive(ctx) {
   const editor = vscode.window.activeTextEditor;
   const uri = editor && editor.document ? editor.document.uri : null;
   const target = ctx.resolveTarget(uri);
-  const newKey = target ? target.key : null;
-  const oldKey = ctx.currentTarget ? ctx.currentTarget.key : null;
-  if (newKey !== oldKey || target?.problem.source_url !== ctx.currentTarget?.problem.source_url) {
-    ctx.lastResult = null;
-    ctx.lastSubmit = null;
-    ctx.aiState = null;
-  } else if (target && workspaceCore.testsRevision(target.tests) !== workspaceCore.testsRevision(ctx.currentTarget.tests)) {
-    ctx.lastResult = null;
-  }
   ctx.currentTarget = target;
   vscode.commands.executeCommand('setContext', 'att.activeProblem', !!target);
   ctx.pushState();

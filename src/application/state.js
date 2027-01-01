@@ -1,5 +1,30 @@
 'use strict';
 
+const { testsRevision } = require('../core/workspace');
+
+// 路径可被新题复用。只改用例时保留提交记录，换题则同时失效任务和显示状态。
+function selectTarget(state, target) {
+  const previous = state._target;
+  if (target?.key !== previous?.key || target?.problem?.id !== previous?.problem?.id ||
+      target?.problem?.source_url !== previous?.problem?.source_url || target?.dataPath !== previous?.dataPath) {
+    state.tasks.changeTarget();
+    if (state.lastResult) state.lastResult = null;
+    if (state.lastSubmit) state.lastSubmit = null;
+    if (state.aiState) state.aiState = null;
+  } else if (state.lastResult && previous && target && previous.tests !== target.tests &&
+             testsRevision(previous.tests) !== testsRevision(target.tests)) {
+    state.lastResult = null;
+  }
+  // 侧栏防抖写入可能在编辑器切换后到达，只保留最近解析过的目标。
+  if (target) {
+    const recent = state._recentTargets;
+    recent.delete(target.key);
+    recent.set(target.key, target);
+    if (recent.size > 6) recent.delete(recent.keys().next().value);
+  }
+  state._target = target;
+}
+
 function initState(ctx, extContext) {
   ctx._recentTargets = new Map();
   // 草稿属于侧栏会话。同一文件切题或刷新后会重新解析，不能把失败状态存在临时目标上。
@@ -21,4 +46,4 @@ function initState(ctx, extContext) {
   ctx._loginBrowser = null;
 }
 
-module.exports = { initState };
+module.exports = { initState, selectTarget };

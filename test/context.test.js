@@ -34,17 +34,24 @@ const vscode = {
   ThemeIcon: class {},
 };
 const original = Module._load;
-let Context, ProblemTreeProvider, KouhuPanel;
+let Context, ProblemTreeProvider, KouhuPanel, registerCommands;
 try {
   Module._load = function (id, ...args) {
     if (id === 'vscode') return vscode;
     return original.call(this, id, ...args);
   };
   ({ Context } = require('../src/context'));
+  ({ registerCommands } = require('../src/commands'));
   ({ ProblemTreeProvider } = require('../src/tree'));
   ({ KouhuPanel } = require('../src/kouhu-panel'));
 } finally {
   Module._load = original;
+}
+
+function fakeKouhuPanel(ctx) {
+  const { KouhuHistory } = require('../src/infrastructure/storage/kouhu-history');
+  const { viewPorts } = require('../src/application/view-ports');
+  return new KouhuPanel(viewPorts(ctx, new KouhuHistory(ctx.storageRoot, ctx.ext?.globalState)).kouhu);
 }
 
 function makeContext(t) {
@@ -372,8 +379,8 @@ test('分类和重命名弹窗期间的跨窗口变更保留，已移除的题�
 test('口胡历史迁入全局库，多窗口追加、删除和损坏保护', async (t) => {
   const ctx = makeContext(t);
   ctx.ext = { globalState: { get: () => [{ id: 'old' }], update: async () => {} } };
-  const a = new KouhuPanel(ctx);
-  const b = new KouhuPanel(ctx);
+  const a = fakeKouhuPanel(ctx);
+  const b = fakeKouhuPanel(ctx);
   assert.deepEqual(a.history, [{ id: 'old' }]);
   assert.deepEqual(readJson(a.historyFile), a.history);
   await Promise.all([a.addHistory({ id: 'a' }), b.addHistory({ id: 'b' })]);
@@ -618,7 +625,7 @@ test('口胡切题或关闭后返回的生成结果不会进入历史或新面�
   ctx.extensionUri = __dirname;
   let resolve;
   ctx.generateKouhu = () => new Promise(done => { resolve = done; });
-  const panel = new KouhuPanel(ctx);
+  const panel = fakeKouhuPanel(ctx);
   panel.addHistory = () => assert.fail('过期结果写入历史');
   for (const close of [false, true]) {
     panel.ensure(false, 1);
@@ -716,4 +723,147 @@ test('CPH 备用浏览器提交在确认期间切题再切回也不会继续', a
   });
   await ctx.cphSubmit();
   assert.equal(fallback.mock.callCount(), 0);
+});
+
+test('原路径的题目快照被另一窗口替换时，旧侧栏不能把用例写到新题', (t) => {
+  const ctx = makeContext(t);
+  const target = ctx.currentTarget;
+  const snapshot = path.join(target.workDir, 'problem.json');
+  writeJson(snapshot, { ...readJson(snapshot), id: 88, source_url: 'https://qoj.ac/problem/88' });
+  const before = fs.readFileSync(target.testsPath);
+  assert.throws(() => ctx.saveTargetTests([{ input: 'edit', output: 'x' }], target), /题目|工作目录/);
+  assert.deepEqual(fs.readFileSync(target.testsPath), before);
+});
+
+test('翻译等待期间原题的链接已被其他窗口替换，旧译文不写入新记录和快照', async (t) => {
+  const ctx = makeContext(t);
+  const original = engine.translator;
+  const snapshot = path.join(ctx.currentTarget.workDir, 'problem.json');
+  const before = fs.readFileSync(snapshot);
+  t.after(() => { engine.translator = original; });
+  const other = new Store({ root: ctx.storageRoot });
+  engine.translator = { async translateProblemWithLLM() {
+    other.updateProblem(1, { source_url: 'https://qoj.ac/problem/88' });
+    return { translation: { description: '过期译文' } };
+  } };
+  ctx.buildState = () => ({});
+  await ctx.translateCurrent({ provider: 'custom' });
+  other.invalidate();
+  assert.notEqual(other.getProblem(1).description, '过期译文');
+  assert.deepEqual(fs.readFileSync(snapshot), before);
+});
+
+test('同路径同网址替换题号时原任务失效，测试变更也不会沿用旧成绩', t => {
+  const ctx = makeContext(t);
+  const active = ctx.tasks.capture();
+  const target = ctx.currentTarget;
+  ctx.lastResult = { key: target.key };
+  ctx.lastSubmit = { key: target.key };
+  ctx.currentTarget = { ...target, problem: { ...target.problem, id: 43 } };
+  assert.equal(active(), false);
+  assert.equal(ctx.lastResult, null);
+  assert.equal(ctx.lastSubmit, null);
+});
+
+test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 → 判题与提交回执 → 独立实例读回', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'att-chain-'));
+  const registered = new Map();
+  const disposable = () => ({ show() {}, hide() {}, clear() {}, appendLine() {}, dispose() {} });
+  const override = (obj, key, value) => {
+    const old = obj[key];
+    obj[key] = value;
+    t.after(() => { if (old === undefined) delete obj[key]; else obj[key] = old; });
+  };
+  override(vscode, 'EventEmitter', class { fire() {} dispose() {} });
+  override(vscode, 'StatusBarAlignment', { Left: 1 });
+  override(vscode, 'languages', { createDiagnosticCollection: disposable });
+  override(vscode.window, 'createOutputChannel', disposable);
+  override(vscode.window, 'createStatusBarItem', disposable);
+  override(vscode.Uri, 'joinPath', (uri, ...parts) => path.join(uri.fsPath || uri, ...parts));
+  override(vscode.commands, 'registerCommand', (id, run) => {
+    assert.ok(!registered.has(id));
+    registered.set(id, run);
+    return disposable();
+  });
+  t.mock.method(require('../src/config'), 'storageRoot', () => root);
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    settings.clear();
+    messages.length = 0;
+  });
+  const ctx = new Context({
+    subscriptions: [], extensionUri: vscode.Uri.file(path.join(__dirname, '..')),
+    globalState: { get: () => undefined, update: async () => {} },
+  });
+  t.after(() => ctx.dispose());
+  registerCommands(ctx);
+  assert.deepEqual([...registered.keys()].sort(), require('../package.json').contributes.commands.map(c => c.command).sort());
+  for (const view of [ctx.treeProvider, ctx.settingsPanel, ctx.testsView, ctx.panel, ctx.kouhuPanel]) {
+    assert.notEqual(view.ctx, ctx);
+    assert.equal(view.ctx.ext, undefined);
+    assert.equal(view.ctx.store?.updateProblem, undefined);
+    assert.equal(view.ctx.tasks, undefined);
+  }
+  settings.set('crawl.translate', false);
+  settings.set('crawl.openAfterCrawl', false);
+  settings.set('submit.pollIntervalSec', 0.001);
+  t.mock.method(vscode.window, 'showInputBox', async () => 'qoj:9');
+  ctx.cookieForOj = async () => 'fixture';
+  const { crawler, submission } = require('../src/platforms').getPlatform('qoj');
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'qoj_9_stmt.html'), 'utf8');
+  const requestImpl = async () => ({ status: 200, data: fixture });
+  t.mock.method(engine.ojCrawlers, 'crawlQojSingle', (id, options) => crawler.crawlQojSingle(id, { ...options, requestImpl }));
+  await registered.get('att.crawl')();
+  const problem = ctx.store.findBySourceUrl('https://qoj.ac/problem/9');
+  assert.ok(problem?.title);
+  assert.ok(ctx.treeProvider.getChildren().length);
+  const { sourcePath } = workspace.scaffoldWorkdir(ctx.store.workDirFor(problem), problem, { language: 'python', templateText: 'print(42)' });
+  const uri = vscode.Uri.file(sourcePath);
+  ctx.ensureTargetFor(uri);
+  const sidebar = fakePanel();
+  ctx.testsView.resolveWebviewView(sidebar);
+  const receive = sidebar.events.get('message');
+  await receive({ type: 'ready' });
+  const { key, revision, oj, autoSubmit } = sidebar.posted.at(-1).state;
+  assert.equal(oj, 'qoj');
+  assert.equal(autoSubmit, true);
+  const tests = [{ input: '2', output: '42' }];
+  await receive({ type: 'save', key, tests, seq: 1, revision });
+  assert.ok(sidebar.posted.some(msg => msg.type === 'saved' && msg.ok));
+  const run = t.mock.method(require('../src/core/judge'), 'runTests', async () =>
+    ({ verdict: 'WA', total: 1, passed: 0, cases: [] }));
+  await registered.get('att.runSamples')(uri);
+  assert.equal(run.mock.calls[0].arguments[0].tests[0].input, '2');
+  assert.equal(ctx.lastResult.verdict, 'WA');
+  const send = t.mock.method(submission, 'submit', async () => ({ id: '123' }));
+  const poll = t.mock.method(submission, 'poll', async () => ({ done: true, verdict: 'AC' }));
+  await receive({ type: 'submit', key, method: 'auto' });
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(poll.mock.calls[0].arguments[0].id, '123');
+  assert.ok(sidebar.posted.some(msg => msg.state?.submission?.verdict === 'AC'));
+  assert.equal(new Store({ root }).isSolved(problem.id), true);
+  ctx.dispose();
+  assert.equal(sidebar.events.size, 0);
+  assert.equal(ctx.tasks.running.size, 0);
+});
+
+test('本地评测与已发提交结束时不能把已换来源的题目标为已解决', async t => {
+  const ctx = makeContext(t);
+  const other = new Store({ root: ctx.storageRoot });
+  const replace = id => other.updateProblem(id, { source_url: 'https://qoj.ac/problem/' + id });
+  t.mock.method(require('../src/core/judge'), 'runTests', async () => {
+    replace(1);
+    return { verdict: 'AC', total: 1, passed: 1, cases: [] };
+  });
+  ctx.applyDiagnostics = async () => {};
+  await ctx.runTests();
+  ctx.currentTarget = ctx.target(2);
+  ctx.cookieForOj = async () => 'fixture';
+  t.mock.method(engine.ojSubmit, 'submitAndPoll', async () => {
+    replace(2);
+    return { id: '123', done: true, verdict: 'AC' };
+  });
+  await ctx.submitAuto();
+  other.invalidate();
+  assert.deepEqual(other.loadProgress().runs, []);
 });

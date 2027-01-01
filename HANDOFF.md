@@ -131,3 +131,7 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 续查 · 站点目录
 
 七站 definition 统一提供 origin 和 describeList。来源、题单、图标、CPH、登录选项和页面提交能力改用注册信息，保留旧 Companion 和 engine 返回契约。首次回归发现牛客分组多了空格，已恢复原名。平台、架构、Context、兼容、分组、服务及浏览器登录相关 10 个测试文件合计 148 项通过。下一步隔离页面依赖和用例写入，复核命令链。
+
+## 续查 · 窗口隔离和并发验证
+
+`src/application/` 增加页面接口、用例、译文与成绩写入，口胡历史迁至 `infrastructure/storage/`，索引恢复失败时继续补偿其余文件。复核上轮 `npm run verify` 日志为 274 项通过。本次 `node --test test/library.test.js test/architecture.test.js test/context.test.js` 61 项通过，含两个独立进程争写、16 条进度和一份冲突副本。重新构建并设置 CPH_DIR 后，源码 `npm run test:host` 四场景通过，两个 VS Code 1.151.1 窗口同时判同一文件，第二个使用高对比度主题。下一步复核手动归档、同路径换题和控制器依赖。

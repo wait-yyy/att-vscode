@@ -34,7 +34,7 @@ function escapeMarkdown(text) {
 }
 
 class ProblemTreeProvider {
-  /** @param {import('./context').Context} ctx */
+  /** @param {ReturnType<typeof import('./application/view-ports').viewPorts>['tree']} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this._emitter = new vscode.EventEmitter();

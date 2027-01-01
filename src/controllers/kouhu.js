@@ -44,8 +44,9 @@ async function generateKouhu(ctx, { narration, languageChoice, onProgress } = {}
   if (!t) throw new Error('请先打开一道题的源文件（口胡生成会结合当前题面与语言）。');
   const text = String(narration || '').trim();
   if (!text) throw new Error('请先写下你的口述思路。');
+  const active = ctx.tasks.capture();
   const cfg = await ctx.ensureAiReady();
-  if (!cfg) return null;
+  if (!active() || !cfg) return null;
   const allowed = ['cpp', 'c', 'python', 'java'];
   let language = languageChoice && languageChoice !== 'auto' ? String(languageChoice) : config.kouhuSettings().language;
   if (!language || language === 'auto' || !allowed.includes(language)) language = allowed.includes(t.language) ? t.language : 'cpp';
@@ -77,13 +78,14 @@ async function openKouhuInteractive(ctx) {
     vscode.window.showWarningMessage('请先把光标放在一道题的源文件里，再打开口胡通道。');
     return;
   }
+  const active = ctx.tasks.capture();
   const narration = await vscode.window.showInputBox({
     title: '口胡通道 · 口述思路生成代码',
     prompt: '用一段话口述你的完整思路（会在独立的口胡通道面板中生成代码并独立审查）',
     placeHolder: '例：读入 n 和一个长度为 n 的数组，排序后从 1 到 n 枚举，维护前缀最大值……',
     ignoreFocusOut: true,
   });
-  if (narration === undefined) return;
+  if (!active() || narration === undefined) return;
   ctx.kouhuPanel.ensure(true);
   if (narration.trim()) await ctx.kouhuPanel.generate(narration, 'auto');
 }
@@ -122,8 +124,11 @@ async function overwriteCurrentSource(ctx, code, language) {
     edit.replace(doc.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), String(code || ''));
     const applied = await vscode.workspace.applyEdit(edit);
     if (!applied) throw new Error('编辑器拒绝了修改');
-    await doc.save();
+    if (!active()) return false;
+    if (!await doc.save()) throw new Error('源文件未保存，请在编辑器中检查修改');
+    if (!active()) return false;
     await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.One });
+    if (!active()) return false;
     ctx.lastResult = null;
     ctx.lastSubmit = null;
     ctx.pushState();

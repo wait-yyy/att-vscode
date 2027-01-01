@@ -8,7 +8,7 @@ const config = require('./config');
 const { buildThemeCss } = require('./ui-theme');
 
 class TestsSidebarProvider {
-  /** @param {import('./context').Context} ctx */
+  /** @param {ReturnType<typeof import('./application/view-ports').viewPorts>['tests']} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.view = null;

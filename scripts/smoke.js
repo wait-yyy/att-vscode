@@ -36,7 +36,7 @@ function checkHostLogs(userData, name) {
 
 async function launch(name, attempts, cph = false) {
   const userData = path.join(runDir, 'user-' + name);
-  const extensions = path.join(runDir, 'extensions');
+  const extensions = path.join(runDir, 'extensions-' + name);
   fs.mkdirSync(extensions, { recursive: true });
   const id = cph ? 2 : 1;
   const args = [
@@ -50,14 +50,15 @@ async function launch(name, attempts, cph = false) {
     fs.mkdirSync(folder);
     args.push(folder);
   }
-  writeJson(path.join(runDir, 'case.json'), { name, id, cph, attempts });
+  writeJson(path.join(runDir, name + '.json'), { name, id, cph, attempts });
   writeJson(path.join(userData, 'User', 'settings.json'), {
+    ...(name === 'second' ? { 'workbench.colorTheme': 'Default High Contrast' } : {}),
     'att.storage.path': root, 'att.companion.enabled': cph, 'att.panel.autoOpen': false,
     'att.companion.autoOpen': false,
     'att.crawl.translate': false, 'cph.general.firstTime': false, 'cph.general.autoShowJudge': false,
     'cph.general.showLiveUserCount': false, 'telemetry.telemetryLevel': 'off', 'workbench.startupEditor': 'none',
   });
-  const env = { ...process.env, ATT_TEST_RUN_DIR: runDir, ATT_EXTENSION_PATH: path.resolve(ext) };
+  const env = { ...process.env, ATT_TEST_RUN_DIR: runDir, ATT_TEST_CASE: name, ATT_EXTENSION_PATH: path.resolve(ext) };
   delete env.ELECTRON_RUN_AS_NODE;
   await new Promise((resolve, reject) => {
     const child = spawn(exe, args, { env, stdio: 'ignore', windowsHide: true });
@@ -88,8 +89,9 @@ async function main() {
     const { problem } = store.upsertProblem({ id, title: 'Sum', source_url: 'https://codeforces.com/contest/' + id + '/problem/A', tests: [{ input: '', output: '42' }] });
     scaffoldWorkdir(store.workDirFor(problem), problem, { language: 'python', templateText: 'print(42)\n', writeCphCache: false });
   }
-  await launch('first', 1);
-  await launch('second', 2);
+  // 同时打开同一份源码，双方都完成评测后才检查共享进度。
+  const projects = await Promise.allSettled([launch('first', 2), launch('second', 2)]);
+  for (const result of projects) if (result.status === 'rejected') throw result.reason;
   await launch('empty', 3);
   if (process.env.CPH_DIR) await launch('cph', 1, true);
 }

@@ -3,10 +3,12 @@
 // 窗口级组合入口。保留显式原型方法，允许命令、视图与测试替换单个协作者。
 const { TaskScope } = require('./application/tasks');
 const { redact } = require('./infrastructure/logging');
-const { initState } = require('./application/state');
+const { initState, selectTarget } = require('./application/state');
 const vscode = require('vscode');
 const path = require('node:path');
 const config = require('./config');
+const { viewPorts } = require('./application/view-ports');
+const { KouhuHistory } = require('./infrastructure/storage/kouhu-history');
 const { Store } = require('./core/store');
 const { LibraryController } = require('./library-controller');
 const { CompanionServer } = require('./companion-server');
@@ -61,13 +63,14 @@ class Context {
         vscode.window.showErrorMessage(error.message);
       },
     });
+    const ports = viewPorts(this, new KouhuHistory(this.storageRoot, extContext.globalState));
     this.library = new LibraryController(this);
-    this.treeProvider = new ProblemTreeProvider(this);
+    this.treeProvider = new ProblemTreeProvider(ports.tree);
     this.treeView = null;
-    this.panel = new AttPanel(this);
-    this.testsView = new TestsSidebarProvider(this);
-    this.kouhuPanel = new KouhuPanel(this);
-    this.settingsPanel = new SettingsPanel(this);
+    this.panel = new AttPanel(ports.statement);
+    this.testsView = new TestsSidebarProvider(ports.tests);
+    this.kouhuPanel = new KouhuPanel(ports.kouhu);
+    this.settingsPanel = new SettingsPanel(ports.settings);
     this.version = (extContext.extension && extContext.extension.packageJSON && extContext.extension.packageJSON.version) || '';
     this.lensesChanged = new vscode.EventEmitter();
     this._cphInstalled = config.cphSettings().installed;
@@ -91,24 +94,8 @@ class Context {
     this.output.appendLine(`[${stamp}] ${redact(message)}`);
   }
 
-  // webview 的最后一次防抖保存可能晚于编辑器切换。仅允许写回宿主曾解析过的目标。
-  get currentTarget() {
-    return this._target;
-  }
-
-  set currentTarget(target) {
-    const old = this._target;
-    if (target?.key !== old?.key || target?.problem?.source_url !== old?.problem?.source_url) {
-      this.tasks.changeTarget();
-      if (this.aiState?.status === 'start') this.aiState = null;
-    }
-    if (target) {
-      this._recentTargets.delete(target.key);
-      this._recentTargets.set(target.key, target);
-      if (this._recentTargets.size > 6) this._recentTargets.delete(this._recentTargets.keys().next().value);
-    }
-    this._target = target;
-  }
+  get currentTarget() { return this._target; }
+  set currentTarget(target) { selectTarget(this, target); }
 
   refreshActiveFile() { return targets.refreshActiveFile(this); }
 
@@ -250,9 +237,14 @@ class Context {
   manageTemplates() { return settings.manageTemplates(this); }
   resetTemplates() { return settings.resetTemplates(this); }
 
-  handleDocumentSaved(doc) { return lifecycle.handleDocumentSaved(this, doc); }
+  handleDocumentSaved(doc) { return lifecycle.handleDocumentSaved(this, doc, config.testsSettings().autoRunOnSave); }
   handleWorkspaceFoldersChanged() { return lifecycle.handleWorkspaceFoldersChanged(this); }
-  handleConfigurationChanged(event) { return lifecycle.handleConfigurationChanged(this, event); }
+  handleConfigurationChanged(event) {
+    return lifecycle.handleConfigurationChanged(this, event, {
+      notify: text => vscode.window.showInformationMessage(text),
+      hasEditor: !!vscode.window.activeTextEditor,
+    });
+  }
   dispose() { return lifecycle.dispose(this); }
 }
 

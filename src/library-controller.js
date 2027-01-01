@@ -7,7 +7,21 @@ const { legacyRoot, migrationReport, migrateLibrary, samePath } = require('./cor
 
 class LibraryController {
   constructor(ctx) {
-    this.ctx = ctx;
+    this.ctx = {
+      storageRoot: ctx.storageRoot,
+      globalStorage: ctx.ext.globalStorageUri,
+      store: {
+        ensureRoot: () => ctx.store.ensureRoot(),
+        refreshIfChanged: () => ctx.store.refreshIfChanged(),
+        invalidate: () => ctx.store.invalidate(),
+      },
+      refreshTree: () => ctx.refreshTree(),
+      updateStatusBar: () => ctx.updateStatusBar(),
+      pushState: () => ctx.pushState(),
+      refreshActiveFile: () => ctx.refreshActiveFile(),
+      workdirOptions: () => ctx.workdirOptions(),
+      log: message => ctx.log(message),
+    };
     this.offered = new Set();
   }
 
@@ -50,7 +64,7 @@ class LibraryController {
   offerMigration() {
     if (!vscode.workspace.isTrusted) return;
     const candidates = [
-      path.join(this.ctx.ext.globalStorageUri.fsPath, 'library'),
+      path.join(this.ctx.globalStorage.fsPath, 'library'),
       ...(vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file').map((f) => path.join(f.uri.fsPath, '.att')),
     ];
     const sources = candidates.filter((dir) => {

@@ -5,15 +5,10 @@
 
 const { page, WebviewSession } = require('./ui/webview');
 const vscode = require('vscode');
-const path = require('node:path');
 const config = require('./config');
 const judge = require('./core/judge');
 const ojCore = require('./core/oj');
-const { readJson, writeJson, withLibraryLock, checkedLibraryPath } = require('./core/store');
 const { buildThemeCss } = require('./ui-theme');
-
-const HISTORY_KEY = 'att.kouhu.history';
-const MAX_HISTORY = 20;
 
 const LANGUAGES = [
   { id: 'auto', label: '跟随当前题目' },
@@ -24,7 +19,7 @@ const LANGUAGES = [
 ];
 
 class KouhuPanel {
-  /** @param {import('./context').Context} ctx */
+  /** @param {ReturnType<typeof import('./application/view-ports').viewPorts>['kouhu']} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.panel = null;
@@ -35,38 +30,12 @@ class KouhuPanel {
     return !!this.panel;
   }
 
-  get historyFile() {
-    const root = this.ctx.storageRoot;
-    return checkedLibraryPath(root, path.join(root, 'kouhu-history.json'));
-  }
-
-  get history() {
-    const file = this.historyFile;
-    const saved = readJson(file, undefined);
-    if (saved !== undefined) {
-      if (!Array.isArray(saved) || saved.some((item) => !item || typeof item !== 'object')) {
-        throw new Error('口胡历史格式异常，已保留原文件，请备份后修复 ' + file);
-      }
-      return saved;
-    }
-    const previous = this.ctx.ext.globalState.get(HISTORY_KEY, []);
-    if (!Array.isArray(previous) || !previous.length) return [];
-    return withLibraryLock(this.ctx.storageRoot, () => {
-      if (readJson(file, undefined) !== undefined) return this.history;
-      const initial = previous.slice(0, MAX_HISTORY);
-      writeJson(file, initial);
-      return initial;
-    });
-  }
+  get historyFile() { return this.ctx.history.historyFile; }
+  get history() { return this.ctx.history.history; }
 
   async updateHistory(change) {
     const session = this.session;
-    const list = withLibraryLock(this.ctx.storageRoot, () => {
-      const next = change(this.history).slice(0, MAX_HISTORY);
-      writeJson(this.historyFile, next);
-      return next;
-    });
-    await this.ctx.ext.globalState.update(HISTORY_KEY, undefined);
+    const list = await this.ctx.history.update(change);
     session?.post({ type: 'history', history: list });
   }
 
@@ -109,7 +78,7 @@ class KouhuPanel {
     this.panel = panel;
     this.session = new WebviewSession(panel, this.ctx, message => this.handleMessage(message), () => {
       this.panel = null;
-      this.ctx.tasks?.cancel('kouhu');
+      this.ctx.cancel();
       this.busy = false;
     });
     panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
@@ -215,7 +184,7 @@ class KouhuPanel {
       return;
     }
     const session = this.session;
-    const active = this.ctx.tasks.capture();
+    const active = this.ctx.capture();
     const valid = () => active() && session === this.session && this.panel;
     this.busy = true;
     this.post({ type: 'progress', message: '正在准备口胡生成…' });

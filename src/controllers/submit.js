@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const config = require('../config');
 const engine = require('../engine');
 const ojCore = require('../core/oj');
+const { recordResult } = require('../application/results');
 const judge = require('../core/judge');
 
 /** 判断一次提交失败是否属于「登录失效 / 未登录」，需要走重新登录并重试的恢复流程。 */
@@ -241,16 +242,11 @@ async function submitAuto(ctx, t = ctx.currentTarget) {
 
   if (outcome.done && t.problem.id > 0) {
     try {
-      ctx.store.recordRun({
-        problemId: t.problem.id,
-        title: t.problem.title,
-        verdict: outcome.verdict || 'OTHERS',
-        passed: outcome.verdict === 'AC' ? 1 : 0,
-        total: 1,
-        timeMs: Number(outcome.timeMs) || 0,
-        language: t.language,
+      const saved = recordResult(ctx.store, t, {
+        verdict: outcome.verdict, passed: outcome.verdict === 'AC' ? 1 : 0,
+        total: 1, timeMs: outcome.timeMs,
       });
-      ctx.refreshTree();
+      if (saved) ctx.refreshTree();
     } catch (error) {
       ctx.log('记录 OJ 提交结果失败：' + error.message);
     }

@@ -392,3 +392,56 @@ test('工作目录重复准备时只读一次每个快照且不重写，损坏�
   assert.throws(() => workspace.scaffoldWorkdir(files.workDir, problem), /保留/);
   assert.equal(read(files.problemPath, 'utf8'), '{broken');
 });
+
+test('三份索引最后写入失败且中间恢复失败时，仍逐字节恢复第一份索引', t => {
+  const root = temp(t);
+  const store = new Store({ root });
+  store.upsertProblem({ id: 1, title: '题目一' });
+  store.ensureList({ key: 'one', name: '原名' });
+  const bytes = fs.readFileSync(store.userFile);
+  const rename = fs.renameSync;
+  let listWrites = 0;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === store.progressFile) throw new Error('fixture commit');
+    if (to === store.listsFile && ++listWrites === 2) throw new Error('fixture undo');
+    return rename(from, to);
+  });
+  assert.throws(() => store.transaction(() => {
+    store.updateProblem(1, { title: '未完成' });
+    store.ensureList({ key: 'one', name: '新名' });
+    store.recordOpened(1);
+  }), error => error instanceof AggregateError && error.errors.length === 2 && error.message.includes('lists.json'));
+  assert.deepEqual(fs.readFileSync(store.userFile), bytes);
+  assert.equal(store.getProblem(1).title, '题目一');
+  assert.equal(store.getList('one').name, '新名');
+  assert.equal(fs.existsSync(path.join(root, '.write.lock')), false);
+});
+
+test('两个真实进程同时编辑同题和写入进度，保留冲突副本与全部尝试', { timeout: 20000 }, async t => {
+  const { fork } = require('node:child_process');
+  const { once } = require('node:events');
+  const root = temp(t);
+  const store = new Store({ root });
+  const { problem } = store.upsertProblem({ id: 1, title: 'Fixture', tests: [{ input: 'base', output: '42' }] });
+  const { sourcePath, testsPath } = workspace.scaffoldWorkdir(store.workDirFor(problem), problem, { writeCphCache: false });
+  const children = ['first', 'second'].map(name => fork(path.join(__dirname, 'fixtures', 'store-writer.js'),
+    [root, sourcePath, name], { windowsHide: true, execArgv: [] }));
+  t.after(() => { for (const child of children) if (child.exitCode === null) child.kill(); });
+  const exits = children.map(child => once(child, 'exit'));
+  const ready = await Promise.all(children.map(child => once(child, 'message')));
+  assert.deepEqual(ready.map(([message]) => message), ['ready', 'ready']);
+  const results = children.map(child => once(child, 'message'));
+  for (const child of children) child.send('go');
+  const outcomes = (await Promise.all(results)).map(([row]) => row);
+  for (const [code] of await Promise.all(exits)) assert.equal(code, 0);
+  assert.equal(outcomes.filter(item => item.saved).length, 1);
+  const conflicts = fs.readdirSync(path.join(root, 'conflicts'));
+  assert.equal(conflicts.length, 1);
+  assert.equal(readJson(testsPath).tests[0].input, outcomes.find(item => item.saved).name);
+  assert.equal(readJson(path.join(root, 'conflicts', conflicts[0])).tests[0].input, outcomes.find(item => !item.saved).name);
+  const progress = new Store({ root }).loadProgress();
+  assert.equal(progress.problems[1].attempts, 16);
+  assert.equal(progress.problems[1].solved, true);
+  for (const name of ['first', 'second']) assert.equal(progress.runs.filter(run => run.language === name).length, 8);
+  assert.equal(fs.existsSync(path.join(root, '.write.lock')), false);
+});

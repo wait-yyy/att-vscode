@@ -8,7 +8,7 @@ const config = require('./config');
 const { buildThemeCss } = require('./ui-theme');
 
 class AttPanel {
-  /** @param {import('./context').Context} ctx */
+  /** @param {ReturnType<typeof import('./application/view-ports').viewPorts>['statement']} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.panel = null;
@@ -40,11 +40,7 @@ class AttPanel {
     this.panel = panel;
     this.session = new WebviewSession(panel, this.ctx, message => this.ctx.handleWebviewMessage(message), () => {
       this.panel = null;
-      this.ctx.tasks?.cancel('ai');
-      if (this.ctx.aiState?.status === 'start') {
-        this.ctx.aiState = null;
-        this.ctx.updateStatusBar();
-      }
+      this.ctx.close?.();
     });
     panel.webview.html = this.buildHtml(panel.webview, mediaRoot);
     // 「题面在左、代码在右」直接点开面板时，把当前源文件挪到右侧，保证仍是左右并排。

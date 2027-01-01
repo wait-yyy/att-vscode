@@ -60,7 +60,10 @@ async function checkCustomReceiver(root) {
 async function run() {
   const runDir = process.env.ATT_TEST_RUN_DIR;
   assert.ok(runDir && path.basename(runDir).startsWith('att-host-'), '必须使用专用临时目录');
-  const spec = JSON.parse(fs.readFileSync(path.join(runDir, 'case.json')));
+  const name = process.env.ATT_TEST_CASE;
+  assert.ok(['first', 'second', 'empty', 'cph'].includes(name));
+  const spec = JSON.parse(fs.readFileSync(path.join(runDir, name + '.json')));
+  assert.equal(spec.name, name);
   const root = path.join(runDir, 'library');
   const log = (line) => fs.appendFileSync(path.join(runDir, 'host.log'), line + '\n');
   try {
@@ -106,10 +109,24 @@ async function run() {
       log('CPH 共存 · 只读样例、提交入口、自定义端口实际收题与 CodeLens 开关通过');
     }
     await exec('att.tests.open');
+    if (name === 'second') assert.equal(vscode.window.activeColorTheme.kind, vscode.ColorThemeKind.HighContrast);
+    const waitForPeer = async stage => {
+      const peer = name === 'first' ? 'second' : name === 'second' ? 'first' : '';
+      if (!peer) return;
+      fs.writeFileSync(path.join(runDir, name + '.' + stage), 'ok');
+      for (let i = 0; i < 450; i++) {
+        if (fs.existsSync(path.join(runDir, peer + '.' + stage))) return;
+        await delay(100);
+      }
+      assert.fail('等待另一窗口超时 ' + stage);
+    };
+    await waitForPeer('opened');
     await exec('att.runSamples', source.uri);
+    await waitForPeer('judged');
     const progress = JSON.parse(fs.readFileSync(path.join(root, 'progress.json')));
     assert.equal(progress.problems[spec.id].lastVerdict, 'AC');
     assert.equal(progress.problems[spec.id].attempts, spec.attempts);
+    if (name === 'second') log('双窗口共享源码 · 高对比度主题、两次真实判题与进度合并通过');
     for (const dir of vscode.workspace.workspaceFolders || []) {
       assert.ok(!fs.existsSync(path.join(dir.uri.fsPath, '.att')), '新工作区不应出现 .att');
     }

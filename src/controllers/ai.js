@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const config = require('../config');
 const engine = require('../engine');
 const statement = require('../core/statement');
+const { mergeTranslation } = require('../application/translation');
 const aiCore = require('../core/ai');
 
 const AI_TITLES = {
@@ -120,24 +121,14 @@ async function translateCurrent(ctx, cfg) {
   }
   if (!active() || ctx.currentTarget?.key !== t.key) return '';
   const translation = (result && result.translation) || {};
-  const translatedFields = (current) => {
-    const patch = {};
-    for (const key of ['title', 'description', 'input_format', 'output_format', 'constraints']) {
-      if (key === 'title' && current.customTitle) continue;
-      if (current[key] === t.problem[key] && typeof translation[key] === 'string' && translation[key].trim()) patch[key] = translation[key];
-    }
-    return patch;
-  };
-  let merged;
-  let persisted = false;
-  if (t.kind === 'work' && t.problem.id > 0) {
-    merged = ctx.store.updateProblem(t.problem.id, translatedFields);
+  const persisted = t.kind === 'work' && t.problem.id > 0;
+  const merged = mergeTranslation(persisted ? ctx.store : null, t.problem, translation);
+  if (!merged) return '题目已移除或来源已变化，未保存旧译文。';
+  if (persisted) {
     ctx.refreshWorkdirCaches(t.workDir, merged);
     ctx.currentTarget.problem = { ...merged, tests: ctx.currentTarget.tests };
-    persisted = true;
     ctx.refreshTree();
   } else {
-    merged = { ...t.problem, ...translatedFields(t.problem) };
     ctx.currentTarget.problem = merged;
   }
   ctx.updateStatusBar();

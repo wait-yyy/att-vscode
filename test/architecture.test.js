@@ -24,9 +24,33 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
         assert.notEqual(dep.path, 'vscode', file);
         if (!dep.external) assert.match(dep.path, /^src\/(core|platforms|engine|infrastructure)\//, file);
       }
+      if (file.startsWith('src/application/')) {
+        assert.notEqual(dep.path, 'vscode', file);
+        if (!dep.external) assert.match(dep.path, /^src\/(application|core|infrastructure)\//, file);
+      }
+      if (file.startsWith('src/infrastructure/') && !dep.external) {
+        assert.match(dep.path, /^src\/infrastructure\//, file);
+      }
+      if (/^src\/(?:panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
+        assert.doesNotMatch(dep.path, /^(?:node:fs|src\/(?:core\/store|engine\/|infrastructure\/|context\.js))/, file);
+      }
       if (!dep.external) visit(dep.path, [...chain, file]);
     }
   }
   for (const file of Object.keys(metafile.inputs)) visit(file, []);
   assert.equal(seen.size, entryPoints.length);
+
+  // 从纯入口递归检查，防止通过重导出间接加载仓储、宿主或网络。
+  const pure = new Set();
+  function checkPure(file) {
+    if (pure.has(file)) return;
+    pure.add(file);
+    for (const dep of metafile.inputs[file].imports) {
+      if (dep.external) assert.match(dep.path, /^node:path$/, file + ' → ' + dep.path);
+      else checkPure(dep.path);
+    }
+  }
+  for (const file of ['problem-list', 'problem-record', 'problem-origin', 'oj', 'progress', 'companion']) {
+    checkPure('src/core/' + file + '.js');
+  }
 });

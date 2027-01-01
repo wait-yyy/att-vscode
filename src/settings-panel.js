@@ -7,7 +7,7 @@ const vscode = require('vscode');
 const { SETTINGS_SCHEMA } = require('./settings-schema');
 
 class SettingsPanel {
-  /** @param {import('./context').Context} ctx */
+  /** @param {ReturnType<typeof import('./application/view-ports').viewPorts>['settings']} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.panel = null;

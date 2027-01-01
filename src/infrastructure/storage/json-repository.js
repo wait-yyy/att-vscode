@@ -87,14 +87,21 @@ class JsonRepository {
         this.versions.set(file, revision(file));
       }
     } catch (error) {
+      const failures = [];
+      const unrestored = [];
       for (const { file, original } of undo.reverse()) {
         try {
           if (revision(file) !== this.versions.get(file)) throw new Error('恢复前文件已有新版本');
           if (original) replaceFile(file, original);
           else fs.unlinkSync(file);
         } catch (restore) {
-          throw new AggregateError([error, restore], '索引恢复失败，请保留备份并检查 ' + file);
+          failures.push(restore);
+          unrestored.push(file);
         }
+      }
+      this.invalidate();
+      if (failures.length) {
+        throw new AggregateError([error, ...failures], '索引恢复失败，请保留备份并检查 ' + unrestored.join('、'));
       }
       throw error;
     }

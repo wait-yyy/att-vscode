@@ -1,12 +1,10 @@
 'use strict';
 
-const vscode = require('vscode');
-const config = require('../config');
 const { samePath } = require('../core/library');
 
 /** 保存源文件后自动运行测试（att.tests.autoRunOnSave 开启时）。 */
-async function handleDocumentSaved(ctx, doc) {
-  if (!config.testsSettings().autoRunOnSave) return;
+async function handleDocumentSaved(ctx, doc, autoRunOnSave) {
+  if (!autoRunOnSave) return;
   const t = ctx.currentTarget;
   if (!t || !doc || doc.uri.scheme !== 'file') return;
   if (ctx._runBusy) return;
@@ -20,16 +18,16 @@ function handleWorkspaceFoldersChanged(ctx) {
   ctx.library.refresh(true);
 }
 
-async function handleConfigurationChanged(ctx, event) {
+async function handleConfigurationChanged(ctx, event, { notify, hasEditor }) {
   if (event.affectsConfiguration('att.storage.path')) {
-    vscode.window.showInformationMessage('全局数据目录设置已更改。请重载全部 VS Code 窗口后生效，旧题库可用「迁移旧题库到全局目录」复制。');
+    notify('全局数据目录设置已更改。请重载全部 VS Code 窗口后生效，旧题库可用「迁移旧题库到全局目录」复制。');
   }
   if (event.affectsConfiguration('att.companion.enabled')) ctx._receiverOverride = null;
   if (event.affectsConfiguration('att.companion.port') || event.affectsConfiguration('att.companion.enabled')) ctx.configureCompanion();
   if (event.affectsConfiguration('att.editor.codeLens') || event.affectsConfiguration('att.standalone') ||
       event.affectsConfiguration('cph.general.saveLocation')) {
     ctx.lensesChanged.fire();
-    if (vscode.window.activeTextEditor) ctx.syncActive();
+    if (hasEditor) ctx.syncActive();
   }
   if (event.affectsConfiguration('att')) {
     ctx.panel.refreshTheme();
