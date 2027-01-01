@@ -8,32 +8,17 @@
 //   2. 题单成员（list）：爬取题单（比赛 / 训练 / 题单 / 题单集）时写入 problem.listKey 等字段，
 //      工作目录放在 .att/work/<listFolder>/<id>_<slug>/；也可通过 collections 把题目额外保存到别的题单。
 
-const SITE_INFO = {
-  codeforces: { label: 'Codeforces', short: 'cf' },
-  luogu: { label: '洛谷', short: 'lg' },
-  atcoder: { label: 'AtCoder', short: 'at' },
-  nowcoder: { label: '牛客', short: 'nc' },
-  vjudge: { label: 'VJudge', short: 'vj' },
-  qoj: { label: 'QOJ', short: 'qoj' },
-  hdu: { label: 'HDU', short: 'hdu' },
-};
-
-const SITE_ORDER = ['codeforces', 'luogu', 'atcoder', 'nowcoder', 'qoj', 'hdu', 'vjudge'];
-
-const SOURCE_TO_SITE = {
-  codeforces: 'codeforces',
-  luogu: 'luogu',
-  atcoder: 'atcoder',
-  nowcoder: 'nowcoder',
-  vjudge: 'vjudge',
-  qoj: 'qoj',
-  hdu: 'hdu',
-};
+const catalog = require('../platforms/catalog');
+const SITE_INFO = Object.fromEntries(catalog.sites.map(({ id, meta }) =>
+  [id, { label: meta.label, short: meta.short.toLowerCase() }]));
+// 题库原有顺序把仅浏览器提交的平台放在最后，命令选择器沿用注册顺序。
+const SITE_ORDER = catalog.sites.slice().sort((a, b) => Number(b.meta.autoSubmit) - Number(a.meta.autoSubmit)).map(site => site.id);
+const SOURCE_TO_SITE = Object.fromEntries(SITE_ORDER.map(id => [id, id]));
 
 /** 网站 id → 展示名（含 Companion / 导入 / 其他 等非 OJ 来源）。 */
 function siteLabelOf(site) {
   const id = String(site == null ? '' : site).trim();
-  if (SITE_INFO[id]) return SITE_INFO[id].label;
+  if (Object.hasOwn(SITE_INFO, id)) return SITE_INFO[id].label;
   if (id === 'companion') return 'Companion';
   if (id === 'import') return '导入';
   return '其他';
@@ -89,230 +74,16 @@ function listFolderForKey(key) {
  */
 function classifyUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
-  if (!url) return null;
-  let m;
-
-  if (/codeforces\.(?:com|ru)/i.test(url)) {
-    const site = 'codeforces';
-    if ((m = /codeforces\.(?:com|ru)\/group\/([^/?#]+)\/contest\/(\d+)/i.exec(url))) {
-      const listKey = `cf:group:${m[1]}:${m[2]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'contest',
-        groupId: m[1],
-        contestId: m[2],
-        listKey,
-        listName: `Codeforces 团队 ${m[1]} · ${m[2]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /codeforces\.(?:com|ru)\/(contest|gym)\/(\d+)\/problem\/([A-Za-z0-9]+)/i.exec(url))) {
-      const kind = m[1].toLowerCase() === 'gym' ? 'gym' : 'contest';
-      const id = m[2];
-      const listKey = `cf:${kind}:${id}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'single',
-        contestId: id,
-        index: m[3].toUpperCase(),
-        listKey,
-        listName: kind === 'gym' ? `Codeforces Gym ${id}` : `Codeforces ${id}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /codeforces\.(?:com|ru)\/(contest|gym)\/(\d+)/i.exec(url))) {
-      const kind = m[1].toLowerCase() === 'gym' ? 'gym' : 'contest';
-      const id = m[2];
-      const listKey = `cf:${kind}:${id}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind,
-        contestId: id,
-        listKey,
-        listName: kind === 'gym' ? `Codeforces Gym ${id}` : `Codeforces ${id}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /codeforces\.(?:com|ru)\/problemset\/problem\/(\d+)\/([A-Za-z0-9]+)/i.exec(url))) {
-      const listKey = `cf:contest:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'single',
-        contestId: m[1],
-        index: m[2].toUpperCase(),
-        listKey,
-        listName: `Codeforces ${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/luogu\.(?:com\.cn|com)/i.test(url)) {
-    const site = 'luogu';
-    if ((m = /luogu\.(?:com\.cn|com)\/(training|problemSet|list)\/(\d+)/i.exec(url))) {
-      const kind = m[1].toLowerCase() === 'training' ? 'training' : 'set';
-      const id = m[2];
-      const listKey = `lg:${kind}:${id}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind,
-        contestId: id,
-        listKey,
-        listName: kind === 'training' ? `洛谷训练 ${id}` : `洛谷题单 ${id}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /luogu\.(?:com\.cn|com)\/problem\/([PU]?\d+)/i.exec(url))) {
-      const pid = m[1].toUpperCase().replace(/^(\d)/, 'P$1');
-      return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', pid, listKey: '', listName: '', listFolder: '' };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/atcoder\.jp/i.test(url)) {
-    const site = 'atcoder';
-    if ((m = /atcoder\.jp\/contests\/([^/?#]+)\/tasks\/([^/?#]+)/i.exec(url))) {
-      const contest = m[1].toLowerCase();
-      const listKey = `at:${contest}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'single',
-        contestId: contest,
-        task: m[2],
-        listKey,
-        listName: `AtCoder ${contest.toUpperCase()}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /atcoder\.jp\/contests\/([^/?#]+)/i.exec(url))) {
-      const contest = m[1].toLowerCase();
-      const listKey = `at:${contest}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'contest',
-        contestId: contest,
-        listKey,
-        listName: `AtCoder ${contest.toUpperCase()}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/nowcoder\.com/i.test(url)) {
-    const site = 'nowcoder';
-    if ((m = /nowcoder\.com\/acm\/contest\/(\d+)\/([A-Za-z0-9]+)/i.exec(url))) {
-      const listKey = `nc:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'single',
-        contestId: m[1],
-        index: m[2].toUpperCase(),
-        listKey,
-        listName: `牛客比赛 ${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /nowcoder\.com\/acm\/contest\/(\d+)/i.exec(url))) {
-      const listKey = `nc:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'contest',
-        contestId: m[1],
-        listKey,
-        listName: `牛客比赛 ${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /nowcoder\.com\/acm\/problem\/(\d+)/i.exec(url))) {
-      return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', problemId: m[1], listKey: '', listName: '', listFolder: '' };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/vjudge\.net/i.test(url)) {
-    const site = 'vjudge';
-    if ((m = /vjudge\.net\/contest\/(\d+)/i.exec(url))) {
-      const listKey = `vj:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'contest',
-        contestId: m[1],
-        listKey,
-        listName: `VJudge 比赛 ${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /vjudge\.net\/problem\/([A-Za-z0-9_.-]+)/i.exec(url))) {
-      return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', handle: m[1], listKey: '', listName: '', listFolder: '' };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/qoj\.ac/i.test(url)) {
-    const site = 'qoj';
-    if ((m = /qoj\.ac\/contest\/(\d+)/i.exec(url))) {
-      const listKey = `qoj:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'contest',
-        contestId: m[1],
-        listKey,
-        listName: `QOJ 比赛 ${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /qoj\.ac\/problem\/(\d+)/i.exec(url))) {
-      return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', problemId: m[1], listKey: '', listName: '', listFolder: '' };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  if (/hdu\.edu\.cn/i.test(url)) {
-    const site = 'hdu';
-    if ((m = /[?&]vol=(\d+)/i.exec(url))) {
-      const listKey = `hdu:vol:${m[1]}`;
-      return {
-        site,
-        siteLabel: SITE_INFO[site].label,
-        short: SITE_INFO[site].short,
-        kind: 'volume',
-        contestId: m[1],
-        listKey,
-        listName: `HDU 题单 Vol.${m[1]}`,
-        listFolder: listFolderForKey(listKey),
-      };
-    }
-    if ((m = /[?&]pid=(\d+)/i.exec(url))) {
-      return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', pid: m[1], listKey: '', listName: '', listFolder: '' };
-    }
-    return { site, siteLabel: SITE_INFO[site].label, short: SITE_INFO[site].short, kind: 'single', listKey: '', listName: '', listFolder: '' };
-  }
-
-  return null;
+  const site = url && catalog.detect(url);
+  if (!site) return null;
+  const { plan, ...fields } = site.origin(url);
+  const list = plan && site.describeList(plan);
+  const listKey = list?.key || '';
+  return {
+    site: site.id, siteLabel: site.meta.label, short: SITE_INFO[site.id].short,
+    kind: list?.kind || 'single', listKey, listName: list?.name || '',
+    listFolder: listKey ? listFolderForKey(listKey) : '', ...fields,
+  };
 }
 
 /**
@@ -321,63 +92,12 @@ function classifyUrl(rawUrl) {
  * @param {{ title?: string, name?: string }} [extra]
  */
 function listInfoForPlan(plan, extra = {}) {
-  if (!plan) return null;
-  const title = String((extra && (extra.name || extra.title)) || '').trim();
-  const build = (key, kind, site, url, fallback) => ({
-    key,
-    name: title || fallback,
-    kind,
-    site,
-    url,
-    folder: listFolderForKey(key),
-  });
-  switch (plan.target) {
-    case 'cf-group-contest': {
-      const { groupId, contestId } = plan;
-      if (!groupId || !contestId) return null;
-      return build(`cf:group:${groupId}:${contestId}`, 'contest', 'codeforces',
-        `https://codeforces.com/group/${groupId}/contest/${contestId}`, `Codeforces 团队 ${groupId} · ${contestId}`);
-    }
-    case 'cf-contest': {
-      const id = String(plan.contestId || '').trim();
-      if (!id) return null;
-      const gym = plan.gym === true;
-      return build(`cf:${gym ? 'gym' : 'contest'}:${id}`, gym ? 'gym' : 'contest', 'codeforces', `https://codeforces.com/${gym ? 'gym' : 'contest'}/${id}`, `Codeforces ${id}`);
-    }
-    case 'lg-set': {
-      const id = String(plan.psId || '').trim();
-      if (!id) return null;
-      const kind = plan.kind === 'training' ? 'training' : 'set';
-      return build(`lg:${kind}:${id}`, kind, 'luogu', `https://www.luogu.com.cn/${kind === 'training' ? 'training' : 'problemSet'}/${id}`, kind === 'training' ? `洛谷训练 ${id}` : `洛谷题单 ${id}`);
-    }
-    case 'atcoder-contest': {
-      const contest = String(plan.contest || '').trim().toLowerCase();
-      if (!contest) return null;
-      return build(`at:${contest}`, 'contest', 'atcoder', `https://atcoder.jp/contests/${contest}`, `AtCoder ${contest.toUpperCase()}`);
-    }
-    case 'nc-contest': {
-      const id = String(plan.contestId || '').trim();
-      if (!id) return null;
-      return build(`nc:${id}`, 'contest', 'nowcoder', `https://ac.nowcoder.com/acm/contest/${id}`, `牛客比赛 ${id}`);
-    }
-    case 'vj-contest': {
-      const id = String(plan.contestId || '').trim();
-      if (!id) return null;
-      return build(`vj:${id}`, 'contest', 'vjudge', `https://vjudge.net/contest/${id}`, `VJudge 比赛 ${id}`);
-    }
-    case 'qoj-contest': {
-      const id = String(plan.contestId || '').trim();
-      if (!id) return null;
-      return build(`qoj:${id}`, 'contest', 'qoj', `https://qoj.ac/contest/${id}`, `QOJ 比赛 ${id}`);
-    }
-    case 'hdu-volume': {
-      const vol = String(plan.vol || '').trim();
-      if (!vol) return null;
-      return build(`hdu:vol:${vol}`, 'volume', 'hdu', `https://acm.hdu.edu.cn/listproblem.php?vol=${vol}`, `HDU 题单 Vol.${vol}`);
-    }
-    default:
-      return null;
-  }
+  const site = catalog.byTarget(plan?.target);
+  if (!site?.lists.includes(plan.target)) return null;
+  const list = site.describeList(plan);
+  if (!list) return null;
+  const title = String(extra?.name || extra?.title || '').trim();
+  return { ...list, site: site.id, name: title || list.name, folder: listFolderForKey(list.key) };
 }
 
 /**

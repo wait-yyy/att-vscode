@@ -49,7 +49,26 @@ function token(ref) {
   return ref.contestId ? `${ref.contestId}/${ref.index}` : ref.problemId;
 }
 
+function describeList(plan) {
+  const id = String(plan.contestId || '').trim();
+  return id ? { key: 'nc:' + id, kind: 'contest', name: '牛客比赛 ' + id,
+    url: 'https://ac.nowcoder.com/acm/contest/' + id } : null;
+}
+
+function origin(url) {
+  const ref = parse(url);
+  const contestId = ref?.contestId || /nowcoder\.com\/acm\/contest\/(\d+)/i.exec(url)?.[1];
+  if (contestId) {
+    const plan = { target: 'nc-contest', contestId };
+    if (ref?.index) return { plan, kind: 'single', contestId, index: ref.index };
+    return { plan, contestId };
+  }
+  return ref ? { problemId: ref.problemId } : {};
+}
+
 module.exports = {
+  describeList, origin,
+  manualBrowserCheck: true,
   id: 'nowcoder', meta, languages, parse, single, input, submitPage, token,
   matches: url => /nowcoder\.com/i.test(url),
   singleTarget: 'nc-single',

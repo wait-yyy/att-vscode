@@ -65,7 +65,7 @@ class AttCodeLensProvider {
       const ojCore = require('./core/oj');
       const ref = ojCore.parseProblemUrl(target.problem.source_url);
       const auto = !!(ref && ojCore.supportsAutoSubmit(ref.oj));
-      const isCph = ref?.oj === 'codeforces' && this.ctx.canCphSubmit();
+      const isCph = ojCore.supportsCphSubmit(ref?.oj) && this.ctx.canCphSubmit();
       if (auto) {
         lenses.push(
           new vscode.CodeLens(top, {

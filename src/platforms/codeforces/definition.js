@@ -91,7 +91,37 @@ function token(ref) {
   return `${ref.contestId}${ref.index}`;
 }
 
+function describeList({ target, contestId, groupId, gym }) {
+  const id = String(contestId || '').trim();
+  if (!id) return null;
+  if (target === 'cf-group-contest') {
+    if (!groupId) return null;
+    return { key: `cf:group:${groupId}:${id}`, kind: 'contest', name: `Codeforces 团队 ${groupId} · ${id}`,
+      url: `https://codeforces.com/group/${groupId}/contest/${id}` };
+  }
+  const kind = gym === true ? 'gym' : 'contest';
+  return { key: `cf:${kind}:${id}`, kind, name: 'Codeforces ' + id, url: `https://codeforces.com/${kind}/${id}` };
+}
+
+function origin(url) {
+  // 兼容历史团队链接中的非字母数字组号和比赛子页面。
+  const group = /codeforces\.(?:com|ru)\/group\/([^/?#]+)\/contest\/(\d+)/i.exec(url);
+  if (group) {
+    const [, groupId, contestId] = group;
+    return { plan: { target: 'cf-group-contest', groupId, contestId }, groupId, contestId };
+  }
+  const ref = parse(url);
+  const plan = ref ? { target: 'cf-contest', contestId: ref.contestId, gym: ref.kind === 'gym' } : input(url, false);
+  if (!plan?.contestId) return {};
+  const fields = { plan, contestId: plan.contestId };
+  if (plan.gym) fields.listName = 'Codeforces Gym ' + plan.contestId;
+  return ref ? { ...fields, kind: 'single', index: ref.index } : fields;
+}
+
 module.exports = {
+  describeList, origin,
+  cphSubmit: true,
+  dedicatedCrawler: true,
   id: 'codeforces', meta, languages, parse, single, input, submitPage, token,
   matches: url => /codeforces\.(?:com|ru)/i.test(url),
   singleTarget: 'cf-single',

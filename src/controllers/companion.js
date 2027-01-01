@@ -150,7 +150,7 @@ async function cphSubmit(ctx) {
   }
   const url = String(t.problem.source_url || '');
   const ref = ojCore.parseProblemUrl(url);
-  if (ref?.oj !== 'codeforces') {
+  if (!ojCore.supportsCphSubmit(ref?.oj)) {
     vscode.window.showWarningMessage('CPH 提交只支持可识别的 Codeforces 题目，其他平台请用「浏览器提交」。');
     return;
   }

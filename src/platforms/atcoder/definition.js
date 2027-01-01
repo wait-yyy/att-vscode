@@ -50,7 +50,23 @@ function token(ref) {
   return `${ref.contest}/${ref.task}`;
 }
 
+function describeList(plan) {
+  const id = String(plan.contest || '').trim().toLowerCase();
+  return id ? { key: 'at:' + id, kind: 'contest', name: 'AtCoder ' + id.toUpperCase(),
+    url: 'https://atcoder.jp/contests/' + id } : null;
+}
+
+function origin(url) {
+  const ref = parse(url);
+  const contest = ref?.contest || /atcoder\.jp\/contests\/([^/?#]+)/i.exec(url)?.[1];
+  if (!contest) return {};
+  const contestId = contest.toLowerCase();
+  const fields = { plan: { target: 'atcoder-contest', contest: contestId }, contestId };
+  return ref ? { ...fields, kind: 'single', task: ref.task } : fields;
+}
+
 module.exports = {
+  describeList, origin,
   id: 'atcoder', meta, languages, parse, single, input, submitPage, token,
   matches: url => /atcoder\.jp/i.test(url),
   singleTarget: 'atcoder-single',

@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const config = require('../config');
+const { rememberSubmitUsername } = require('./submitSettings');
 const engine = require('../engine');
 const ojCore = require('../core/oj');
 
@@ -173,13 +174,7 @@ async function loginWithPasswordInteractive(ctx, oj, presetUsername = '', option
   }
   const keepPassword = config.accountSettings().rememberPassword;
   await config.saveAccount(ctx.ext, oj, { username: trimmedUser, password: keepPassword ? finalPassword : '', cookie: res.cookie });
-  if (oj === 'hdu' && !config.submitSettings().hduUsername) {
-    try {
-      await config.cfg().update('submit.hduUsername', trimmedUser, vscode.ConfigurationTarget.Global);
-    } catch (error) {
-      ctx.log('保存 HDU 用户名设置失败：' + error.message);
-    }
-  }
+  await rememberSubmitUsername(oj, trimmedUser, ctx.log.bind(ctx));
   ctx.log(`已保存 ${label} 账号：${res.username}`);
   vscode.window.showInformationMessage(`已登录 ${label} 并保存账号「${res.username}」（${keepPassword ? 'Cookie 与密码' : '仅 Cookie'}保存在 VS Code 安全存储），已设为当前账号。`);
   ctx.pushState();
@@ -266,11 +261,7 @@ async function pasteCookieInteractive(ctx, oj, options = {}) {
   const remarkText = String(remark || '').trim();
   const username = remarkText || (verified && verified.username) || (active && active.username) || '默认账号';
   const account = await config.saveAccount(ctx.ext, oj, { id: active && !remarkText ? active.id : undefined, username, cookie });
-  if (oj === 'hdu' && verified && verified.username && !config.submitSettings().hduUsername) {
-    try {
-      await config.cfg().update('submit.hduUsername', verified.username, vscode.ConfigurationTarget.Global);
-    } catch (_) {}
-  }
+  await rememberSubmitUsername(oj, verified?.username, ctx.log.bind(ctx));
   const note =
     verified && verified.ok === true
       ? '（已校验有效）'

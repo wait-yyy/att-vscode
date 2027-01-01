@@ -1,5 +1,7 @@
 'use strict';
 
+const catalog = require('../platforms/catalog');
+
 const MAX_TESTS = 500;
 
 function validProblems(value) {
@@ -80,13 +82,8 @@ function sourceGroupOf(problem) {
   const source = String((problem && problem.source) || '');
   const url = String((problem && problem.source_url) || '');
   if (source === 'companion') return 'Companion';
-  if (source === 'codeforces' || /codeforces\./i.test(url)) return 'Codeforces';
-  if (source === 'atcoder' || /atcoder\.jp/i.test(url)) return 'AtCoder';
-  if (source === 'luogu' || /luogu\./i.test(url)) return '洛谷';
-  if (source === 'nowcoder' || /nowcoder\.com/i.test(url)) return '牛客';
-  if (source === 'vjudge' || /vjudge\.net/i.test(url)) return 'VJudge';
-  if (source === 'qoj' || /qoj\.ac/i.test(url)) return 'QOJ';
-  if (source === 'hdu' || /hdu\.edu\.cn/i.test(url)) return 'HDU';
+  const site = catalog.detect(url) || catalog.byId(source);
+  if (site) return site.meta.label;
   if (source === 'import') return '导入';
   return '其他';
 }

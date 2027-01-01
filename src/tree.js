@@ -7,9 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const statement = require('./core/statement');
-const { sourceGroupOf } = require('./core/store');
+const { sourceGroupOf } = require('./core/problem-record');
 const { buildProblemTree, SOURCE_ORDER: GROUP_ORDER } = require('./core/problem-list');
-const { listMemberships, originOf } = require('./core/problem-origin');
+const { listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
 
 const DRAG_MIME = 'application/vnd.code.tree.att.problems';
 
@@ -27,17 +27,7 @@ const GROUP_ICONS = {
 };
 
 // 来源平台分组名 → 网站 id（用于给「按来源平台分组」也配上原站图标）
-const SOURCE_SITE_IDS = {
-  Codeforces: 'codeforces',
-  洛谷: 'luogu',
-  AtCoder: 'atcoder',
-  牛客: 'nowcoder',
-  QOJ: 'qoj',
-  HDU: 'hdu',
-  VJudge: 'vjudge',
-};
-
-const SITE_ICON_IDS = ['codeforces', 'luogu', 'atcoder', 'nowcoder', 'qoj', 'hdu', 'vjudge'];
+const SOURCE_SITE_IDS = Object.fromEntries(SITE_ORDER.map(id => [siteLabelOf(id), id]));
 
 function escapeMarkdown(text) {
   return String(text == null ? '' : text).replace(/[\\`*_{}[\]()#+\-.!|>]/g, '\\$&');
@@ -56,7 +46,7 @@ class ProblemTreeProvider {
     this.siteIcons = new Map();
     const iconDir = ctx && ctx.resourceRoot ? path.join(ctx.resourceRoot, 'icons', 'sites') : '';
     if (iconDir) {
-      for (const site of SITE_ICON_IDS) {
+      for (const site of SITE_ORDER) {
         for (const ext of ['png', 'svg']) {
           const file = path.join(iconDir, `${site}.${ext}`);
           if (fs.existsSync(file)) {

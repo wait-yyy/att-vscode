@@ -73,6 +73,10 @@ function languageSpecFor(oj, language) {
   return { id: spec, label: LOCAL_LANG_NAMES[lang] };
 }
 
+function supportsCphSubmit(oj) {
+  return byId(oj)?.cphSubmit === true;
+}
+
 function supportsAutoSubmit(oj) {
   return !!(OJ_META[oj] && OJ_META[oj].autoSubmit);
 }
@@ -139,6 +143,7 @@ module.exports = {
   problemToken,
   languageSpecFor,
   supportsAutoSubmit,
+  supportsCphSubmit,
   parseSelectOptions,
   parseOptionsHtml,
   pickOptionByKeywords,

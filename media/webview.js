@@ -81,8 +81,7 @@
   // ===== 头部 =====
 
   function canAutoSubmit() {
-    if (S && typeof S.autoSubmit === 'boolean') return S.autoSubmit;
-    return /codeforces\.(?:com|ru)|luogu\.|atcoder\.jp|nowcoder\.com|qoj\.ac|hdu\.edu\.cn/i.test(String((S && S.sourceUrl) || ''));
+    return S?.autoSubmit === true;
   }
 
   function renderHeader() {

@@ -9,7 +9,7 @@ const GROUP_MODES = ['source', 'list', 'folder', 'origin', 'category', 'status',
 const SORT_MODES = ['recent', 'id', 'title', 'difficulty', 'tests'];
 const DIFF_ORDER = { easy: 0, medium: 1, hard: 2 };
 const DIFF_LABELS = { easy: '简单', medium: '中等', hard: '困难' };
-const SOURCE_ORDER = ['Codeforces', '洛谷', 'AtCoder', '牛客', 'QOJ', 'HDU', 'VJudge', 'Companion', '导入', '其他'];
+const SOURCE_ORDER = [...SITE_ORDER.map(siteLabelOf), 'Companion', '导入', '其他'];
 
 const GROUP_OPTIONS = [
   ['origin', '按网站来源分类（网站 › 比赛 / 题单 › 题目，默认）'],

@@ -4,6 +4,8 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
+const { byId } = require('../platforms/catalog');
+const { rememberSubmitUsername } = require('./submitSettings');
 const engine = require('../engine');
 const ojCore = require('../core/oj');
 
@@ -101,7 +103,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
             isCancelled: () => ctx._disposed || ctx._loginBrowser !== session || token.isCancellationRequested,
             // 牛客登录页常自动跳回首页（URL 不含 /login），此时可能仍是访客态：
             // 禁用「离开登录页即推断成功」，必须经服务端登录态校验。
-            urlCheck: oj === 'nowcoder' ? null : (active) => ctx.browserLoginUrlLooksDone(active, meta),
+            urlCheck: byId(oj)?.manualBrowserCheck ? null : (active) => ctx.browserLoginUrlLooksDone(active, meta),
             verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
             onTick: (tick) => {
               if (token.isCancellationRequested) return;
@@ -145,7 +147,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
     return false;
   }
   // 牛客最终强校验：登录页跳回首页时可能仍是访客态，绝不能保存访客 Cookie
-  if (oj === 'nowcoder') {
+  if (byId(oj)?.manualBrowserCheck) {
     const finalCheck = await engine.ojLogin.verifyLogin(oj, result.cookie, { timeoutMs: 12000 });
     if (finalCheck.ok !== true) {
       ctx.log(`牛客登录保存前校验未通过，拒绝保存访客 Cookie：${finalCheck.message || '未登录'}`);
@@ -166,13 +168,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
   const username = String((active && active.username) || verify.username || '浏览器登录').trim();
   if (ctx._disposed) return false;
   const account = await config.saveAccount(ctx.ext, oj, { id: active ? active.id : undefined, username, cookie: result.cookie });
-  if (oj === 'hdu' && verify.username && !config.submitSettings().hduUsername) {
-    try {
-      await config.cfg().update('submit.hduUsername', verify.username, vscode.ConfigurationTarget.Global);
-    } catch (error) {
-      ctx.log('保存 HDU 用户名设置失败：' + (error && error.message ? error.message : error));
-    }
-  }
+  await rememberSubmitUsername(oj, verify.username, ctx.log.bind(ctx));
   const coverage = engine.ojLogin.describeCookieCoverage(oj, result.cookie);
   const guide = engine.ojLogin.cookieGuide(oj);
   const keyNote = guide.required.length

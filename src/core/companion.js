@@ -4,27 +4,14 @@
 
 const path = require('node:path');
 
+const catalog = require('../platforms/catalog');
 const PLATFORM_LABELS = {
-  codeforces: 'Codeforces',
-  atcoder: 'AtCoder',
-  luogu: '洛谷',
-  nowcoder: '牛客',
-  vjudge: 'VJudge',
-  qoj: 'QOJ',
-  hdu: 'HDU',
+  ...Object.fromEntries(catalog.sites.map(site => [site.id, site.meta.label])),
   other: '其他',
 };
 
 function detectPlatform(url) {
-  const text = String(url || '');
-  if (/codeforces\.(com|ru)/i.test(text)) return 'codeforces';
-  if (/atcoder\.jp/i.test(text)) return 'atcoder';
-  if (/luogu\.(com\.cn|com)/i.test(text)) return 'luogu';
-  if (/nowcoder\.com/i.test(text)) return 'nowcoder';
-  if (/vjudge\.net/i.test(text)) return 'vjudge';
-  if (/qoj\.ac/i.test(text)) return 'qoj';
-  if (/hdu\.edu\.cn/i.test(text)) return 'hdu';
-  return 'other';
+  return catalog.detect(String(url || ''))?.id || 'other';
 }
 
 // 由 URL / 名称生成稳定的正整数题号（用户库里的 id 不能与内置题库 1..133 冲突）。
@@ -199,29 +186,18 @@ function problemFromAdhocJson(data, fallbackTitle = '未命名题目') {
  * @returns {null | { target: 'cf-single'|'cf-contest'|'lg-single'|'lg-set', url?: string, contestId?: string, pid?: string, psId?: string }}
  */
 function parseCrawlInput(raw) {
-  const text = String(raw == null ? '' : raw).trim();
-  if (!text) return null;
-  let m;
-  if ((m = /codeforces\.(?:com|ru)\/(?:contest|gym|group\/[^/\s]+\/contest)\/\d+\/problem\/[A-Za-z0-9]+/i.exec(text))) {
-    return { target: 'cf-single', url: `https://${m[0]}` };
+  // 旧调用方只接受两个站点、四种 target。新命令使用 core/oj 的完整计划。
+  const text = String(raw ?? '').trim();
+  const cf = catalog.byId('codeforces').input(text, true);
+  if (cf?.target === 'cf-single') {
+    const url = /codeforces\.ru/i.test(text) ? cf.url.replace('codeforces.com', 'codeforces.ru') : cf.url;
+    return { target: cf.target, url };
   }
-  if ((m = /codeforces\.(?:com|ru)\/problemset\/problem\/\d+\/[A-Za-z0-9]+/i.exec(text))) {
-    return { target: 'cf-single', url: `https://${m[0]}` };
-  }
-  if ((m = /codeforces\.(?:com|ru)\/(?:contest|gym)\/(\d+)/i.exec(text))) {
-    return { target: 'cf-contest', contestId: m[1] };
-  }
-  if ((m = /luogu\.(?:com\.cn|com)\/problem\/([PU]?\d+)/i.exec(text))) {
-    return { target: 'lg-single', pid: m[1].toUpperCase() };
-  }
-  if ((m = /luogu\.(?:com\.cn|com)\/(?:training|problemSet|list)\/(\d+)/i.exec(text))) {
-    return { target: 'lg-set', psId: m[1] };
-  }
-  if (/^cf:?\d+$/i.test(text)) return { target: 'cf-contest', contestId: text.replace(/\D/g, '') };
-  if (/^ps:?\d+$/i.test(text)) return { target: 'lg-set', psId: text.replace(/\D/g, '') };
-  if (/^\d+$/.test(text)) return { target: 'cf-contest', contestId: text };
-  if (/^[PU]\d+$/i.test(text)) return { target: 'lg-single', pid: text.toUpperCase() };
-  return null;
+  if (cf?.target === 'cf-contest') return { target: cf.target, contestId: cf.contestId };
+  const lg = catalog.byId('luogu').input(text, true);
+  if (lg?.target === 'lg-set') return { target: lg.target, psId: lg.psId };
+  if (/^U\d+$/i.test(text)) return { target: 'lg-single', pid: text.toUpperCase() };
+  return lg;
 }
 
 /**

@@ -6,7 +6,7 @@ const statement = require('../core/statement');
 const ojCore = require('../core/oj');
 const workspaceCore = require('../core/workspace');
 const judge = require('../core/judge');
-const { sourceGroupOf } = require('../core/store');
+const { sourceGroupOf } = require('../core/problem-record');
 
 function buildState(ctx) {
   const summary = ctx.store.getProgressSummary();
@@ -54,7 +54,7 @@ function buildState(ctx) {
     oj,
     ojLabel: oj ? ojCore.ojLabel(oj) : '',
     autoSubmit: !!(oj && ojCore.supportsAutoSubmit(oj)),
-    canCphSubmit: oj === 'codeforces' && ctx.canCphSubmit(),
+    canCphSubmit: ojCore.supportsCphSubmit(oj) && ctx.canCphSubmit(),
     group: isPlain ? '' : sourceGroupOf(t.problem),
     statementMarkdown: markdown,
     statementZoom: ctx.statementZoom,
