@@ -139,3 +139,7 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 续查 · 手动归档与来源核验
 
 `src/application/problem-edits.js` 合并手动建单与归档，确认后锁内检查原题并保留新增归属。`src/core/target.js` 区分同路径下不同题号和来源，提交前再读目标，旧版草稿以待确认状态迁入。`src/tree.js` 分组与 50 次提示共扫描一次题单，改名前后分别建表。先复现 5 项写入与提交问题、两项草稿和提示问题。修复后 Context、侧栏、题库、兼容、分组、架构合计 95 项通过。下一步限制控制器依赖并复测构建、性能和候选包。
+
+## 续查 · 控制器依赖和命令
+
+`src/controller-ports.js` 在每个窗口内按需组装 21 组控制器与命令接口，保留原型转发和方法替换。CodeLens 只取解析和提交能力，账号和模型访问仍由 `src/config.js` 提供，Companion 和 JSON 入库见 `src/application/imports.js`。真实命令用例先复现 3 次 AI 弹窗过期调用，修复后为 0，正常确认仍执行。增加窗口间隔离、诊断期间释放、架构约束，`npm run verify` 285 项通过。下一步核验文件夹操作及最终性能和安装包。

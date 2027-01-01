@@ -3,22 +3,21 @@
 const vscode = require('vscode');
 const config = require('../config');
 const { rememberSubmitUsername } = require('./submitSettings');
-const engine = require('../engine');
 const ojCore = require('../core/oj');
 
 /** 当前 OJ 有效 Cookie：本地当前账号 → 旧版单 Cookie；缺失且允许自动登录时用保存的账号密码刷新。 */
 async function cookieForOj(ctx, oj) {
-  let cookie = await config.getEffectiveCookie(ctx.ext, oj);
+  let cookie = await ctx.getEffectiveCookie(oj);
   if (cookie) return cookie;
   if (!config.submitSettings().autoLogin) return '';
-  if (!engine.ojLogin.supportsPasswordLogin(oj)) return '';
-  const account = await config.getActiveAccount(ctx.ext, oj);
+  if (!ctx.ojLogin.supportsPasswordLogin(oj)) return '';
+  const account = await ctx.getActiveAccount(oj);
   if (!account || !account.username || !account.password) return '';
   try {
     ctx.log(`使用已保存账号自动登录 ${ojCore.ojLabel(oj)}：${account.username}`);
-    const res = await engine.ojLogin.loginWithPassword(oj, account.username, account.password, { log: (message) => ctx.log(message) });
+    const res = await ctx.ojLogin.loginWithPassword(oj, account.username, account.password, { log: (message) => ctx.log(message) });
     if (res && res.cookie) {
-      await config.saveAccount(ctx.ext, oj, { id: account.id, username: account.username, cookie: res.cookie });
+      await ctx.saveAccount(oj, { id: account.id, username: account.username, cookie: res.cookie });
       if (ctx.settingsPanel.exists) ctx.settingsPanel.sendState().catch(() => {});
       return res.cookie;
     }
@@ -31,8 +30,8 @@ async function cookieForOj(ctx, oj) {
 /** 统一登录流程：浏览器登录（通解）/ 账号密码 / 粘贴 Cookie / 浏览器提交兜底；失败后循环重选，不会卡死。 */
 async function ensureLoggedIn(ctx, oj, options = {}) {
   const label = ojCore.ojLabel(oj);
-  const meta = engine.ojLogin.loginMeta(oj);
-  const guide = engine.ojLogin.cookieGuide(oj);
+  const meta = ctx.ojLogin.loginMeta(oj);
+  const guide = ctx.ojLogin.cookieGuide(oj);
   const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
   const waitSec = Math.max(30, Number(config.loginSettings().timeoutSec) || 300);
   let reason = options.reason || `需要登录 ${label} 才能继续自动提交`;
@@ -44,7 +43,7 @@ async function ensureLoggedIn(ctx, oj, options = {}) {
         value: 'browser',
       },
     ];
-    if (engine.ojLogin.supportsPasswordLogin(oj)) {
+    if (ctx.ojLogin.supportsPasswordLogin(oj)) {
       items.push({ label: '$(sign-in) 账号密码登录', description: meta.hint, value: 'password' });
     }
     items.push({
@@ -71,7 +70,7 @@ async function ensureLoggedIn(ctx, oj, options = {}) {
     else if (pick.value === 'password') ok = await ctx.loginWithPasswordInteractive(oj, '', { silent: true });
     else if (pick.value === 'paste') ok = await ctx.pasteCookieInteractive(oj, { silent: true });
     if (ok) {
-      const cookie = await config.getEffectiveCookie(ctx.ext, oj);
+      const cookie = await ctx.getEffectiveCookie(oj);
       if (cookie) return { cookie };
     }
     reason = `${label} 还没有可用的登录状态，请换一种方式重试（按 Esc 取消后可改用浏览器提交）`;
@@ -84,8 +83,8 @@ async function ensureLoggedIn(ctx, oj, options = {}) {
 
 /** 展示某平台需要的 Cookie 名称与手动获取步骤（弹窗 + 输出日志）。 */
 async function showCookieGuide(ctx, oj) {
-  const guide = engine.ojLogin.cookieGuide(oj);
-  const detail = engine.ojLogin.formatCookieGuide(oj);
+  const guide = ctx.ojLogin.cookieGuide(oj);
+  const detail = ctx.ojLogin.formatCookieGuide(oj);
   ctx.log(`【${guide.label} Cookie 说明】\n${detail}`);
   const pick = await vscode.window.showInformationMessage(
     `${guide.label} 需要的 Cookie 与获取方法`,
@@ -104,7 +103,7 @@ async function browserLoginCommand(ctx, preselectedOj) {
   if (!oj) {
     const pick = await vscode.window.showQuickPick(
       ojCore.OJ_ORDER.map((id) => {
-        const g = engine.ojLogin.cookieGuide(id);
+        const g = ctx.ojLogin.cookieGuide(id);
         return {
           label: ojCore.ojLabel(id),
           description: `必需 Cookie：${g.required.length ? g.required.join('、') : '完整 Cookie'}（浏览器登录自动获取）`,
@@ -122,17 +121,17 @@ async function browserLoginCommand(ctx, preselectedOj) {
 /** 账号密码登录 OJ（成功后保存账号与 Cookie 到本机安全存储，并设为当前账号）。 */
 async function loginWithPasswordInteractive(ctx, oj, presetUsername = '', options = {}) {
   const label = ojCore.ojLabel(oj);
-  const meta = engine.ojLogin.loginMeta(oj);
+  const meta = ctx.ojLogin.loginMeta(oj);
   const silent = !!options.silent;
-  if (!engine.ojLogin.supportsPasswordLogin(oj)) {
+  if (!ctx.ojLogin.supportsPasswordLogin(oj)) {
     if (silent) return false;
     const pick = await vscode.window.showInformationMessage(`${label} 不支持账号密码接口登录：${meta.hint}`, '浏览器登录', '粘贴 Cookie');
     if (pick === '浏览器登录') return ctx.browserLoginInteractive(oj);
     if (pick === '粘贴 Cookie') return ctx.pasteCookieInteractive(oj);
     return false;
   }
-  const accounts = await config.getAccountsFor(ctx.ext, oj);
-  const active = await config.getActiveAccount(ctx.ext, oj);
+  const accounts = await ctx.getAccountsFor(oj);
+  const active = await ctx.getActiveAccount(oj);
   const username = presetUsername
     ? presetUsername
     : await vscode.window.showInputBox({
@@ -160,7 +159,7 @@ async function loginWithPasswordInteractive(ctx, oj, presetUsername = '', option
   let res;
   try {
     res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在登录 ${label}…`, cancellable: false }, () =>
-      engine.ojLogin.loginWithPassword(oj, trimmedUser, finalPassword, { log: (message) => ctx.log(message) }),
+      ctx.ojLogin.loginWithPassword(oj, trimmedUser, finalPassword, { log: (message) => ctx.log(message) }),
     );
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
@@ -173,7 +172,7 @@ async function loginWithPasswordInteractive(ctx, oj, presetUsername = '', option
     return false;
   }
   const keepPassword = config.accountSettings().rememberPassword;
-  await config.saveAccount(ctx.ext, oj, { username: trimmedUser, password: keepPassword ? finalPassword : '', cookie: res.cookie });
+  await ctx.saveAccount(oj, { username: trimmedUser, password: keepPassword ? finalPassword : '', cookie: res.cookie });
   await rememberSubmitUsername(oj, trimmedUser, ctx.log.bind(ctx));
   ctx.log(`已保存 ${label} 账号：${res.username}`);
   vscode.window.showInformationMessage(`已登录 ${label} 并保存账号「${res.username}」（${keepPassword ? 'Cookie 与密码' : '仅 Cookie'}保存在 VS Code 安全存储），已设为当前账号。`);
@@ -186,10 +185,10 @@ async function loginWithPasswordInteractive(ctx, oj, presetUsername = '', option
 async function pasteCookieInteractive(ctx, oj, options = {}) {
   const label = ojCore.ojLabel(oj);
   const silent = !!options.silent;
-  const guide = engine.ojLogin.cookieGuide(oj);
+  const guide = ctx.ojLogin.cookieGuide(oj);
   const requiredText = guide.required.length ? guide.required.join('、') : '完整 Cookie';
-  const accounts = await config.getAccountsFor(ctx.ext, oj);
-  const active = await config.getActiveAccount(ctx.ext, oj);
+  const accounts = await ctx.getAccountsFor(oj);
+  const active = await ctx.getActiveAccount(oj);
   const value = await vscode.window.showInputBox({
     title: `粘贴 ${label} 登录 Cookie（必需：${requiredText}）`,
     prompt: `打开 ${guide.domain || label} 后按 F12 → Network → 任意请求 → Request Headers → 复制 Cookie 整行（需含 ${requiredText}）；推荐直接用「浏览器登录」自动获取。留空并回车可清除当前账号 Cookie。`,
@@ -201,10 +200,10 @@ async function pasteCookieInteractive(ctx, oj, options = {}) {
   const cookie = String(value || '').trim();
   if (!cookie) {
     if (active) {
-      await config.saveAccount(ctx.ext, oj, { id: active.id, username: active.username, cookie: '' });
+      await ctx.saveAccount(oj, { id: active.id, username: active.username, cookie: '' });
       vscode.window.showInformationMessage(`已清除 ${label} 账号「${active.username || active.id}」的 Cookie。`);
     } else {
-      await config.setSubmitCookie(ctx.ext, oj, '');
+      await ctx.setSubmitCookie(oj, '');
       vscode.window.showInformationMessage(`已清除 ${label} Cookie。`);
     }
     ctx.pushState();
@@ -215,12 +214,12 @@ async function pasteCookieInteractive(ctx, oj, options = {}) {
   let verified = null;
   try {
     verified = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在校验 ${label} Cookie…`, cancellable: false }, () =>
-      engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
+      ctx.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
     );
   } catch (_) {
     verified = null;
   }
-  const missing = verified && Array.isArray(verified.missing) ? verified.missing : engine.ojLogin.missingCookies(oj, cookie);
+  const missing = verified && Array.isArray(verified.missing) ? verified.missing : ctx.ojLogin.missingCookies(oj, cookie);
   const verifyNote = !verified
     ? '未校验'
     : verified.ok === true
@@ -260,7 +259,7 @@ async function pasteCookieInteractive(ctx, oj, options = {}) {
   }
   const remarkText = String(remark || '').trim();
   const username = remarkText || (verified && verified.username) || (active && active.username) || '默认账号';
-  const account = await config.saveAccount(ctx.ext, oj, { id: active && !remarkText ? active.id : undefined, username, cookie });
+  const account = await ctx.saveAccount(oj, { id: active && !remarkText ? active.id : undefined, username, cookie });
   await rememberSubmitUsername(oj, verified?.username, ctx.log.bind(ctx));
   const note =
     verified && verified.ok === true

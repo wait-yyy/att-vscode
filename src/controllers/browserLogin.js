@@ -6,14 +6,13 @@ const fs = require('node:fs');
 const config = require('../config');
 const { byId } = require('../platforms/catalog');
 const { rememberSubmitUsername } = require('./submitSettings');
-const engine = require('../engine');
 const ojCore = require('../core/oj');
 
 /** 浏览器登录（通解）：打开本机 Edge/Chrome 独立窗口，用户手动登录后自动抓取并保存完整 Cookie。 */
 async function browserLoginInteractive(ctx, oj, options = {}) {
   const label = ojCore.ojLabel(oj);
-  const meta = engine.ojLogin.loginMeta(oj);
-  const browserLogin = engine.browserLogin;
+  const meta = ctx.ojLogin.loginMeta(oj);
+  const browserLogin = ctx.browserLogin;
   const settings = config.loginSettings();
   const silent = !!options.silent;
   const executablePath = browserLogin.findBrowserExecutable({ browserPath: settings.browserPath });
@@ -32,7 +31,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
     } catch (_) {}
     ctx._loginBrowser = null;
   }
-  let profileDir = path.join(ctx.ext.globalStorageUri.fsPath, 'browser-login-profile');
+  let profileDir = path.join(ctx.globalStoragePath, 'browser-login-profile');
   let preserveExisting = false;
   if (settings.useDefaultProfile) {
     const defaultDir = browserLogin.defaultProfileDirFor(executablePath);
@@ -104,7 +103,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
             // 牛客登录页常自动跳回首页（URL 不含 /login），此时可能仍是访客态：
             // 禁用「离开登录页即推断成功」，必须经服务端登录态校验。
             urlCheck: byId(oj)?.manualBrowserCheck ? null : (active) => ctx.browserLoginUrlLooksDone(active, meta),
-            verify: (cookie) => engine.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
+            verify: (cookie) => ctx.ojLogin.verifyLogin(oj, cookie, { timeoutMs: 12000 }),
             onTick: (tick) => {
               if (token.isCancellationRequested) return;
               const elapsed = Math.max(0, Math.round((tick && tick.elapsedMs ? tick.elapsedMs : 0) / 1000));
@@ -148,7 +147,7 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
   }
   // 牛客最终强校验：登录页跳回首页时可能仍是访客态，绝不能保存访客 Cookie
   if (byId(oj)?.manualBrowserCheck) {
-    const finalCheck = await engine.ojLogin.verifyLogin(oj, result.cookie, { timeoutMs: 12000 });
+    const finalCheck = await ctx.ojLogin.verifyLogin(oj, result.cookie, { timeoutMs: 12000 });
     if (finalCheck.ok !== true) {
       ctx.log(`牛客登录保存前校验未通过，拒绝保存访客 Cookie：${finalCheck.message || '未登录'}`);
       if (silent) return false;
@@ -164,13 +163,13 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
     result.verify = finalCheck;
   }
   const verify = result.verify || {};
-  const active = await config.getActiveAccount(ctx.ext, oj);
+  const active = await ctx.getActiveAccount(oj);
   const username = String((active && active.username) || verify.username || '浏览器登录').trim();
   if (ctx._disposed) return false;
-  const account = await config.saveAccount(ctx.ext, oj, { id: active ? active.id : undefined, username, cookie: result.cookie });
+  const account = await ctx.saveAccount(oj, { id: active ? active.id : undefined, username, cookie: result.cookie });
   await rememberSubmitUsername(oj, verify.username, ctx.log.bind(ctx));
-  const coverage = engine.ojLogin.describeCookieCoverage(oj, result.cookie);
-  const guide = engine.ojLogin.cookieGuide(oj);
+  const coverage = ctx.ojLogin.describeCookieCoverage(oj, result.cookie);
+  const guide = ctx.ojLogin.cookieGuide(oj);
   const keyNote = guide.required.length
     ? coverage.missing.length
       ? `；但缺少关键 Cookie：${coverage.missing.join('、')}（可能导致提交失败，可重新浏览器登录）`

@@ -7,7 +7,6 @@ const config = require('../config');
 const statement = require('../core/statement');
 const workspaceCore = require('../core/workspace');
 const { sourceGroupOf } = require('../core/problem-record');
-const { removeProblem } = require('../application/problem-edits');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
 function prepareProblem(ctx, id, index) {
@@ -95,7 +94,7 @@ async function deleteProblem(ctx, arg) {
   const pick = await vscode.window.showWarningMessage(`从「我的题目」中移除「${problem.title}」？`, { modal: true, detail: '只移除题目记录（problems.json）；.att/work 下的代码目录会保留。' }, '移除');
   if (pick !== '移除' || ctx._disposed) return;
   try {
-    removeProblem(ctx.store, problem);
+    ctx.removeProblem(problem);
   } catch (error) {
     vscode.window.showWarningMessage(error.message);
     return;

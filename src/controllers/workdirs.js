@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
 const workspaceCore = require('../core/workspace');
-const { checkedLibraryPath } = require('../core/store');
+const { checkedLibraryPath } = require('../infrastructure/storage/files');
 
 /** 把路径移动到新位置：优先用 WorkspaceEdit（VS Code 会同步更新已打开的编辑器标签），失败回退到 fs.renameSync。 */
 async function movePathOnDisk(ctx, oldPath, newPath) {

@@ -11,7 +11,10 @@ let ctx = null;
 
 class AttCodeLensProvider {
   constructor(context) {
-    this.ctx = context;
+    this.ctx = {
+      resolveTarget: uri => context.resolveTarget(uri),
+      canCphSubmit: () => context.canCphSubmit(),
+    };
     this.onDidChangeCodeLenses = context.lensesChanged.event;
   }
 

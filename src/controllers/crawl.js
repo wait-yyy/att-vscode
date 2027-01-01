@@ -4,10 +4,7 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
-const engine = require('../engine');
 const catalog = require('../platforms/catalog');
-const { saveCrawl, mergeStatement } = require('../application/crawl');
-const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
 const { samePath } = require('../core/library');
 
@@ -28,7 +25,7 @@ async function crawlTranslateOptions(ctx) {
   if (!config.crawlSettings().translate) return null;
   if (config.crawlSettings().useAI) {
     try {
-      const cfg = await config.getLLMConfig(ctx.ext);
+      const cfg = await ctx.getLLMConfig();
       if (cfg.apiKey || cfg.provider === 'custom') return { llmConfig: cfg, label: `AI（${cfg.model || cfg.provider}）` };
     } catch (error) {
       ctx.log('读取 AI 配置失败，改用免费翻译：' + error.message);
@@ -50,12 +47,12 @@ async function crawl(ctx, rawText) {
   try {
     localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
       const cookie = cookieOj ? await ctx.cookieForOj(cookieOj) : '';
-      const raw = await catalog.crawl(engine, plan, { cookie });
+      const raw = await ctx.fetchPlan(plan, { cookie });
       let result = raw;
       if (translateOptions) {
         progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
         try {
-          result = await engine.translator.translateCrawledResultToChinese(
+          result = await ctx.translator.translateCrawledResultToChinese(
             raw,
             (done, total, item) => {
               progress.report({ message: `中文题面 ${done}/${total}：${(item && item.title) || ''}` });
@@ -84,7 +81,7 @@ async function crawl(ctx, rawText) {
   if (ctx._disposed) return;
   const openAfterCrawl = config.crawlSettings().openAfterCrawl;
   try {
-    const { added, listInfo, batch } = saveCrawl(ctx.store, plan, localized, item => ctx.normalizeCrawled(item));
+    const { added, listInfo, batch } = ctx.saveCrawl(plan, localized);
     if (batch) {
       const createFolders = listInfo && config.crawlSettings().createListFolder;
       let folderCount = 0;
@@ -175,16 +172,10 @@ async function importProblems(ctx) {
   for (const uri of uris) {
     try {
       const parsed = JSON.parse((await fs.promises.readFile(uri.fsPath, 'utf8')).replace(/^\uFEFF/, ''));
-      const records = [];
-      const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.problems) ? parsed.problems : [parsed];
-      for (const raw of list) {
-        if (!raw || typeof raw !== 'object' || !(raw.title || raw.name)) {
-          errors.push(`${path.basename(uri.fsPath)}：有一项缺少 title`);
-          continue;
-        }
-        records.push(companionCore.problemFromImport(raw));
-      }
-      added += ctx.store.upsertProblems(records, { matchById: false }).length;
+      if (ctx._disposed) return;
+      const result = ctx.importRecords(parsed);
+      added += result.added;
+      for (let i = 0; i < result.skipped; i++) errors.push(path.basename(uri.fsPath) + "：有一项缺少 title");
     } catch (error) {
       errors.push(`${path.basename(uri.fsPath)}：${error.message}`);
     }
@@ -227,12 +218,12 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
   const ref = ojCore.parseProblemUrl(url);
   if (!ref) throw new Error('无法识别原题链接（支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）：' + url);
   const cookie = await ctx.cookieForOj(ref.oj);
-  const crawled = await catalog.crawl(engine, catalog.byId(ref.oj).single(ref), { cookie });
+  const crawled = await ctx.fetchPlan(catalog.byId(ref.oj).single(ref), { cookie });
   let localized = crawled;
   const translateOptions = await ctx.crawlTranslateOptions();
   if (translateOptions) {
     try {
-      localized = await engine.translator.translateCrawledProblemToChinese(crawled, translateOptions);
+      localized = await ctx.translator.translateCrawledProblemToChinese(crawled, translateOptions);
       ctx.log(`题面自动翻译（${translateOptions.label}）完成：${localized.title}`);
     } catch (error) {
       ctx.log('题面自动翻译失败（保留原文）：' + error.message);
@@ -241,7 +232,7 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
 
   // 网络请求期间其他窗口可能已改名、翻译、更新样例或移除题目。
   if (!active()) return false;
-  const saved = mergeStatement(ctx.store, problem, localized);
+  const saved = ctx.mergeStatement(problem, localized);
   if (!saved) return false;
   const workDir = ctx.store.findWorkDir(saved.id) || ctx.store.workDirFor(saved);
   ctx.refreshWorkdirCaches(workDir, saved);

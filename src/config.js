@@ -379,6 +379,11 @@ async function setSubmitCookie(extContext, oj, cookie) {
  * 读取 AI 配置：API Key 优先取 SecretStorage（命令设置），其次设置项 att.ai.apiKey / 环境变量。
  * @param {vscode.ExtensionContext} extContext
  */
+async function setApiKey(extContext, key) {
+  if (key) await extContext.secrets.store(SECRET_KEY, key);
+  else await extContext.secrets.delete(SECRET_KEY);
+}
+
 async function getLLMConfig(extContext) {
   const llm = require('./engine/services/llm');
   const c = cfg();
@@ -434,4 +439,5 @@ module.exports = {
   getSubmitCookie,
   setSubmitCookie,
   getLLMConfig,
+  setApiKey,
 };

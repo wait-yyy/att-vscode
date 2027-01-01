@@ -842,9 +842,73 @@ test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 �
   assert.equal(poll.mock.calls[0].arguments[0].id, '123');
   assert.ok(sidebar.posted.some(msg => msg.state?.submission?.verdict === 'AC'));
   assert.equal(new Store({ root }).isSolved(problem.id), true);
+  const ai = t.mock.method(ctx, 'runAi', async () => {});
+  const changeFile = async result => {
+    ctx.currentTarget = null;
+    ctx.ensureTargetFor(uri);
+    return result;
+  };
+  const hintPicker = t.mock.method(vscode.window, 'showQuickPick', () => changeFile({ level: 1 }));
+  t.mock.method(vscode.window, 'showInputBox', () => changeFile('旧问题'));
+  for (const name of ['hint', 'debug', 'ask']) await registered.get('att.ai.' + name)();
+  assert.equal(ai.mock.callCount(), 0);
+  hintPicker.mock.mockImplementation(async () => ({ level: 2 }));
+  await registered.get('att.ai.hint')();
+  assert.deepEqual(ai.mock.calls[0].arguments, ['hint', { level: 2 }]);
+  const config = require('../src/config');
+  t.mock.method(config, 'getLLMConfig', async () => ({ provider: 'custom', model: 'fixture' }));
+  const testModel = t.mock.method(engine.llm, 'llmTest', async () => ({ latency: 1, text: 'OK' }));
+  await registered.get('att.ai.test')();
+  assert.equal(testModel.mock.callCount(), 1);
   ctx.dispose();
   assert.equal(sidebar.events.size, 0);
   assert.equal(ctx.tasks.running.size, 0);
+});
+
+test('控制器获得各自的窗口接口，不能越过写入入口，窗口之间互不共享', t => {
+  const ports = require('../src/controller-ports');
+  const a = makeContext(t);
+  const b = makeContext(t);
+  for (const [name, factory] of Object.entries(ports)) {
+    const port = factory(a);
+    assert.ok(Object.isFrozen(port), name);
+    assert.equal(port, factory(a), name);
+    assert.notEqual(port, factory(b), name);
+    assert.equal(port.ext, undefined, name);
+    assert.equal(port.dispose, undefined, name);
+    assert.equal(port.store?.repository, undefined, name);
+    assert.equal(port.tasks?.dispose, undefined, name);
+    assert.equal(port.panel?.dispose, undefined, name);
+    const source = name === 'commands' ? '../src/commands.js' : '../src/controllers/' + name + '.js';
+    for (const [,key] of fs.readFileSync(path.join(__dirname, source), 'utf8').matchAll(/\bctx\.(\w+)/g)) {
+      assert.ok(Object.hasOwn(port, key), name + '.' + key);
+    }
+  }
+  for (const factory of [ports.ai, ports.submit, ports.judgeActions, ports.messages, ports.companion, ports.testCases]) {
+    assert.equal(factory(a).store, undefined);
+  }
+  assert.throws(() => { ports.submit(a).currentTarget = null; }, TypeError);
+  const judge = ports.judgeActions(a);
+  judge._runBusy = true;
+  assert.equal(ports.submit(a)._runBusy, true);
+  assert.ok(!ports.submit(b)._runBusy);
+  assert.equal(ports.crawl(a).store.upsertProblems, undefined);
+  const read = t.mock.method(a, 'readSource', () => 'mock');
+  assert.equal(judge.readSource('fixture'), 'mock');
+  assert.equal(read.mock.callCount(), 1);
+});
+
+test('诊断异步打开文档期间释放窗口，不再落成绩或刷新界面', async t => {
+  const ctx = makeContext(t);
+  t.mock.method(require('../src/core/judge'), 'runTests', async () =>
+    ({ verdict: 'CE', total: 1, passed: 0, cases: [], compileError: 'fixture' }));
+  ctx.applyDiagnostics = async () => {
+    ctx._disposed = true;
+    ctx.tasks.dispose();
+    ctx.testsView.update = () => assert.fail('释放后不应推送');
+  };
+  await ctx.runTests();
+  assert.equal(new Store({ root: ctx.storageRoot }).loadProgress().runs.length, 0);
 });
 
 test('本地评测与已发提交结束时不能把已换来源的题目标为已解决', async t => {

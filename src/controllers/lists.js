@@ -4,7 +4,6 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs');
 const config = require('../config');
-const { changeCollection, changeCategory } = require('../application/problem-edits');
 const problemOrigin = require('../core/problem-origin');
 const { GROUP_OPTIONS, SORT_OPTIONS } = require('../core/problem-list');
 
@@ -75,7 +74,7 @@ async function setProblemCategory(ctx, arg) {
   }
   if (ctx._disposed) return;
   try {
-    changeCategory(ctx.store, problem, category);
+    ctx.changeCategory(problem, category);
   } catch (error) {
     vscode.window.showWarningMessage(error.message);
     return;
@@ -134,7 +133,7 @@ async function saveProblemToList(ctx, arg) {
   if (ctx._disposed) return;
   let list;
   try {
-    list = changeCollection(ctx.store, problem, { action: pick.action, listKey: pick.listKey, name: newName });
+    list = ctx.changeCollection(problem, { action: pick.action, listKey: pick.listKey, name: newName });
   } catch (error) {
     vscode.window.showErrorMessage(error.message);
     return;

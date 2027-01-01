@@ -2,11 +2,9 @@
 
 const vscode = require('vscode');
 const config = require('../config');
-const companionCore = require('../core/companion');
 const ojCore = require('../core/oj');
 const judge = require('../core/judge');
 const { DEFAULT_PORT } = require('../companion-server');
-const { checkSubmitTarget } = require('./targets');
 
 function receiverBlockReason(ctx) {
   const { port } = config.companionSettings();
@@ -100,20 +98,7 @@ async function toggleCompanion(ctx, enable = !ctx.companion.running && !ctx.comp
  * Companion POST 处理入口：同步保存并返回结果，打开文件与补全题面放到下一拍异步执行。
  */
 function receiveCompanion(ctx, data) {
-  const payload = data && typeof data === 'object' ? data : {};
-  const url = String(payload.url || '').trim();
-  const { problem: saved, created } = ctx.store.transaction(() => {
-    const existing = url ? ctx.store.findBySourceUrl(url) : null;
-    const problem = companionCore.companionToProblem(payload, existing);
-    // 无链接的载荷使用推导出的编号，不能据此覆盖已有的导入题或手动题。
-    if (!url) {
-      const previous = ctx.store.problems().find((item) =>
-        !item.source_url && item.source === 'companion' && item.title === problem.title &&
-        item.companionGroup === problem.companionGroup);
-      if (previous) return ctx.store.upsertProblem(companionCore.companionToProblem(payload, previous));
-    }
-    return ctx.store.upsertProblems([problem], { matchById: false })[0];
-  });
+  const { problem: saved, created } = ctx.receiveProblem(data);
   ctx.log(`[Companion] ${created ? '新增' : '更新'}题目：${saved.title}（${saved.tests.length} 组样例）`);
   ctx.tasks.defer(() => {
     if (ctx._disposed) return;
@@ -182,7 +167,7 @@ async function cphSubmit(ctx) {
     vscode.window.showWarningMessage('当前文件为空，未准备提交。');
     return;
   }
-  if (!checkSubmitTarget(ctx, t)) return;
+  if (!ctx.checkSubmitTarget(t)) return;
   const payload = { empty: false, problemName: ref.contestId + ref.index, languageId, sourceCode, url: ref.url };
   if (!ctx.companion.setPendingSubmit(payload)) {
     vscode.window.showWarningMessage('上一份代码仍在等待浏览器取走，请稍后重试，或在「Companion 接收器状态」取消等待。');

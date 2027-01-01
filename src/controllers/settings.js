@@ -15,12 +15,12 @@ async function buildSettingsState(ctx) {
     const fallback = SETTING_DEFAULTS[key] !== undefined ? SETTING_DEFAULTS[key] : '';
     values[key] = c.get(key, fallback);
   }
-  const accounts = await config.getAccounts(ctx.ext);
+  const accounts = await ctx.getAccounts();
   const accountList = [];
   for (const id of ojCore.OJ_ORDER) {
     const list = accounts[id] || [];
     if (!list.length) continue;
-    const active = await config.getActiveAccount(ctx.ext, id);
+    const active = await ctx.getActiveAccount(id);
     for (const item of list) {
       accountList.push({
         oj: id,
@@ -34,7 +34,7 @@ async function buildSettingsState(ctx) {
   }
   let aiModel = '';
   try {
-    aiModel = (await config.getLLMConfig(ctx.ext)).model || '';
+    aiModel = (await ctx.getLLMConfig()).model || '';
   } catch {
     aiModel = '';
   }

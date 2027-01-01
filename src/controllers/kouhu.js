@@ -3,7 +3,6 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const config = require('../config');
-const engine = require('../engine');
 const statement = require('../core/statement');
 const judge = require('../core/judge');
 
@@ -50,8 +49,8 @@ async function generateKouhu(ctx, { narration, languageChoice, onProgress } = {}
   const allowed = ['cpp', 'c', 'python', 'java'];
   let language = languageChoice && languageChoice !== 'auto' ? String(languageChoice) : config.kouhuSettings().language;
   if (!language || language === 'auto' || !allowed.includes(language)) language = allowed.includes(t.language) ? t.language : 'cpp';
-  const kouhu = engine.kouhu.createKouhuService({
-    llmChat: engine.llm.llmChat,
+  const kouhu = ctx.kouhu.createKouhuService({
+    llmChat: ctx.llm.llmChat,
     skillPath: path.join(ctx.resourceRoot, 'kouhu', 'SKILL.md'),
   });
   const problem = { ...t.problem, id: t.problem.id > 0 ? t.problem.id : 1 };

@@ -1,10 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
-const config = require('../config');
-const engine = require('../engine');
 const statement = require('../core/statement');
-const { mergeTranslation } = require('../application/translation');
 const aiCore = require('../core/ai');
 
 const AI_TITLES = {
@@ -26,7 +23,7 @@ function pushAi(ctx, state) {
 }
 
 async function ensureAiReady(ctx) {
-  const cfg = await config.getLLMConfig(ctx.ext);
+  const cfg = await ctx.getLLMConfig();
   if (cfg.apiKey || cfg.provider === 'custom') return cfg;
   const pick = await vscode.window.showWarningMessage('尚未配置 AI API Key。', '设置 API Key', '打开设置面板');
   if (pick === '设置 API Key') await vscode.commands.executeCommand('att.ai.setApiKey');
@@ -76,18 +73,18 @@ async function executeAi(ctx, t, action, payload) {
     const codeOut = null;
     if (action === 'hint') {
       const level = Math.min(3, Math.max(1, Number(payload.level) || 1));
-      markdown = await aiCore.chat(engine.llm, cfg, aiCore.hintMessages(problem, code, level));
+      markdown = await aiCore.chat(ctx.llm, cfg, aiCore.hintMessages(problem, code, level));
     } else if (action === 'debug') {
-      markdown = await aiCore.chat(engine.llm, cfg, aiCore.debugMessages(problem, code, payload.symptom || ''));
+      markdown = await aiCore.chat(ctx.llm, cfg, aiCore.debugMessages(problem, code, payload.symptom || ''));
     } else if (action === 'ask') {
-      markdown = await aiCore.chat(engine.llm, cfg, aiCore.askMessages(problem, code, payload.question));
+      markdown = await aiCore.chat(ctx.llm, cfg, aiCore.askMessages(problem, code, payload.question));
     } else if (action === 'editorial') {
-      markdown = await aiCore.chat(engine.llm, cfg, aiCore.editorialMessages(problem));
+      markdown = await aiCore.chat(ctx.llm, cfg, aiCore.editorialMessages(problem));
     } else if (action === 'translate') {
       markdown = await ctx.translateCurrent(cfg);
     } else if (action === 'generateTests') {
-      const text = await aiCore.chat(engine.llm, cfg, aiCore.generateTestsMessages(problem));
-      const cases = engine.testCases.extractTestCaseArray(text);
+      const text = await aiCore.chat(ctx.llm, cfg, aiCore.generateTestsMessages(problem));
+      const cases = ctx.testCases.extractTestCaseArray(text);
       if (!cases.length) throw new Error('模型没有返回可解析的测试用例 JSON，请重试或更换模型');
       if (ctx.aiState !== request || !active() || ctx.currentTarget?.key !== t.key) return;
       const base = ctx.currentTarget.tests.length;
@@ -115,14 +112,14 @@ async function translateCurrent(ctx, cfg) {
   const t = ctx.currentTarget;
   let result;
   if (cfg.apiKey || cfg.provider === 'custom') {
-    result = await engine.translator.translateProblemWithLLM(cfg, t.problem, 'zh-CN');
+    result = await ctx.translator.translateProblemWithLLM(cfg, t.problem, 'zh-CN');
   } else {
-    result = await engine.translator.translateProblemFree(t.problem, 'zh-CN');
+    result = await ctx.translator.translateProblemFree(t.problem, 'zh-CN');
   }
   if (!active() || ctx.currentTarget?.key !== t.key) return '';
   const translation = (result && result.translation) || {};
   const persisted = t.kind === 'work' && t.problem.id > 0;
-  const merged = mergeTranslation(persisted ? ctx.store : null, t.problem, translation);
+  const merged = ctx.mergeTranslation(t.problem, translation, persisted);
   if (!merged) return '题目已移除或来源已变化，未保存旧译文。';
   if (persisted) {
     ctx.refreshWorkdirCaches(t.workDir, merged);

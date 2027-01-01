@@ -31,6 +31,9 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
       if (file.startsWith('src/infrastructure/') && !dep.external) {
         assert.match(dep.path, /^src\/infrastructure\//, file);
       }
+      if (file.startsWith('src/controllers/') || file === 'src/commands.js') {
+        assert.doesNotMatch(dep.path, /^src\/(?:context\.js|engine\/|core\/store\.js|infrastructure\/network\/)/, file);
+      }
       if (/^src\/(?:panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
         assert.doesNotMatch(dep.path, /^(?:node:fs|src\/(?:core\/store|engine\/|infrastructure\/|context\.js))/, file);
       }
@@ -39,6 +42,13 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
   }
   for (const file of Object.keys(metafile.inputs)) visit(file, []);
   assert.equal(seen.size, entryPoints.length);
+
+  const context = fs.readFileSync(path.join(root, 'src/context.js'), 'utf8');
+  for (const [,name] of context.matchAll(/const (\w+) = require\('\.\/controllers\//g)) {
+    const calls = [...context.matchAll(new RegExp('\\b' + name + '\\.\\w+\\(([^,;]+)', 'g'))];
+    assert.ok(calls.length, name);
+    for (const [,args] of calls) assert.ok(args.startsWith('ports.' + name + '(this)'), name + ' ' + args);
+  }
 
   // 从纯入口递归检查，防止通过重导出间接加载仓储、宿主或网络。
   const pure = new Set();

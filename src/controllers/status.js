@@ -50,7 +50,7 @@ function updateStatusBar(ctx) {
 
 async function refreshAiStatus(ctx) {
   const request = ctx._statusRequest = Symbol();
-  const cfg = await config.getLLMConfig(ctx.ext);
+  const cfg = await ctx.getLLMConfig();
   if (ctx._disposed || request !== ctx._statusRequest) return;
   ctx.aiConfigured = !!(cfg.apiKey || cfg.provider === 'custom');
   if (!config.statusBarVisible()) {

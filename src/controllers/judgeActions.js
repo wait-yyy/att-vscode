@@ -3,7 +3,6 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const config = require('../config');
-const { recordResult } = require('../application/results');
 const judge = require('../core/judge');
 const diagnosticsCore = require('../core/diagnostics');
 
@@ -88,7 +87,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   if (singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
     try {
-      recordResult(ctx.store, t, result);
+      ctx.recordResult(t, result);
     } catch (error) {
       ctx.log('记录运行结果失败：' + error.message);
     }

@@ -32,7 +32,7 @@ async function handleWebviewMessage(ctx, message) {
       const zoom = Number(message.zoom);
       if (Number.isFinite(zoom)) {
         ctx.statementZoom = Math.round(Math.min(2.2, Math.max(0.7, zoom)) * 100) / 100;
-        await ctx.ext.globalState.update('att.statementZoom', ctx.statementZoom);
+        await ctx.saveZoom(ctx.statementZoom);
       }
       break;
     }
