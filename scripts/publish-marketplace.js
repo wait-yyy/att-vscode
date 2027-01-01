@@ -19,15 +19,26 @@ const stable = /^\d+\.\d+\.\d+$/;
 
 class SyncError extends Error {}
 
-async function request(operation, url, options = {}, binary = false) {
-  try {
-    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new SyncError(`${operation} 失败（HTTP ${response.status}）`);
-    return binary ? Buffer.from(await response.arrayBuffer()) : await response.json();
-  } catch (error) {
-    if (error instanceof SyncError) throw error;
-    throw new SyncError(`${operation} 失败，请检查网络和服务状态`);
+// 只重试公开的查询和下载。上传结果不明确时，交给市场状态检查和人工复核。
+async function request(operation, url, options = {}, binary = false, fetcher = fetch, pause = sleep) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetcher(url, { ...options, signal: AbortSignal.timeout(30000) });
+      if (response.ok) return binary ? Buffer.from(await response.arrayBuffer()) : await response.json();
+      if (attempt === 2 || (response.status < 500 && response.status !== 429)) {
+        throw new SyncError(`${operation} 失败（HTTP ${response.status}）`);
+      }
+    } catch (error) {
+      if (error instanceof SyncError) throw error;
+      if (attempt === 2) throw new SyncError(`${operation} 失败，请检查网络和服务状态`);
+    }
+    await pause(2000 * (attempt + 1));
   }
+}
+
+function failureMessage(error, actions) {
+  const reason = error instanceof SyncError ? error.message : '同步失败，请核查发布包和服务状态';
+  return (actions ? '::error title=Marketplace::' : '[publish] ') + reason;
 }
 
 function releaseInfo(release, tag) {
@@ -137,9 +148,9 @@ if (require.main === module) {
   const ref = process.env.GITHUB_REF || '';
   const tag = ref.startsWith('refs/tags/') ? ref.slice('refs/tags/'.length) : undefined;
   sync({ tag, dryRun: process.argv.includes('--dry-run') }).catch((error) => {
-    console.error('[publish]', error instanceof SyncError ? error.message : '同步失败，请核查发布包和服务状态');
+    console.error(failureMessage(error, process.env.GITHUB_ACTIONS === 'true'));
     process.exitCode = 1;
   });
 }
 
-module.exports = { releaseInfo, sync, marketVersion };
+module.exports = { releaseInfo, sync, marketVersion, request, failureMessage };

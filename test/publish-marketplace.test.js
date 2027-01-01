@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { buffer } = require('node:stream/consumers');
 const { ZipFile } = require('yazl');
-const { releaseInfo, sync, marketVersion } = require('../scripts/publish-marketplace');
+const { releaseInfo, sync, marketVersion, request, failureMessage } = require('../scripts/publish-marketplace');
 
 const version = '2.0.0';
 const tag = 'v' + version;
@@ -98,4 +98,29 @@ test('市场未公开时限时失败，不重复提交', async () => {
   let count = 0;
   await assert.rejects(sync({ ...options, publish: () => count++ }), /尚未公开/);
   assert.equal(count, 1);
+});
+
+test('市场查询仅在短暂故障后重试，失败注释不包含原始响应或凭据', async () => {
+  let count = 0;
+  const query = (fetcher) => request('查询 Marketplace', 'https://example.invalid', {}, false, fetcher, async () => {});
+  const result = await query(async () => ++count === 1 ? { status: 503 } : { ok: true, json: () => 'ok' });
+  assert.equal(count, 2);
+  assert.equal(result, 'ok');
+  const fake = 'fictional-sensitive-detail';
+  count = 0;
+  await assert.rejects(query(async () => {
+    count++;
+    return { status: 403, statusText: fake };
+  }), (error) => {
+    assert.equal(failureMessage(error, true), '::error title=Marketplace::查询 Marketplace 失败（HTTP 403）');
+    return true;
+  });
+  assert.equal(count, 1);
+  count = 0;
+  await assert.rejects(query(async () => {
+    count++;
+    throw new Error(fake);
+  }), /检查网络/);
+  assert.equal(count, 3);
+  assert.ok(!failureMessage(new Error(fake), true).includes(fake));
 });
