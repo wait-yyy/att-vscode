@@ -7,14 +7,14 @@ const statement = require('../core/statement');
 const { sourceGroupOf } = require('../core/problem-record');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
-function prepareProblem(ctx, id, index) {
+function prepareProblem(ctx, id, index, opened) {
   return ctx.prepareWorkdir(id, index, workDir => {
     const existing = ctx.existingSourceLanguage(workDir);
     const language = existing || config.templateLanguage();
     return {
       ...ctx.workdirOptions(), language, templateText: existing ? undefined : ctx.readTemplateText(language),
     };
-  });
+  }, opened);
 }
 
 async function openUntitled(ctx, code, language) {
@@ -23,12 +23,11 @@ async function openUntitled(ctx, code, language) {
 }
 
 async function openProblem(ctx, id) {
-  const scaffold = ctx.prepareProblem(id);
+  const scaffold = ctx.prepareProblem(id, undefined, true);
   if (!scaffold) {
     vscode.window.showWarningMessage(`没有找到题目 #${id}（可能已从「我的题目」移除）`);
     return;
   }
-  ctx.store.recordOpened(id);
   await ctx.showSourceAndPanel(scaffold.sourcePath, { tab: 'statement' });
   ctx.syncActive();
   ctx.refreshTree();
@@ -115,44 +114,19 @@ async function renameProblem(ctx, arg) {
   const newTitle = title.trim();
   if (!newTitle || newTitle === problem.title) return;
 
-  ctx.store.refreshIfChanged();
-  const latest = ctx.store.getProblem(id);
-  if (ctx._disposed || !latest || latest.title !== problem.title || latest.source_url !== problem.source_url) {
-    vscode.window.showWarningMessage('题目已经被移除或改名，请刷新后重试。');
+  if (ctx._disposed) return;
+  let change;
+  try {
+    change = await ctx.renameRecord(problem, newTitle);
+  } catch (error) {
+    if (!ctx._disposed) vscode.window.showErrorMessage('重命名失败：' + error.message);
     return;
   }
-  const oldDir = ctx.store.findWorkDir(id);
-  const newDir = ctx.store.workDirFor({ ...latest, title: newTitle });
-  const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
-  if (needsMove && ctx.disk.exists(newDir)) {
-    vscode.window.showErrorMessage(`无法重命名：目标工作目录已存在（${newDir}）`);
-    return;
-  }
-  ctx.store.updateProblem(id, current => {
-    if (current.source_url !== latest.source_url || current.title !== latest.title ||
-        ctx.store.workDirFor({ ...current, title: newTitle }) !== newDir) {
-      throw new Error('原题或工作目录已变动，请刷新后重试。');
-    }
-    return { title: newTitle, customTitle: true };
-  });
-  if (needsMove && ctx.disk.exists(oldDir)) {
-    try {
-      await ctx.movePathOnDisk(oldDir, newDir);
-      ctx.cleanupEmptyParents(oldDir, newDir);
-    } catch (error) {
-      ctx.store.transaction(() => {
-        const current = ctx.store.getProblem(id);
-        if (current?.title === newTitle && current.source_url === latest.source_url) {
-          ctx.store.updateProblem(id, { title: latest.title, customTitle: latest.customTitle });
-        }
-      });
-      vscode.window.showErrorMessage('重命名失败：' + (error && error.message ? error.message : error));
-      return;
-    }
-  }
-  ctx.store.refreshIfChanged();
-  const updated = ctx.store.getProblem(id);
-  if (updated) ctx.refreshWorkdirCaches(ctx.store.findWorkDir(id) || newDir, updated);
+  const { from: oldDir, to: newDir, updated } = change;
+  const needsMove = oldDir && oldDir !== newDir;
+  if (needsMove) ctx.cleanupEmptyParents(oldDir, newDir);
+  if (oldDir) ctx.refreshWorkdirCaches(newDir, updated);
+  if (ctx._disposed) return;
   ctx.refreshTree();
   ctx.syncActive();
   ctx.pushState();

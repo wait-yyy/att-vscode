@@ -3,15 +3,23 @@
 // 侧边栏「题库」TreeView：按配置的分类方式（来源 / 题单 / 自定义文件夹 / 网址分类 / 自定义分类 / 状态 / 难度 / 标签 / 不分组）展示「我的题目」。
 // 同时实现 TreeDragAndDropController：可把题目拖进自定义文件夹（也支持把文件夹拖到另一个文件夹里调整层级）。
 
-const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const vscode = require('vscode');
+const catalog = require('./platforms/catalog');
 const statement = require('./core/statement');
 const { sourceGroupOf } = require('./core/problem-record');
 const { buildProblemTree, SOURCE_ORDER: GROUP_ORDER } = require('./core/problem-list');
 const { listRegistry, listMemberships, originOf, SITE_ORDER, siteLabelOf } = require('./core/problem-origin');
 
 const DRAG_MIME = 'application/vnd.code.tree.att.problems';
+
+// 拖放可跨窗口，传递短摘要以识别拖动开始后换题、改名或改归属的条目。
+function dragRevision(problem) {
+  return createHash('sha256').update(JSON.stringify([
+    problem.id, problem.source_url, problem.title, problem.folderId,
+  ])).digest('hex').slice(0, 24);
+}
 
 const GROUP_ICONS = {
   ...Object.fromEntries(SITE_ORDER.map(id => [siteLabelOf(id), 'globe'])),
@@ -38,16 +46,10 @@ class ProblemTreeProvider {
     this.dropMimeTypes = [DRAG_MIME];
     // 各 OJ 网站的原版图标（resources/icons/sites/<site>.png|svg）
     this.siteIcons = new Map();
-    const iconDir = ctx && ctx.resourceRoot ? path.join(ctx.resourceRoot, 'icons', 'sites') : '';
-    if (iconDir) {
+    if (ctx?.resourceRoot) {
       for (const site of SITE_ORDER) {
-        for (const ext of ['png', 'svg']) {
-          const file = path.join(iconDir, `${site}.${ext}`);
-          if (fs.existsSync(file)) {
-            this.siteIcons.set(site, vscode.Uri.file(file));
-            break;
-          }
-        }
+        const icon = catalog.byId(site)?.icon || site + '.png';
+        this.siteIcons.set(site, vscode.Uri.file(path.join(ctx.resourceRoot, 'icons', 'sites', icon)));
       }
     }
   }
@@ -225,7 +227,7 @@ class ProblemTreeProvider {
     const payload = [];
     for (const node of source || []) {
       if (!node) continue;
-      if (node.kind === 'problem' && node.problem) payload.push({ type: 'problem', id: node.problem.id });
+      if (node.kind === 'problem' && node.problem) payload.push({ type: 'problem', id: node.problem.id, revision: dragRevision(node.problem) });
       else if (node.kind === 'group' && node.mode === 'folder' && node.folderId) payload.push({ type: 'folder', id: node.folderId });
     }
     if (!payload.length) return;
@@ -248,7 +250,13 @@ class ProblemTreeProvider {
     const isSiteTarget = !!(target && target.kind === 'group' && target.mode === 'origin' && !target.contestKey && target.site);
     if (!isFolderTarget && !isSiteTarget) return;
     const targetFolderId = isFolderTarget ? target.folderId || '' : '';
-    const problemIds = payload.filter((entry) => entry && entry.type === 'problem').map((entry) => Number(entry.id)).filter((n) => n > 0);
+    const problemIds = [];
+    for (const entry of payload) {
+      if (entry?.type !== 'problem') continue;
+      const current = this.ctx.store.getProblem(Number(entry.id));
+      if (current && (!entry.revision || entry.revision === dragRevision(current))) problemIds.push(current.id);
+      else vscode.window.showWarningMessage('拖动的题目已变动，请刷新后重试。');
+    }
     const folderIds = payload.filter((entry) => entry && entry.type === 'folder').map((entry) => String(entry.id || '')).filter(Boolean);
     if (problemIds.length) await this.ctx.moveProblemsToFolder(problemIds, targetFolderId);
     if (isFolderTarget && folderIds.length) await this.ctx.moveFoldersTo(folderIds, targetFolderId);

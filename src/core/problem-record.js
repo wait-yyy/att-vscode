@@ -46,20 +46,19 @@ function cleanProblem(problem) {
 
 // 已经从 JSON 解析的记录由仓储独占；与外部传入的对象共用字段规范化。
 function normalizeRecord(raw) {
-  const record = {
-    ...raw,
-    id: Number(raw.id),
-    title: String(raw.title == null ? '' : raw.title).trim() || '未命名题目',
-    difficulty: ['easy', 'medium', 'hard'].includes(raw.difficulty) ? raw.difficulty : 'medium',
-    tags: Array.isArray(raw.tags) ? [...new Set(raw.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [],
-    description: String(raw.description == null ? '' : raw.description),
-    input_format: String(raw.input_format == null ? '' : raw.input_format),
-    output_format: String(raw.output_format == null ? '' : raw.output_format),
-    constraints: String(raw.constraints == null ? '' : raw.constraints),
-    time_limit: Number(raw.time_limit) > 0 ? Math.round(Number(raw.time_limit)) : 2000,
-    memory_limit: Number(raw.memory_limit) > 0 ? Math.round(Number(raw.memory_limit)) : 256,
-    tests: cleanTests(raw.tests),
-  };
+  // 输入是仓储解析结果或 cleanProblem 的私有副本，避免再创建一份万题对象数组。
+  const record = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { ...raw };
+  record.id = Number(raw.id);
+  record.title = String(raw.title == null ? '' : raw.title).trim() || '未命名题目';
+  record.difficulty = ['easy', 'medium', 'hard'].includes(raw.difficulty) ? raw.difficulty : 'medium';
+  record.tags = Array.isArray(raw.tags) && raw.tags.length ? [...new Set(raw.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [];
+  record.description = String(raw.description == null ? '' : raw.description);
+  record.input_format = String(raw.input_format == null ? '' : raw.input_format);
+  record.output_format = String(raw.output_format == null ? '' : raw.output_format);
+  record.constraints = String(raw.constraints == null ? '' : raw.constraints);
+  record.time_limit = Number(raw.time_limit) > 0 ? Math.round(Number(raw.time_limit)) : 2000;
+  record.memory_limit = Number(raw.memory_limit) > 0 ? Math.round(Number(raw.memory_limit)) : 256;
+  record.tests = cleanTests(raw.tests);
   if (raw.source_url) record.source_url = String(raw.source_url).trim();
   if (raw.source) record.source = String(raw.source);
   for (const key of ['listKey', 'listName', 'listKind', 'listUrl', 'listFolder', 'folderId']) {

@@ -61,7 +61,7 @@ function origin(url) {
 
 module.exports = {
   describeList, origin,
-  id: 'qoj', meta, languages, parse, single, input, submitPage, token,
+  id: 'qoj', icon: 'qoj.svg', meta, languages, parse, single, input, submitPage, token,
   matches: url => /qoj\.ac/i.test(url),
   singleTarget: 'qoj-single',
   lists: ['qoj-contest'],

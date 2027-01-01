@@ -37,6 +37,7 @@ async function handleConfigurationChanged(ctx, event, { notify, hasEditor }) {
   }
   if (event.affectsConfiguration('att.problems')) ctx.refreshTree();
   if (event.affectsConfiguration('att.ai') || event.affectsConfiguration('att.statusBar')) await ctx.refreshAiStatus();
+  if (ctx._disposed) return;
   ctx.updateStatusBar();
   ctx.pushState();
 }
@@ -44,22 +45,20 @@ async function handleConfigurationChanged(ctx, event, { notify, hasEditor }) {
 function dispose(ctx) {
   if (ctx._disposed) return;
   ctx._disposed = true;
-  ctx.tasks.dispose();
-  if (ctx._loginBrowser) {
-    const session = ctx._loginBrowser;
-    ctx._loginBrowser = null;
-    Promise.resolve(session.close()).catch((error) => console.warn('ATT 登录窗口关闭失败', error.name));
+  const session = ctx._loginBrowser;
+  ctx._loginBrowser = null;
+  const failed = error => console.warn('ATT 释放窗口资源失败', error?.name);
+  // 某个页面抛错也不能阻止余下资源关闭。同步释放宿主资源，异步关闭登录窗口。
+  const steps = [
+    ctx.tasks.dispose, () => session?.close(), ctx.panel.dispose, ctx.settingsPanel.dispose,
+    ctx.kouhuPanel.dispose, ctx.testsView.dispose, ctx.treeProvider.dispose,
+    ctx.library.dispose, ctx.companion.stop, ctx.lensesChanged.dispose,
+    ctx.statusBar.dispose, ctx.aiStatusBar.dispose, ctx.output.dispose, ctx.diagnostics.dispose,
+  ];
+  for (const close of steps) {
+    try { Promise.resolve(close()).catch(failed); }
+    catch (error) { failed(error); }
   }
-  for (const view of [ctx.panel, ctx.settingsPanel, ctx.kouhuPanel, ctx.testsView, ctx.treeProvider]) {
-    view?.dispose?.();
-  }
-  ctx.library.dispose();
-  ctx.companion.stop();
-  ctx.lensesChanged.dispose();
-  ctx.statusBar.dispose();
-  ctx.aiStatusBar.dispose();
-  ctx.output.dispose();
-  ctx.diagnostics.dispose();
 }
 
 module.exports = {

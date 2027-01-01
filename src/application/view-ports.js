@@ -51,6 +51,7 @@ function viewPorts(window, history) {
       moveFoldersTo: (ids, folder) => window.moveFoldersTo(ids, folder),
       store: {
         problems: () => store.problems(),
+        getProblem: id => store.getProblem(id),
         loadProgress: () => store.loadProgress(),
         lists: () => store.lists(),
         folders: () => store.folders(),

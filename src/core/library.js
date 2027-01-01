@@ -48,6 +48,12 @@ function migrationReport(destination, source) {
   return path.join(migrationDirectory(destination, source), 'report.json');
 }
 
+function pendingMigration(root, dir) {
+  if (samePath(dir, root) || !fs.existsSync(path.join(dir, 'problems.json'))) return false;
+  const source = fs.realpathSync(dir);
+  return !samePath(source, root) && !fs.existsSync(migrationReport(root, source));
+}
+
 function legacyRoot(selected) {
   const root = path.resolve(selected);
   for (const candidate of [root, path.join(root, '.att')]) {
@@ -249,4 +255,4 @@ function migrateLibrary(destination, source, options = {}) {
   });
 }
 
-module.exports = { libraryRoot, legacyRoot, samePath, includesPath, migrationReport, migrateLibrary, mergeProgress };
+module.exports = { pendingMigration, libraryRoot, legacyRoot, samePath, includesPath, migrationReport, migrateLibrary, mergeProgress };

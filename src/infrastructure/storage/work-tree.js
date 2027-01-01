@@ -15,6 +15,15 @@ function workTree(root) {
   const create = dir => fs.mkdirSync(checked(dir), { recursive: true });
   const occupied = dir => exists(dir) && fs.readdirSync(dir).length > 0;
 
+  function createEmpty(dir) {
+    fs.mkdirSync(path.dirname(checked(dir)), { recursive: true });
+    fs.mkdirSync(checked(dir));
+  }
+
+  function removeEmpty(dir) {
+    fs.rmdirSync(checked(dir));
+  }
+
   function prune(dir) {
     if (!exists(dir)) return;
     for (const item of fs.readdirSync(checked(dir), { withFileTypes: true })) {
@@ -48,7 +57,7 @@ function workTree(root) {
     }
   }
 
-  return { exists, create, occupied, prune, cleanup, move };
+  return { exists, create, createEmpty, removeEmpty, occupied, prune, cleanup, move };
 }
 
 module.exports = { workTree };

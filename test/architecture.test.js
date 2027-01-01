@@ -31,16 +31,18 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
       if (file.startsWith('src/infrastructure/') && !dep.external) {
         assert.match(dep.path, /^src\/infrastructure\//, file);
       }
-      if (file.startsWith('src/controllers/') || file === 'src/commands.js') {
+      if (file.startsWith('src/controllers/') || file === 'src/commands.js' || file === 'src/library-controller.js') {
         assert.doesNotMatch(dep.path, /^(?:(?:node:)?(?:fs|http|https|child_process)\b|src\/(?:context\.js|engine\/|core\/store\.js|infrastructure\/))/, file);
       }
-      if (/^src\/(?:panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
+      if (/^src\/(?:tree|panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
         assert.doesNotMatch(dep.path, /^(?:node:fs|src\/(?:core\/store|engine\/|infrastructure\/|context\.js))/, file);
       }
       if (!dep.external) visit(dep.path, [...chain, file]);
     }
   }
-  for (const file of Object.keys(metafile.inputs)) visit(file, []);
+  // 先从实际激活入口遍历。单独把每个文件当作入口会掩盖未接线的运行时模块。
+  visit('src/extension.js', []);
+  assert.deepEqual(Object.keys(metafile.inputs).filter(file => !seen.has(file)), [], '存在激活入口无法到达的模块');
   assert.equal(seen.size, entryPoints.length);
 
   const context = fs.readFileSync(path.join(root, 'src/context.js'), 'utf8');
@@ -50,6 +52,8 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
     for (const [,args] of calls) assert.ok(args.startsWith('ports.' + name + '(this)'), name + ' ' + args);
   }
 
+  assert.match(context, /new LibraryController\(ports\.library\(this\)\)/);
+  assert.doesNotMatch(context, /lifecycle\.\w+\(this\b/);
   // 从纯入口递归检查，防止通过重导出间接加载仓储、宿主或网络。
   const pure = new Set();
   function checkPure(file) {

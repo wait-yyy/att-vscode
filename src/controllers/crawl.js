@@ -42,11 +42,14 @@ async function crawl(ctx, rawText) {
   let localized;
   let translateError = '';
   const translateOptions = await ctx.crawlTranslateOptions();
+  if (ctx._disposed) return;
   const cookieOj = ojCore.planOj(plan);
   try {
     localized = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: ojCore.describeCrawlPlan(plan), cancellable: false }, async (progress) => {
       const cookie = cookieOj ? await ctx.cookieForOj(cookieOj) : '';
+      if (ctx._disposed) return;
       const raw = await ctx.fetchPlan(plan, { cookie });
+      if (ctx._disposed) return;
       let result = raw;
       if (translateOptions) {
         progress.report({ message: `正在用${translateOptions.label}转换为简体中文…` });
@@ -165,7 +168,7 @@ async function crawl(ctx, rawText) {
 
 async function importProblems(ctx) {
   const uris = await vscode.window.showOpenDialog({ canSelectMany: true, filters: { '题目 JSON': ['json'] }, title: '选择要导入的题目 JSON（数组，或 { problems: [...] }）' });
-  if (!uris || !uris.length) return;
+  if (ctx._disposed || !uris?.length) return;
   let added = 0;
   const errors = [];
   for (const uri of uris) {
@@ -215,11 +218,14 @@ async function enrichProblem(ctx, problemId, { notify = true } = {}) {
   const url = String(problem.source_url || '');
   if (!url) throw new Error('该题没有原题链接');
   const ref = ojCore.parseProblemUrl(url);
-  if (!ref) throw new Error('无法识别原题链接（支持 Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU / VJudge）：' + url);
+  if (!ref) throw new Error('无法识别原题链接，请检查题目来源。');
   const cookie = await ctx.cookieForOj(ref.oj);
+  if (!active()) return false;
   const crawled = await ctx.fetchPlan(catalog.byId(ref.oj).single(ref), { cookie });
+  if (!active()) return false;
   let localized = crawled;
   const translateOptions = await ctx.crawlTranslateOptions();
+  if (!active()) return false;
   if (translateOptions) {
     try {
       localized = await ctx.translator.translateCrawledProblemToChinese(crawled, translateOptions);

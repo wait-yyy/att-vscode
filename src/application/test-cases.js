@@ -6,6 +6,13 @@ const workspaceCore = require('../core/workspace');
 const { cleanTests, MAX_TESTS } = require('../core/problem-record');
 const { withLibraryLock, checkedLibraryPath, readJson, writeJson } = require('../infrastructure/storage/files');
 
+function workSnapshot(root, t) {
+  const file = checkedLibraryPath(root, path.join(t.workDir, 'problem.json'));
+  const snapshot = readJson(file, undefined);
+  return snapshot && Number(snapshot.id) === Number(t.problem.id) &&
+    (snapshot.source_url || '') === (t.problem.source_url || '') ? snapshot : null;
+}
+
 function readTests(root, t) {
   const disk = readJson(checkedLibraryPath(root, t.testsPath), undefined);
   const linked = t.kind !== 'work' && disk?.followCph === true;
@@ -40,13 +47,8 @@ function saveTests({ root, resolve, workdirOptions }, t, rawTests, revision) {
   if (!Array.isArray(rawTests) || rawTests.length > MAX_TESTS) throw new Error(`测试应为数组且最多 ${MAX_TESTS} 组`);
   const tests = cleanTests(rawTests);
   withLibraryLock(root, () => {
-    if (t.kind === 'work') {
-      const file = checkedLibraryPath(root, path.join(t.workDir, 'problem.json'));
-      const snapshot = readJson(file, undefined);
-      if (!snapshot || Number(snapshot.id) !== Number(t.problem.id) ||
-          (snapshot.source_url || '') !== (t.problem.source_url || '')) {
-        throw new Error('原题工作目录或题目来源已变动，请重新打开题目');
-      }
+    if (t.kind === 'work' && !workSnapshot(root, t)) {
+      throw new Error('原题工作目录或题目来源已变动，请重新打开题目');
     }
     const disk = readTests(root, t);
     const standalone = t.kind !== 'work' && resolve(t.filePath);
@@ -71,4 +73,4 @@ function saveTests({ root, resolve, workdirOptions }, t, rawTests, revision) {
   return tests;
 }
 
-module.exports = { readTests, followCph, saveTests };
+module.exports = { workSnapshot, readTests, followCph, saveTests };

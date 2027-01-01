@@ -24,13 +24,13 @@ function compare() {
   }
   const median = values => values.sort((a, b) => a - b)[Math.floor(rounds / 2)];
   console.log('Node', process.version, process.platform, os.arch(), os.cpus()[0].model, rounds, '轮');
-  console.log('|项目|耗时 ms|堆增量 MiB|读 / 写|元数据 / 列目录|');
+  console.log('|项目|耗时 ms|堆增量 MiB|回收后 MiB|读 / 写|元数据 / 列目录|');
   console.log('|---|---:|---:|---:|---:|');
   for (const name of Object.keys(samples[0][0])) {
     const values = key => samples.map(group => median(group.map(run => run[name][key])));
     const pair = key => values(key).join(' → ');
     const counts = (a, b) => values(a).map((n, i) => n + '/' + values(b)[i]).join(' → ');
-    console.log('|', name, '|', pair('ms'), '|', pair('heap'), '|', counts('reads', 'writes'), '|', counts('meta', 'dirs'), '|');
+    console.log('|', name, '|', pair('ms'), '|', pair('heap'), '|', pair('retained'), '|', counts('reads', 'writes'), '|', counts('meta', 'dirs'), '|');
   }
 }
 
@@ -135,6 +135,8 @@ function run(root, dir) {
     const elapsed = performance.now() - start;
     results[name] = { ...count, ms: +elapsed.toFixed(2), heap: +((process.memoryUsage().heapUsed - heap) / 1048576).toFixed(2) };
     count = null;
+    global.gc();
+    results[name].retained = +((process.memoryUsage().heapUsed - heap) / 1048576).toFixed(2);
   }
   for (const n of [100, 1000, 10000]) {
     const options = { root: path.join(dir, String(n)) };

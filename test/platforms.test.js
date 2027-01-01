@@ -75,6 +75,8 @@ test('站点定义是 Companion、来源、图标及 CPH 能力的共同来源�
   const { sourceGroupOf } = require('../src/core/problem-record');
   const { classifyUrl } = require('../src/core/problem-origin');
   for (const site of catalog.sites) {
+    const icon = require('node:path').join(__dirname, '../resources/icons/sites', site.icon || site.id + '.png');
+    assert.ok(require('node:fs').statSync(icon).isFile());
     assert.equal(PLATFORM_LABELS[site.id], site.meta.label);
     assert.equal(sourceGroupOf({ source: site.id }), site.meta.label);
     assert.equal(oj.supportsCphSubmit(site.id), site.id === 'codeforces');

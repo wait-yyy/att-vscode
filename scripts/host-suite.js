@@ -110,6 +110,7 @@ async function run() {
     }
     await exec('att.tests.open');
     if (name === 'second') assert.equal(vscode.window.activeColorTheme.kind, vscode.ColorThemeKind.HighContrast);
+    if (name === 'empty') assert.equal(vscode.window.activeColorTheme.kind, vscode.ColorThemeKind.Light);
     const waitForPeer = async stage => {
       const peer = name === 'first' ? 'second' : name === 'second' ? 'first' : '';
       if (!peer) return;

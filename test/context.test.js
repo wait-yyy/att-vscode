@@ -765,7 +765,7 @@ test('同路径同网址替换题号时原任务失效，测试变更也不会�
   assert.equal(ctx.lastSubmit, null);
 });
 
-test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 → 判题与提交回执 → 独立实例读回', async t => {
+function registeredWindow(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'att-chain-'));
   const registered = new Map();
   const disposable = () => ({ show() {}, hide() {}, clear() {}, appendLine() {}, dispose() {} });
@@ -798,6 +798,12 @@ test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 �
   t.after(() => ctx.dispose());
   registerCommands(ctx);
   assert.deepEqual([...registered.keys()].sort(), require('../package.json').contributes.commands.map(c => c.command).sort());
+  return { ctx, registered };
+}
+
+test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 → 判题与提交回执 → 独立实例读回', async t => {
+  const { ctx, registered } = registeredWindow(t);
+  const root = ctx.storageRoot;
   for (const view of [ctx.treeProvider, ctx.settingsPanel, ctx.testsView, ctx.panel, ctx.kouhuPanel]) {
     assert.notEqual(view.ctx, ctx);
     assert.equal(view.ctx.ext, undefined);
@@ -877,11 +883,22 @@ test('控制器获得各自的窗口接口，不能越过写入入口，窗口�
     assert.equal(port.ext, undefined, name);
     assert.equal(port.dispose, undefined, name);
     assert.equal(port.store?.repository, undefined, name);
-    assert.equal(port.tasks?.dispose, undefined, name);
-    assert.equal(port.panel?.dispose, undefined, name);
-    const source = name === 'commands' ? '../src/commands.js' : '../src/controllers/' + name + '.js';
-    for (const [,key] of fs.readFileSync(path.join(__dirname, source), 'utf8').matchAll(/\bctx\.(\w+)/g)) {
+    if (name !== 'lifecycle') {
+      assert.equal(port.tasks?.dispose, undefined, name);
+      assert.equal(port.panel?.dispose, undefined, name);
+    }
+    for (const write of ['transaction', 'updateProblem', 'createFolder', 'saveProblems', 'saveFolders']) {
+      assert.equal(port.store?.[write], undefined, name + '.' + write);
+    }
+    const source = ({
+      commands: '../src/commands.js', library: '../src/library-controller.js', lifecycle: '../src/application/lifecycle.js',
+    })[name] || '../src/controllers/' + name + '.js';
+    const code = fs.readFileSync(path.join(__dirname, source), 'utf8');
+    for (const [,key,child] of code.matchAll(/\bctx\.(\w+)(?:\??\.(\w+))?/g)) {
       assert.ok(Object.hasOwn(port, key), name + '.' + key);
+      if (child && Object.getOwnPropertyDescriptor(port, key).value && Object.isFrozen(port[key])) {
+        assert.ok(Object.hasOwn(port[key], child), name + '.' + key + '.' + child);
+      }
     }
   }
   for (const factory of [ports.ai, ports.submit, ports.judgeActions, ports.messages, ports.companion, ports.testCases]) {
@@ -893,6 +910,20 @@ test('控制器获得各自的窗口接口，不能越过写入入口，窗口�
   assert.equal(ports.submit(a)._runBusy, true);
   assert.ok(!ports.submit(b)._runBusy);
   assert.equal(ports.crawl(a).store.upsertProblems, undefined);
+  assert.equal(ports.problems(a).store.recordOpened, undefined);
+  assert.equal(ports.accounts(a).ojLogin.verifyLogin, undefined);
+  assert.equal(ports.ai(a).llm.llmTest, undefined);
+  assert.equal(ports.crawl(a).translator.translateProblemFree, undefined);
+  assert.equal(ports.companion(a).companion.server, undefined);
+  assert.equal(ports.companion(a).companion.pendingSubmit, undefined);
+  assert.ok(Object.isFrozen(ports.login(a).ojLogin));
+  assert.ok(Object.isFrozen(ports.submit(a).ojSubmit));
+  for (const factory of Object.values(ports)) {
+    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(factory(a)))) {
+      if (!Object.hasOwn(engine, name) || !Object.hasOwn(descriptor, 'value')) continue;
+      for (const key of Object.keys(descriptor.value)) assert.equal(typeof engine[name][key], 'function', name + '.' + key);
+    }
+  }
   const read = t.mock.method(a, 'readSource', () => 'mock');
   assert.equal(judge.readSource('fixture'), 'mock');
   assert.equal(read.mock.callCount(), 1);
@@ -1151,4 +1182,230 @@ test('目录移动后索引失败可回迁，随后正常拖动、改名与删�
   await ctx.deleteFolder(parent.id);
   assert.equal(ctx.store.getFolder(folder.id), null);
   assert.equal(fs.readFileSync(path.join(after, 'main.cpp'), 'utf8'), 'fixture');
+});
+
+test('改名等待编辑器时不预写标题，另一窗口替换原题后回迁且不刷新为新题', async t => {
+  const ctx = makeContext(t);
+  const other = new Store({ root: ctx.storageRoot });
+  const source = ctx.target(1);
+  const original = fs.readFileSync(path.join(source.workDir, 'problem.json'));
+  t.mock.method(vscode.window, 'showInputBox', async () => 'Changed');
+  let seen;
+  ctx.movePathOnDisk = async (from, to) => {
+    fs.renameSync(from, to);
+    if (from !== source.workDir) return;
+    seen = other.getProblem(1).title;
+    other.updateProblem(1, { source_url: 'https://example.org/other' });
+  };
+  await ctx.renameProblem(1);
+  assert.equal(seen, 'A1');
+  assert.equal(other.getProblem(1).title, 'A1');
+  assert.deepEqual(fs.readFileSync(path.join(source.workDir, 'problem.json')), original);
+  assert.equal(fs.readFileSync(source.filePath, 'utf8'), 'print(42)');
+});
+
+test('选择移动目标期间刷新题库，同号异源题不随原选择移动', async t => {
+  const ctx = makeContext(t);
+  const target = ctx.store.createFolder('分类');
+  const before = ctx.target(1).workDir;
+  t.mock.method(vscode.window, 'showQuickPick', async () => {
+    new Store({ root: ctx.storageRoot }).updateProblem(1, { source_url: 'https://example.org/replaced' });
+    ctx.store.refreshIfChanged();
+    return { action: 'move', folderId: target.id };
+  });
+  await ctx.moveProblemToFolderInteractive(1);
+  assert.equal(ctx.store.getProblem(1).folderId, undefined);
+  assert.equal(ctx.store.findWorkDir(1), before);
+});
+
+test('创建目录失败时不留文件夹索引，窗口关闭后不再执行新建', async t => {
+  const ctx = makeContext(t);
+  t.mock.method(vscode.window, 'showInputBox', async () => 'cannot-create');
+  const mkdir = fs.mkdirSync;
+  t.mock.method(fs, 'mkdirSync', (dir, ...args) => {
+    if (path.basename(dir) === 'cannot-create') throw new Error('fixture');
+    return mkdir(dir, ...args);
+  });
+  assert.equal(await ctx.createFolderInteractive(''), null);
+  assert.deepEqual(new Store({ root: ctx.storageRoot }).folders(), []);
+  ctx._disposed = true;
+  assert.equal(await ctx.createFolderInteractive(''), null);
+  assert.deepEqual(ctx.store.folders(), []);
+});
+
+test('迁移命令经过真实窗口，关闭窗口后返回的选择不能触发复制', async t => {
+  const { ctx, registered } = registeredWindow(t);
+  const old = makeContext(t);
+  t.mock.method(vscode.window, 'showOpenDialog', async () => {
+    ctx.dispose();
+    return [vscode.Uri.file(old.storageRoot)];
+  });
+  await registered.get('att.migrateLibrary')();
+  assert.deepEqual(fs.readdirSync(ctx.storageRoot), []);
+});
+
+test('迁移命令可从临时旧库导入，同一来源重试、删除报告后恢复都不重复累计进度', async t => {
+  const { ctx, registered } = registeredWindow(t);
+  const old = makeContext(t);
+  old.store.recordRun({ problemId: 1, verdict: 'AC' });
+  t.mock.method(vscode.window, 'showOpenDialog', async () => [vscode.Uri.file(old.storageRoot)]);
+  const run = registered.get('att.migrateLibrary');
+  await run();
+  await run();
+  const report = require('../src/core/library').migrationReport(ctx.storageRoot, fs.realpathSync(old.storageRoot));
+  fs.unlinkSync(report);
+  await run();
+  assert.ok(fs.existsSync(report));
+  assert.equal(ctx.store.problems().length, 2);
+  assert.equal(ctx.store.loadProgress().runs.length, 1);
+  assert.equal(fs.readFileSync(path.join(ctx.store.findWorkDir(1), 'main.py'), 'utf8'), 'print(42)');
+  assert.ok(fs.existsSync(old.target(1).filePath));
+});
+
+test('拖动题目后同一编号换了来源，落下时不移动新题，正常拖动仍刷新快照', async t => {
+  const { ctx } = registeredWindow(t);
+  const problem = ctx.store.upsertProblem({ title: 'Drag', source_url: 'https://example.org/before' }).problem;
+  const folder = ctx.store.createFolder('放入');
+  const target = { kind: 'group', mode: 'folder', folderId: folder.id };
+  const transfer = new Map();
+  vscode.DataTransferItem = class { constructor(value) { this.value = value; } };
+  t.after(() => { delete vscode.DataTransferItem; });
+  const drag = item => ctx.treeProvider.handleDrag([{ kind: 'problem', problem: item }], transfer);
+  drag(problem);
+  assert.ok(![...transfer.values()][0].value.includes(problem.source_url));
+  const latest = ctx.store.updateProblem(problem.id, { source_url: 'https://example.org/after' });
+  const before = ctx.store.workDirFor(latest);
+  workspace.scaffoldWorkdir(before, latest, { language: 'python', templateText: 'print(42)' });
+  await ctx.treeProvider.handleDrop(target, transfer);
+  assert.equal(ctx.store.getProblem(problem.id).folderId, undefined);
+  drag(latest);
+  await ctx.treeProvider.handleDrop(target, transfer);
+  const moved = ctx.store.findWorkDir(problem.id);
+  assert.notEqual(moved, before);
+  assert.equal(workspace.readWorkdir(moved).problem.folderId, folder.id);
+  assert.equal(fs.readFileSync(path.join(moved, 'main.py'), 'utf8'), 'print(42)');
+});
+
+test('全测等待诊断时用例被编辑，旧成绩不能写入当前进度', async t => {
+  const ctx = makeContext(t);
+  t.mock.method(require('../src/core/judge'), 'runTests', async () =>
+    ({ verdict: 'AC', total: 1, passed: 1, cases: [] }));
+  ctx.applyDiagnostics = async () => ctx.saveTargetTests([{ input: 'new', output: '43' }]);
+  await ctx.runTests();
+  assert.equal(ctx.store.loadProgress().runs.length, 0);
+  assert.equal(ctx.lastResult, null);
+  assert.equal(ctx._runBusy, false);
+});
+
+test('全测后台等待时另一窗口改了原题用例，切题后也不能记为已通过', async t => {
+  const ctx = makeContext(t);
+  const dir = ctx.target(1).workDir;
+  t.mock.method(require('../src/core/judge'), 'runTests', async () => {
+    ctx.currentTarget = ctx.target(2);
+    workspace.saveWorkdirTests(dir, [{ input: 'new', output: '43' }]);
+    return { verdict: 'AC', total: 1, passed: 1, cases: [] };
+  });
+  await ctx.runTests();
+  assert.equal(ctx.store.loadProgress().runs.length, 0);
+  assert.equal(ctx._runBusy, false);
+});
+
+test('一个页面释放失败也必须继续关闭其他页面、任务、题库监听和输出', t => {
+  const { ctx } = registeredWindow(t);
+  const closed = [];
+  ctx.panel.dispose = () => { throw new Error('fixture dispose'); };
+  ctx.testsView.dispose = () => closed.push('tests');
+  ctx.output.dispose = () => closed.push('output');
+  const warn = t.mock.method(console, 'warn', () => {});
+  ctx.dispose();
+  ctx.dispose();
+  assert.deepEqual(closed, ['tests', 'output']);
+  assert.ok(ctx.tasks.closed && ctx.library.closed);
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test('单题改名仅变更标题，保留并发归档、手写用例和源码，提交失败时恢复目录', async t => {
+  const ctx = makeContext(t);
+  const original = ctx.target(1);
+  ctx.saveTargetTests([{ input: 'custom', output: 'test' }]);
+  const other = new Store({ root: ctx.storageRoot });
+  t.mock.method(vscode.window, 'showInputBox', async () => 'New Title');
+  const rename = fs.renameSync;
+  const fail = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === ctx.store.userFile) throw new Error('fixture');
+    return rename(from, to);
+  });
+  await ctx.renameProblem(1);
+  assert.equal(ctx.store.findWorkDir(1), original.workDir);
+  fail.mock.restore();
+  ctx.movePathOnDisk = async (from, to) => {
+    fs.renameSync(from, to);
+    other.updateProblem(1, { category: 'DP' });
+  };
+  await ctx.renameProblem(1);
+  const latest = ctx.store.getProblem(1);
+  assert.equal(latest.title, 'New Title');
+  assert.equal(latest.category, 'DP');
+  assert.equal(ctx.target(1).tests[0].input, 'custom');
+  assert.equal(fs.readFileSync(ctx.target(1).filePath, 'utf8'), 'print(42)');
+});
+
+test('批量准备目录不算打开，用户打开时在同一把写锁内准备并登记进度', async t => {
+  const ctx = makeContext(t);
+  ctx.showSourceAndPanel = async () => {};
+  ctx.syncActive = () => {};
+  ctx.prepareProblem(1);
+  assert.ok(!ctx.store.lastOpenedAt(1));
+  const open = t.mock.method(fs, 'openSync');
+  await ctx.openProblem(1);
+  assert.ok(ctx.store.lastOpenedAt(1));
+  assert.equal(open.mock.calls.filter(call => path.basename(String(call.arguments[0])) === '.write.lock').length, 1);
+});
+
+test('旧的题面补全在等待读取配置时被取代，不再启动过期的抓取', async t => {
+  const ctx = makeContext(t);
+  const crawler = t.mock.method(engine.codeforces, 'crawlCodeforcesSingle', async () => {
+    return { title: 'fresh', description: 'fixture' };
+  });
+  let resume;
+  ctx.cookieForOj = () => new Promise(resolve => { resume = resolve; });
+  ctx.crawlTranslateOptions = async () => null;
+  const first = ctx.enrichProblem(1);
+  ctx.cookieForOj = async () => '';
+  await ctx.enrichProblem(1);
+  resume('');
+  await first;
+  assert.equal(crawler.mock.callCount(), 1);
+  assert.equal(ctx.store.getProblem(1).title, 'fresh');
+});
+
+test('只跑一例时其他窗口在运行期间更新用例，结果不覆盖新用例', async t => {
+  const ctx = makeContext(t);
+  const dir = ctx.target(1).workDir;
+  t.mock.method(require('../src/core/judge'), 'runTests', async () => {
+    workspace.saveWorkdirTests(dir, [{ input: 'new', output: '43' }]);
+    return { verdict: 'AC', total: 1, passed: 1, cases: [{ pass: true }] };
+  });
+  ctx.applyDiagnostics = async () => {};
+  await ctx.runTests({ singleIndex: 0 });
+  assert.equal(ctx.currentTarget.tests[0].input, 'new');
+  assert.ok(!ctx.lastResult);
+  assert.equal(ctx.store.loadProgress().runs.length, 0);
+});
+
+test('文件夹索引写入失败仅清理本次新建的空目录，原有空目录保留', async t => {
+  const ctx = makeContext(t);
+  const dir = path.join(ctx.store.workRoot, 'fixture-folder');
+  t.mock.method(vscode.window, 'showInputBox', async () => 'fixture-folder');
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === ctx.store.foldersFile) throw new Error('fixture');
+    return rename(from, to);
+  });
+  assert.equal(await ctx.createFolderInteractive(''), null);
+  assert.ok(!fs.existsSync(dir));
+  fs.mkdirSync(dir);
+  assert.equal(await ctx.createFolderInteractive(''), null);
+  assert.ok(fs.existsSync(dir));
+  assert.deepEqual(ctx.store.folders(), []);
 });

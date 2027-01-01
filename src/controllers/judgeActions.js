@@ -62,6 +62,8 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   if (ctx._disposed) return;
   if (singleIndex != null) {
+    // 单测不经过写进度的事务，运行期间其他窗口也可能已替换用例。
+    if (active()) ctx.refreshActiveFile();
     result = {
       ...result,
       total: 1,
@@ -87,7 +89,10 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   if (singleIndex == null && t.problem.id > 0 && (!current || unchanged)) {
     try {
-      ctx.recordResult(t, result);
+      if (!ctx.recordResult(t, result, tests) && active()) {
+        ctx.lastResult = null;
+        ctx.refreshActiveFile();
+      }
     } catch (error) {
       ctx.log('记录运行结果失败：' + error.message);
     }
@@ -95,7 +100,7 @@ async function runTests(ctx, { singleIndex = null } = {}) {
 
   ctx.panel.post({ type: 'busy', busy: '' });
   ctx.testsView.update(ctx.buildTestsViewState());
-  if (unchanged && active()) ctx.testsView.reveal(true);
+  if (unchanged && active() && ctx.lastResult === payload) ctx.testsView.reveal(true);
   if (singleIndex == null && t.problem.id > 0) ctx.refreshTree();
   ctx.updateStatusBar();
 }

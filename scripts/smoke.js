@@ -53,6 +53,7 @@ async function launch(name, attempts, cph = false) {
   writeJson(path.join(runDir, name + '.json'), { name, id, cph, attempts });
   writeJson(path.join(userData, 'User', 'settings.json'), {
     ...(name === 'second' ? { 'workbench.colorTheme': 'Default High Contrast' } : {}),
+    ...(name === 'empty' ? { 'workbench.colorTheme': 'Default Light Modern' } : {}),
     'att.storage.path': root, 'att.companion.enabled': cph, 'att.panel.autoOpen': false,
     'att.companion.autoOpen': false,
     'att.crawl.translate': false, 'cph.general.firstTime': false, 'cph.general.autoShowJudge': false,

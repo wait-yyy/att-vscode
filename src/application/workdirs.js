@@ -18,12 +18,14 @@ function existingLanguage(disk, dir) {
   return null;
 }
 
-function prepare(store, id, index, optionsFor) {
+function prepare(store, id, index, optionsFor, opened = false) {
   return store.transaction(() => {
     const problem = store.getProblem(id);
     if (!problem) return null;
     const workDir = store.findWorkDir(id, { index, problem }) || store.workDirFor(problem);
-    return workspace.scaffoldWorkdir(workDir, problem, optionsFor(workDir));
+    const scaffold = workspace.scaffoldWorkdir(workDir, problem, optionsFor(workDir));
+    if (opened) store.recordOpened(id);
+    return scaffold;
   });
 }
 

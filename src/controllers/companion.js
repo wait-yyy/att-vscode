@@ -68,7 +68,7 @@ async function showCompanionStatus(ctx) {
   const actions = ['打开设置', '打开日志'];
   if (ctx.companion.running) actions.unshift('复制地址', '停用');
   else if (!ctx.receiverBlockReason()) actions.unshift(ctx.companion.starting ? '停用' : '启用');
-  if (ctx.companion.pendingSubmit) actions.unshift('取消待提交');
+  if (ctx.hasPendingSubmit) actions.unshift('取消待提交');
   const pick = await vscode.window.showInformationMessage(
     `ATT · Competitive Companion 接收器：${ctx.companionStatusText()}。cph-submit 只轮询 27121。`,
     ...actions,
@@ -150,7 +150,7 @@ async function cphSubmit(ctx) {
     if (pick === '浏览器提交' && ctx.currentTarget?.key === t.key) await ctx.submitBrowser();
     return;
   }
-  const receiver = ctx.companion.server;
+  const sameReceiver = ctx.captureReceiver();
   const languageId = config.cphSubmitLanguageId(t.language);
   const confirm = await vscode.window.showWarningMessage(
     `将 ${ref.contestId}${ref.index}（${judge.languageLabel(t.language)}，语言 ID ${languageId}）交给 cph-submit？`,
@@ -159,7 +159,7 @@ async function cphSubmit(ctx) {
   );
   if (confirm !== '交给 cph-submit' || !current()) return;
   const sourceCode = await ctx.readSource(t.filePath);
-  if (!current() || ctx.currentTarget?.key !== t.key || receiver !== ctx.companion.server || !ctx.canCphSubmit()) {
+  if (!current() || ctx.currentTarget?.key !== t.key || !sameReceiver() || !ctx.canCphSubmit()) {
     vscode.window.showWarningMessage('文件或接收器已经切换，请确认当前题目后重新提交。');
     return;
   }

@@ -4,7 +4,7 @@
  * att-vscode engine 入口
  * 以下模块迁自 Algorithm Training Tool (att-web, MIT)：
  *   services/evaluator, codeforces, luogu, translator, llm, kouhu, test-cases
- *   utils/http-client, codeforces-html, rich-text-source, balanced-json, escape-html
+ *   utils/http-client, codeforces-html, rich-text-source, balanced-json
  * 平台协议已按站点迁入 src/platforms，保留 MIT 许可，见 docs/LICENSE-att-web.txt。
  */
 

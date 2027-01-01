@@ -65,7 +65,7 @@ class Context {
       },
     });
     const views = viewPorts(this, new KouhuHistory(this.storageRoot, extContext.globalState));
-    this.library = new LibraryController(this);
+    this.library = new LibraryController(ports.library(this));
     this.treeProvider = new ProblemTreeProvider(views.tree);
     this.treeView = null;
     this.panel = new AttPanel(views.statement);
@@ -148,7 +148,7 @@ class Context {
   deleteFolder(arg) { return folders.deleteFolder(ports.folders(this), arg); }
   openFolderDisk(arg) { return folders.openFolderDisk(ports.folders(this), arg); }
 
-  moveProblemsToFolder(ids, folderId) { return moves.moveProblemsToFolder(ports.moves(this), ids, folderId); }
+  moveProblemsToFolder(ids, folderId, selection = undefined) { return moves.moveProblemsToFolder(ports.moves(this), ids, folderId, selection); }
   moveProblemToFolderInteractive(arg) { return moves.moveProblemToFolderInteractive(ports.moves(this), arg); }
   moveFoldersTo(folderIds, targetParentId) { return moves.moveFoldersTo(ports.moves(this), folderIds, targetParentId); }
 
@@ -156,7 +156,7 @@ class Context {
 
   renameList(arg) { return lists.renameList(ports.lists(this), arg); }
 
-  prepareProblem(id, index) { return problems.prepareProblem(ports.problems(this), id, index); }
+  prepareProblem(id, index, opened = false) { return problems.prepareProblem(ports.problems(this), id, index, opened); }
   openUntitled(code, language) { return problems.openUntitled(ports.problems(this), code, language); }
   openProblem(id) { return problems.openProblem(ports.problems(this), id); }
   existingSourceLanguage(workDir) { return problems.existingSourceLanguage(ports.problems(this), workDir); }
@@ -238,15 +238,15 @@ class Context {
   manageTemplates() { return settings.manageTemplates(ports.settings(this)); }
   resetTemplates() { return settings.resetTemplates(ports.settings(this)); }
 
-  handleDocumentSaved(doc) { return lifecycle.handleDocumentSaved(this, doc, config.testsSettings().autoRunOnSave); }
-  handleWorkspaceFoldersChanged() { return lifecycle.handleWorkspaceFoldersChanged(this); }
+  handleDocumentSaved(doc) { return lifecycle.handleDocumentSaved(ports.lifecycle(this), doc, config.testsSettings().autoRunOnSave); }
+  handleWorkspaceFoldersChanged() { return lifecycle.handleWorkspaceFoldersChanged(ports.lifecycle(this)); }
   handleConfigurationChanged(event) {
-    return lifecycle.handleConfigurationChanged(this, event, {
+    return lifecycle.handleConfigurationChanged(ports.lifecycle(this), event, {
       notify: text => vscode.window.showInformationMessage(text),
       hasEditor: !!vscode.window.activeTextEditor,
     });
   }
-  dispose() { return lifecycle.dispose(this); }
+  dispose() { return lifecycle.dispose(ports.lifecycle(this)); }
 }
 
 module.exports = { Context, AI_TITLES, HINT_LEVEL_LABELS };

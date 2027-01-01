@@ -78,7 +78,7 @@ async function createFolderInteractive(ctx, arg, options = {}) {
     },
     ignoreFocusOut: true,
   });
-  if (name === undefined) return null;
+  if (name === undefined || ctx._disposed) return null;
   const clean = name.trim();
   const error = ctx.store.validateFolderName(clean, { parentId, scope });
   if (error) {
@@ -92,19 +92,12 @@ async function createFolderInteractive(ctx, arg, options = {}) {
   }
   let created;
   try {
-    created = ctx.store.createFolder(clean, parentId, scope);
+    created = ctx.createFolder({ name: clean, parentId, scope, dir: diskDir });
   } catch (err) {
     vscode.window.showErrorMessage(err.message || String(err));
     return null;
   }
-  const dir = ctx.store.folderDiskDir(created.id);
-  if (dir) {
-    try {
-      ctx.disk.create(dir);
-    } catch (err) {
-      ctx.log(`创建文件夹目录失败（${dir}）：${err && err.message ? err.message : err}`);
-    }
-  }
+  const dir = diskDir;
   ctx.refreshTree();
   ctx.pushState();
   vscode.window.setStatusBarMessage(`$(new-folder) 已新建文件夹「${ctx.store.folderLabel(created.id)}」`, 3000);
