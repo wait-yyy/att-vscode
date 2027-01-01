@@ -1,5 +1,7 @@
 # ATT 2.0.0 架构审计
 
+本文保存 `514ee52` 的原始观察和基线。当前目录、修复情况和验证结果请分别查阅[架构说明](ARCHITECTURE.md)、[重构报告](REFACTORING-REPORT.md)和[验证清单](VERIFICATION.md)。
+
 ## 可重复的起点
 
 2027-01-01（本机），main、本地 origin/main 和 git ls-remote origin refs/heads/main 均为 514ee5233e6fb1523afdb298bd79a088e28699e3。工作区干净，在 refactor/att-architecture 上实施。旧交接末尾的 33c9eac 已过期。根目录已验证 VSIX 保持只读，817945 字节，SHA-256 为 6E155F0A65313CEC7AB8CB6BCA057BC69434390A4753221B12E0E77579D2C868。

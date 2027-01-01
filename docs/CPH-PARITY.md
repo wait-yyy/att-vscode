@@ -63,14 +63,14 @@ cph-submit 轮询 `http://localhost:27121/getSubmit`，通过 `cph-submit: true`
 
 | CPH 功能 | 本扩展实现 | 位置 |
 | --- | --- | --- |
-| Competitive Companion 接收题目（默认端口 27121，任意路径 POST） | ✅ 本地 HTTP 服务，JSON 入库并返回 `{status:'OK', title, tests, created}` | `src/companion-server.js`、`src/context.js#receiveCompanion` |
-| 收到题目后自动建源文件并打开 | ✅ 在 `.att/work/<id>_<slug>/` 生成源文件 + 面板；`att.companion.autoOpen` 可关 | `src/core/workspace.js#scaffoldWorkdir` |
+| Competitive Companion 接收题目（默认端口 27121，任意路径 POST） | ✅ 本地 HTTP 服务，JSON 入库并返回 `{status:'OK', title, tests, created}` | `src/companion-server.js`、`src/controllers/companion.js#receiveCompanion` |
+| 收到题目后自动建源文件并打开 | ✅ 在全局库的 `work/` 下生成源文件并打开面板；`att.companion.autoOpen` 可关 | `src/core/workspace.js#scaffoldWorkdir` |
 | 侧边栏测试点 / 题目面板 | 侧边栏题库和测试视图，题面与 AI 两个标签 | `src/tree.js`、`src/panel.js`、`src/tests-view.js` |
-| 编辑与增删测试点 | 450 ms 防抖，单测和运行全部前发送保存 | `media/tests-view.js`、`src/context.js#handleTestsViewMessage` |
-| Run All | ✅ 面板「▶ 运行全部测试」、`Ctrl+Alt+R`、CodeLens | `src/context.js#runTests` |
-| 单个测试点 | 在对应测试卡片点击运行 | `src/context.js#runTests` |
-| 仅编译（Compile） | ✅ 面板「仅编译」、CodeLens | `src/context.js#compileCheck`、`src/core/judge.js#compileOnly` |
-| 编译错误定位（问题面板 + 波浪线） | ✅ GCC/G++、javac、Python Traceback 解析为行/列诊断 | `src/core/diagnostics.js`、`src/context.js#applyDiagnostics` |
+| 编辑与增删测试点 | 450 ms 防抖，运行前发送保存。恢复的未确认草稿暂停运行，等待用户核对 | `media/tests-view.js`、`src/controllers/testCases.js#handleTestsViewMessage` |
+| Run All | ✅ 面板「▶ 运行全部测试」、`Ctrl+Alt+R`、CodeLens | `src/controllers/judgeActions.js#runTests` |
+| 单个测试点 | 在对应测试卡片点击运行 | `src/controllers/judgeActions.js#runTests` |
+| 仅编译（Compile） | ✅ 面板「仅编译」、CodeLens | `src/controllers/judgeActions.js#compileCheck`、`src/core/judge.js#compileOnly` |
+| 编译错误定位（问题面板 + 波浪线） | ✅ GCC/G++、javac、Python Traceback 解析为行/列诊断 | `src/core/diagnostics.js`、`src/controllers/judgeActions.js#applyDiagnostics` |
 | 结果显示 | AC / WA / TLE / RE / CE / OLE、耗时、实际输出与标准错误 | `media/tests-view.js` |
 | 输出对比规则 | ✅ 按行去行尾空白、去首尾空行（与 CPH `strip_output` 一致的宽松行级比较） | `src/core/statement.js#normalizeOutput` |
 | 资源限制 | 全平台墙钟超时和输出截断，支持时使用系统内存限制，Java 使用堆上限 | `src/engine/services/evaluator.js` |
@@ -79,13 +79,13 @@ cph-submit 轮询 `http://localhost:27121/getSubmit`，通过 `cph-submit: true`
 | 代码模板 | ✅ 内置 4 语言模板，可指定自定义模板文件 | `src/core/workspace.js#DEFAULT_TEMPLATES`、`src/config.js#templateText` |
 | `.cph` 缓存 | 可读取本地及集中目录，写入只维护 ATT 自己的快照 | `src/core/companion.js`、`src/core/workspace.js` |
 | 已有 `.cph` 题目识别 | ✅ 独立文件模式读取同目录 `.cph` 缓存作为题目与测试 | `src/core/workspace.js#readStandalone` |
-| `cph-submit` 提交（`/getSubmit`，`cph-submit: true` 头） | ✅ 与浏览器扩展 `cph-submit` 对接；语言 ID 可配 | `src/companion-server.js#handle`、`src/context.js#cphSubmit` |
-| 浏览器提交回退 | ✅「浏览器提交」复制代码并打开 OJ 提交页 | `src/context.js#submitBrowser` |
+| `cph-submit` 提交（`/getSubmit`，`cph-submit: true` 头） | ✅ 与浏览器扩展 `cph-submit` 对接；语言 ID 可配 | `src/companion-server.js#handle`、`src/controllers/companion.js#cphSubmit` |
+| 浏览器提交回退 | ✅「浏览器提交」复制代码并打开 OJ 提交页 | `src/controllers/submit.js#submitBrowser` |
 | 快捷键 | 运行、ATT 在线提交、AI 提示 | `package.json#contributes.keybindings` |
 | CodeLens 操作入口 | ✅ 源文件顶部：运行测试 / 仅编译 / AI 提示 / 题面与测试 / CPH 或浏览器提交 | `src/extension.js#AttCodeLensProvider` |
-| 进度与状态 | 题库标题栏展示进度，状态栏显示当前题与 AI 状态，接收器见设置面板 | `src/context.js` |
+| 进度与状态 | 题库标题栏展示进度，状态栏显示当前题与 AI 状态，接收器见设置面板 | `src/controllers/status.js`、`src/controllers/companion.js` |
 | 无工作区时仍可用 | 全部窗口使用同一数据根目录 | `src/config.js#storageRoot` |
-| 输出面板（日志） | ✅ OutputChannel「ATT 算法训练」记录 Companion / 爬题 / AI / 运行事件 | `src/context.js` |
+| 输出面板（日志） | ✅ OutputChannel「ATT 算法训练」记录 Companion / 爬题 / AI / 运行事件 | `src/context.js`、`src/infrastructure/logging.js` |
 
 ## 本扩展额外提供（非 CPH）
 

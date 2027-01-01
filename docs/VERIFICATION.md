@@ -2,7 +2,7 @@
 
 ## 当前行为与回归入口
 
-该表覆盖从 1.6.0 到本地 2.0.0 工作版的主要改动，包含接手时已存在的修复和后续接通的入口。测试文件位于 `test/`。实际验证环境与最近结果记录在仓库根目录 `HANDOFF.md`。
+下表保留 1.6.0 至 2.0.0 的主要风险，并列出重构后的回归入口。测试文件位于 `test/`。本地验收记录见[重构报告](REFACTORING-REPORT.md)，原始基线见[架构审计](ARCHITECTURE-AUDIT.md)。
 
 | 原有问题或风险 | 当前处理 | 自动覆盖或核查入口 |
 | --- | --- | --- |
@@ -29,6 +29,19 @@
 | 测试侧栏首次启动偶发 `webview-missing-csp` | VS Code 更改脚本选项时可能提前重载空页面。先写入禁止加载资源的过渡页，再设置选项和消息监听，最后加载正式页面。检查四个页面的策略、脚本标记和资源，以及宿主启动日志 | `context.test.js`、`scripts/smoke.js` |
 | 测试列表漏项、版本相同的旧安装包混入联测 | 枚举一级 `test/*.test.js`。打包时检查清单和资源，联测前重新构建比对并核对宿主实际加载的目录 | `scripts/test.js`、`scripts/vsix.js`、`scripts/host-suite.js`、CI |
 
+## 架构重构回归
+
+| 风险 | 如何验证 | 入口 |
+| --- | --- | --- |
+| 清单、旧入口或方法替换失效 | 从 `514ee52` 的契约核对命令、设置、快捷键、原型和服务导出。用部分替身调用原有方法 | `compatibility.test.js`、`context.test.js` |
+| 平台路由选错或意外开启自动提交 | 遍历七站的单题和题单路由，核对能力声明与实际协议，未知入口明确失败 | `platforms.test.js`、`oj.test.js` |
+| 切题又切回后出现旧诊断、译文或重试 | 控制编译完成顺序、登录确认、提交失败选择框和状态栏读取完成时间，核对发送次数、进度和回写目标 | `context.test.js`、`oj-login.test.js` |
+| 窗口间写入互相影响，旧目录被新题复用 | 两个 Store 交替修改，注入索引替换失败，恢复目录后再次导入，确认原文件、锁、编号和进度 | `library.test.js`、`compatibility.test.js`、`context.test.js` |
+| 请求排队、跳转或取消造成重复发送与残留进程 | 回环服务和本地进程模拟慢响应、跨来源跳转、查询中断与窗口释放 | `operations.test.js`、`regression.test.js` |
+| 重建侧栏丢草稿或旧页面更新新视图 | 运行侧栏脚本，模拟回执丢失、接收磁盘前再次编辑、面板关闭重开和重复状态 | `tests-view.test.js`、`context.test.js` |
+| 激活、打开和运行时重复刷新，或站点图标始终回退 | 首次读根前跳过刷新，两次读根之间只发一次通知。检查读取结果及站点与比赛图标，宿主日志检查找不到的 ATT 节点 | `context.test.js`、`scripts/smoke.js` |
+| 新增模块形成依赖环或直接引用宿主 | 对全部 `src/` JS 入口构建静态导入图。动态消息和运行时回调另需集成测试 | `architecture.test.js` |
+
 ## 本地执行
 
 推荐 Node.js 22 和 npm，使用锁文件。运行完整的多语言测试需要 GCC/G++、Python 3、JDK。Windows 用 `python`，Linux 和 macOS 用 `python3`。检查测试输出中的失败和跳过数量。构建依赖放在 `node_modules`，不要把它打入 VSIX。
@@ -36,7 +49,6 @@
 ```sh
 npm ci
 npm run verify
-npm run package
 ```
 
 已有匹配锁文件的依赖时可从 `npm run verify` 开始。只复测数据和收题逻辑可用 `node --test test/context.test.js test/library.test.js test/server.test.js`。静态检查可运行 `git diff --check`，同时人工核对新增文件已列入提交范围。CI 在 Windows 和 Ubuntu 各自构建、测试、打包，标签发布另走独立任务。
@@ -57,17 +69,21 @@ npm run test:host
 2. 空窗口从同一个数据目录打开源码、运行测试、调用题面、设置、测试和口胡面板命令。
 3. 若指定 CPH，检查两扩展都已激活，ATT 未生成工作目录缓存、未显示 CPH 提交 CodeLens。打开带本地测试缓存的外部文件，确认读取样例且原文件逐字一致。
 4. 在隔离窗口切换到临时自定义端口，发一条本地样本 POST，核对响应和题库内容。关掉 ATT CodeLens 并确认命令消失。不会向默认端口发送测试题，也不会向真实 OJ 交题。
-5. 每个窗口退出后，脚本检查该窗口的 `user-*/logs/**/exthost.log`，输出以 `[webview]` 开头的检查结果。若找不到宿主日志，或发现 ATT 的 `webview-missing-csp`，联测会失败。其他扩展的日志单独判断。
+5. 每个窗口退出后，脚本检查该窗口的 `user-*/logs/**/exthost.log`，输出以 `[webview]` 开头的检查结果。若找不到宿主日志，或发现 ATT 的 `webview-missing-csp`、题库树分组或题目节点丢失，联测会失败。仍应单独复核其他异常，不要直接转发原始日志。
 
 ## 从安装包复测
 
 `npm run package` 生成安装包后自动检查文件清单。扩展入口、`package.json`、许可证、`media/`、`resources/` 和 `docs/` 中的文件与本地内容逐字节比较。打包工具生成的元数据及改写链接的 README 和 CHANGELOG 检查存在且非空。文件缺失、重复、内容不一致或混入项目源码、测试、依赖、交接文件时会报错。
 
-按上文准备桌面版 VS Code 和可选的 `CPH_DIR`。在同一个工作区执行以下命令。
+按上文准备桌面版 VS Code 和可选的 `CPH_DIR`。直接运行 `npm run package` 会使用根目录的同名包路径。保留原包时，在同一 PowerShell 会话中使用唯一的临时路径。
 
 ```powershell
-npm run package
-npm run test:vsix
+$dir = Join-Path '.temp' ('att-check-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+$vsix = Join-Path $dir 'att-candidate.vsix'
+npm run package -- --out "$vsix"
+if ($LASTEXITCODE -ne 0) { throw '临时包构建失败' }
+npm run test:vsix -- "$vsix"
 ```
 
 `test:vsix` 会重新构建扩展入口，比对现有 VSIX，再把已校验的内容写到新建的 `att-host-*/vsix/`。宿主会检查实际加载路径并执行上面的场景。该命令不会重打包、发布或替换日常安装。使用自定义输出路径时，运行 `npm run test:vsix -- ./my-build.vsix`。若需单独测试已经解包的可信目录，仍可设置 `ATT_EXTENSION_PATH` 指向其 `extension` 子目录，运行 `npm run test:host`。

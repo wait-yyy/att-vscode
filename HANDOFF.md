@@ -90,3 +90,36 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 第七阶段 · 复核异步边界
 
 测试先复现了提交失败弹窗期间切题又切回导致旧重试再次发送，以及停用后状态栏刷新。已防止两类过期操作，登录检查到期取消底层请求。npm run build 和 npm test 通过 260 项，0 跳过，test:host 四种隔离场景通过。下一步补齐维护文档并复测临时安装包。
+
+## 第七阶段 · 维护文档和源码复验
+
+核对 refactor/att-architecture 的 37bac1b，已含过期重试、状态栏和登录检查修复。补充 docs/MODULES.md、DATA-FLOW.md、DEVELOPMENT.md，更新架构、验证、共存、恢复、排障和用户入口。npm run verify 260 项通过，零跳过。源码 test:host 四场景通过，VS Code 1.151.1、CPH 2077.0.0，空窗口仅见内置 Git 两条警告。下一步核对重构报告、文档引用、临时 VSIX 和成品宿主。原有 .gitignore、.vscodeignore、AGENTS.md 单独保留。
+
+## 第七阶段 · 题库树复核
+
+首份临时 VSIX 的项目 B 宿主记录过一次 Codeforces 分组节点丢失，命令断言仍能通过。78deb71 更新 src/tree.js、scripts/smoke.js、test/context.test.js，合并多余的根刷新并恢复站点图标。两项回归在旧实现失败，修复后通过，旧异常日志被新检查拦截。npm run verify 262 项通过，零失败、零跳过。源码宿主四场景复验通过。下方结果对应修复后重新构建的候选包。
+
+## 架构重构 · 本地验收完成
+
+### 当前总目标与验收标准
+
+在 `refactor/att-architecture` 上保留 `514ee52` 的扩展、数据和 CPH 兼容行为，完成分层重构、文档、性能对照及源码和临时包的四场景验收。已完成本地验证，未发布。
+
+### 已完成改动清单
+
+- 最后运行时提交 `78deb71`。阶段提交见 [重构计划](docs/REFACTORING-PLAN.md)。新增[模块索引](docs/MODULES.md)、[数据流](docs/DATA-FLOW.md)、[开发指南](docs/DEVELOPMENT.md)和[重构报告](docs/REFACTORING-REPORT.md)，同步 README、CHANGELOG、架构、审计、共存、恢复、排障、验证和性能资料。
+- 候选包为 `.temp/att-final-281d4904/att-candidate.vsix`，855,079 字节，SHA-256 `7E8D16A16E6EF1768016DFDD9041BBFF536BAD87C7D3869B25651E076DBD83CD`。根目录同版本原包未替换，摘要见[原始审计](docs/ARCHITECTURE-AUDIT.md)。
+
+### 已运行验证与真实结果
+
+- `npm run verify` 262 项通过，0 失败、取消或跳过，含四语言真实运行和静态依赖检查。清单保留 53 个命令、51 项设置和 3 个快捷键。151 个自有 JS 语法、文档相对路径与锚点、3 个 JSON 示例及开发指南两个示例通过检查。
+- `npm run test:host` 通过。`npm run package -- --out .temp/att-final-281d4904/att-candidate.vsix` 核对 66 个文件。设置 `CPH_DIR` 为可信的 `.temp/cph` 后，`npm run test:vsix -- .temp/att-final-281d4904/att-candidate.vsix` 连续两轮通过项目 A、项目 B、空窗口和 CPH 共存。复验宿主日志未见 ATT 节点错误、页面策略警告或未捕获异常。每轮空窗口有两条内置 Git 提示。
+- 重构期间未触发远端双系统 CI，未实际在线登录、提交或调用付费模型。真实浏览器按钮、界面细节和两个进程并发编辑仍需独立检查。
+
+### 未完成事项与下一步第一条指令
+
+如进入发布准备，先执行 `git status --short --branch` 并核对上述候选包摘要。随后按[验证清单](docs/VERIFICATION.md)使用临时库完成多窗口冲突、迁移恢复及主题人工检查。经维护者决定发布版本和远端操作后，再对相应提交运行双系统 CI 并重新验证最终版本安装包。
+
+### 关键约束与已排雷结论
+
+保留原有 `.gitignore`、`.vscodeignore` 和 `AGENTS.md` 工作区改动，未纳入重构提交。禁止覆盖原包、日常安装和真实用户库。宿主退出码为零也可能有树节点错误，需保留日志检查。多文件补偿不能替代整库备份。退回重构前使用 `514ee52` 独立检出，代码回退不会还原数据。

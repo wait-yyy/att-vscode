@@ -2,7 +2,7 @@
 
 ## 复现
 
-Windows x64，i7-13620H，Node 24.15.0。基线为 Git 514ee52，候选为第六阶段的代码。工作区已安装项目依赖，基线放在仓库的临时子目录以复用依赖。以下 PowerShell 示例创建新目录，不覆盖旧基线。
+Windows x64，i7-13620H，Node 24.15.0。基线为 Git 514ee52，候选为第六阶段的代码（对应 `79bd5aa`）。工作区已安装项目依赖，基线放在仓库的临时子目录以复用依赖。以下 PowerShell 示例创建新目录，不覆盖旧基线。
 
 ```powershell
 $dir = Join-Path '.temp' ('compare-' + [guid]::NewGuid().ToString('N'))

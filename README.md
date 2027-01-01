@@ -129,7 +129,7 @@
 - **测试侧边栏**：左侧活动栏「ATT 算法训练 → 测试」视图（也可点题目面板右上角烧瓶按钮 / `⋯` 菜单 / 命令「ATT: 打开测试侧边栏」）：
   - 显示当前题目、语言、OJ 与最近一次运行 / 提交的结果摘要（verdict 徽标、通过 / 总数或单测编号）。
   - 每张测试卡片可编辑输入与期望输出（防抖 450ms 自动保存，写入题目工作目录的 `tests.json` 或全局 `standalone/`，有「未保存」提示），带单测运行、删除按钮与 PASS / WA / TLE / RE 徽标及耗时。
-  - 保存失败时，当前文件暂停自动保存和评测。仍可编辑、增删用例或切题。修复后点「重试保存」。遇到多窗口冲突，先核对副本再点「读取磁盘版本」。草稿只在本次侧栏会话内保留，重载前请另存需要的内容。
+  - 保存失败时，当前文件暂停自动保存和评测，仍可继续编辑或切题。侧栏重建时若找回未确认草稿，也会暂停。先核对磁盘和冲突副本，再选「重试保存」或「读取磁盘版本」。重载前请另存重要内容，草稿不能代替备份。
   - 「运行全部」（或 `Ctrl+Enter`）、「添加」测试；运行中显示进度条；**运行结果全部直接显示在侧边栏**：verdict 卡片、通过数 / 总耗时 / 语言 / 时间与内存限制、编译错误；每个测试点的 PASS / WA / TLE / RE 与耗时直接标在对应测试卡片上，失败时在该卡片的「输入 / 期望输出」下方补充实际输出、stderr 与差异提示（输入与期望输出只保留这一处可编辑区域，不重复显示），不再占用题目面板标签页。
   - **「提交代码」按钮**：工具栏直接提交当前题——支持自动提交的平台（Codeforces / 洛谷 / AtCoder / 牛客 / QOJ / HDU）提交并轮询判题结果，无 Cookie 或登录失效时会弹出登录方式选择（浏览器登录 / 浏览器提交等）；VJudge 自动改为「浏览器提交」（复制代码并打开提交页）；运行或提交中按钮显示进度并禁用。**OJ 提交状态与判题结果实时显示在侧边栏**（提交中 / 等待评测 / 最终结果 / 提交失败）；当提交结果为 **WA（Wrong Answer）** 时，会展示特殊的红色大号「WA」卡片，带抖动、高亮闪烁与「再试一发」提示，并附查看提交链接。
   - 「在面板中查看题面」按钮；未打开题目时给出「打开题目 / 爬取题目」引导。
@@ -413,7 +413,8 @@ npm run release:bump -- minor   # 升版本号（同步 package.json / lock / CH
 ```
 
 - 调试：用 VS Code 打开本项目，按 `F5`（见 `.vscode/launch.json`）启动 Extension Development Host，然后在新窗口中执行「Developer: Reload Window」之前可先打开一个测试工作区。
-- 目录：`src/extension.js`（激活入口）、`src/context.js`（核心编排）、`src/panel.js` + `media/`（题目面板）、`src/tests-view.js` + `media/tests-view.js`（测试侧边栏）、`src/kouhu-panel.js` + `media/kouhu.js`（口胡通道）、`src/settings-panel.js` + `media/settings.js` + `src/settings-schema.js`（设置面板）、`src/ui-theme.js`（文字颜色与排版变量）、`src/core/*`（纯逻辑、可单测）、`src/engine/*`（判题 / 爬虫 / AI / 口胡 / OJ 登录 `oj-login.js` / 浏览器登录 `browser-login.js`）、`resources/kouhu/SKILL.md`（口胡规则）。
+- 从 [架构说明](docs/ARCHITECTURE.md) 和 [模块索引](docs/MODULES.md) 定位代码。`src/context.js` 保留命令入口，功能实现主要在 `src/controllers/`，平台适配在 `src/platforms/`。
+- [开发指南](docs/DEVELOPMENT.md) 介绍新增平台、命令与设置的方法。改动数据或异步任务前先看 [数据流](docs/DATA-FLOW.md)。本次改动、已知限制和性能数据见 [重构报告](docs/REFACTORING-REPORT.md)。
 - [验证清单](docs/VERIFICATION.md) 包含隔离宿主、CPH 和 VSIX 复测步骤。
 - 详细文档：架构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，CPH 功能对照见 [`docs/CPH-PARITY.md`](docs/CPH-PARITY.md)，版本与发布流程见 [`RELEASING.md`](RELEASING.md) 与 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
