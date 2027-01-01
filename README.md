@@ -4,7 +4,7 @@
 [![CI](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/wait-yyy/att-vscode/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/wait-yyy/att-vscode)](LICENSE)
 
-**2.0.0 工作版** 在同一台电脑的同一个扩展运行环境中共用一份题库。支持 Competitive Companion 拉题、多 OJ 抓取、题单归档、本地判题、在线提交、AI 助手和口胡生成。当前源码版本以 `package.json` 为准，已发布版本请查看 [Releases](https://github.com/wait-yyy/att-vscode/releases)。
+**ATT 2.1.0** 把拉题、写代码、跑样例、自动对拍和赛后复盘放在 VS Code 里。同一台电脑上的同一个扩展运行环境共用一份题库。你可以从「训练中心」筛选题目、组建模拟赛，或在「自动对拍」中找到反例、缩减输入并启动调试。[下载最新正式版](https://github.com/wait-yyy/att-vscode/releases/latest) · [查看更新记录](CHANGELOG.md)
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
