@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const problemOrigin = require('../core/problem-origin');
 const { GROUP_OPTIONS, SORT_OPTIONS } = require('../core/problem-list');
@@ -169,7 +168,7 @@ async function openListFolder(ctx, listKey) {
     return;
   }
   const dir = path.join(ctx.store.workRoot, list.folder || problemOrigin.listFolderForKey(list.key));
-  fs.mkdirSync(dir, { recursive: true });
+  ctx.disk.create(dir);
   await vscode.env.openExternal(vscode.Uri.file(dir));
 }
 
@@ -201,17 +200,18 @@ function selectedProblemIds(ctx, arg) {
 async function renameList(ctx, arg) {
   const key = typeof arg === 'string' ? arg : arg && (arg.listKey || arg.contestKey || arg.id);
   let list = key ? ctx.store.getList(key) : null;
-  // 由题目 URL 推导出来的比赛（例如牛客比赛 145137）可能还没登记在 lists.json：先按当前显示名登记，再改名为自定义名称。
+  // 从 URL 推导的比赛在确认后才写入题单索引。
+  const inferred = !list;
   if (!list && key && arg && arg.kind === 'group' && arg.mode === 'origin' && arg.contestKey) {
     const site = String(arg.site || '');
-    list = ctx.store.ensureList({
+    list = {
       key,
       name: arg.group || arg.label || key,
       kind: 'contest',
       site: site === 'other' ? '' : site,
       url: '',
       folder: problemOrigin.listFolderForKey(key),
-    });
+    };
   }
   if (!list) {
     vscode.window.showWarningMessage('没有找到该题单（可能尚未爬取或已删除）');
@@ -251,48 +251,18 @@ async function renameList(ctx, arg) {
   const clash = (folder) => {
     const dir = path.join(ctx.store.workRoot, folder);
     const sameAsOld = oldDir && path.resolve(dir) === path.resolve(oldDir);
-    return taken.has(folder) || (fs.existsSync(dir) && !sameAsOld);
+    return taken.has(folder) || (ctx.disk.exists(dir) && !sameAsOld);
   };
   while (clash(newFolder)) newFolder = `${base}-${suffix++}`;
   const newDir = path.join(ctx.store.workRoot, newFolder);
-  const folderChanged = newFolder !== oldFolder;
-
-  const moving = folderChanged && oldDir && fs.existsSync(oldDir);
-  if (moving) {
-    try {
-      await ctx.movePathOnDisk(oldDir, newDir);
-    } catch (error) {
-      vscode.window.showErrorMessage('重命名题单文件夹失败：' + (error && error.message ? error.message : error));
-      return;
-    }
-  }
+  if (ctx._disposed) return;
+  let affected;
   try {
-    ctx.store.transaction(() => {
-      const latest = ctx.store.getList(list.key);
-      if (!latest || latest.folder !== list.folder || latest.name !== list.name) throw new Error('题单已变化，请刷新后重试');
-      const nextLists = ctx.store.lists().map((item) => (item.key === list.key ? { ...item, name: clean, folder: newFolder } : item));
-      const problems = ctx.store.problems();
-      ctx.store.saveLists(nextLists);
-      // 整批只写一次索引，保留其他窗口对题目所做的改动。
-      if (problems.some((item) => item.listKey === list.key)) {
-        ctx.store.saveProblems(problems.map((item) =>
-          item.listKey === list.key ? { ...item, listName: clean, listFolder: newFolder } : item));
-      }
-    });
+    affected = await ctx.commitListRename({ list, inferred, name: clean, folder: newFolder, from: oldDir, to: newDir });
   } catch (error) {
-    if (moving) {
-      try { await ctx.movePathOnDisk(newDir, oldDir); }
-      catch (restore) { ctx.log("题单移动回滚失败，请核对 " + newDir + "：" + restore.message); }
-    }
-    throw error;
+    vscode.window.showErrorMessage('重命名题单失败：' + error.message);
+    return;
   }
-  const affected = ctx.store.problems().filter((problem) => {
-    if (problem.listKey === list.key) return true;
-    if (problem.listKey) return false;
-    // 仅从 URL 推导出该比赛（未写入 listKey）的题目：显示名由注册表覆盖，工作目录已随题单文件夹一起移动
-    const origin = problemOrigin.originOf(problem);
-    return origin.hasContest && origin.contestKey === list.key;
-  });
   const index = ctx.store.indexWorkDirs();
   for (const problem of affected) {
     const workDir = ctx.store.findWorkDir(problem.id, { index, problem });

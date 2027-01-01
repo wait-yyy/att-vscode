@@ -2,23 +2,18 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const statement = require('../core/statement');
-const workspaceCore = require('../core/workspace');
 const { sourceGroupOf } = require('../core/problem-record');
 
 /** 为题目准备工作目录（.att/work/...），按当前语言模板生成源文件与题面；不打开编辑器。 */
 function prepareProblem(ctx, id, index) {
-  return ctx.store.transaction(() => {
-    const problem = ctx.store.getProblem(id);
-    if (!problem) return null;
-    const workDir = ctx.store.findWorkDir(id, { index, problem }) || ctx.store.workDirFor(problem);
+  return ctx.prepareWorkdir(id, index, workDir => {
     const existing = ctx.existingSourceLanguage(workDir);
     const language = existing || config.templateLanguage();
-    return workspaceCore.scaffoldWorkdir(workDir, problem, {
+    return {
       ...ctx.workdirOptions(), language, templateText: existing ? undefined : ctx.readTemplateText(language),
-    });
+    };
   });
 }
 
@@ -40,10 +35,7 @@ async function openProblem(ctx, id) {
 }
 
 function existingSourceLanguage(ctx, workDir) {
-  for (const [language, file] of Object.entries(workspaceCore.SOURCE_FILE_BY_LANGUAGE)) {
-    if (fs.existsSync(path.join(workDir, file))) return language;
-  }
-  return null;
+  return ctx.existingLanguage(workDir);
 }
 
 async function openProblemQuickPick(ctx) {
@@ -132,7 +124,7 @@ async function renameProblem(ctx, arg) {
   const oldDir = ctx.store.findWorkDir(id);
   const newDir = ctx.store.workDirFor({ ...latest, title: newTitle });
   const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
-  if (needsMove && fs.existsSync(newDir)) {
+  if (needsMove && ctx.disk.exists(newDir)) {
     vscode.window.showErrorMessage(`无法重命名：目标工作目录已存在（${newDir}）`);
     return;
   }
@@ -143,7 +135,7 @@ async function renameProblem(ctx, arg) {
     }
     return { title: newTitle, customTitle: true };
   });
-  if (needsMove && fs.existsSync(oldDir)) {
+  if (needsMove && ctx.disk.exists(oldDir)) {
     try {
       await ctx.movePathOnDisk(oldDir, newDir);
       ctx.cleanupEmptyParents(oldDir, newDir);

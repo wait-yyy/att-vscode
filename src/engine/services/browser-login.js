@@ -337,6 +337,11 @@ function terminateProfileBrowsers(profileDir, options = {}) {
 }
 
 /** 根据浏览器可执行文件路径推断其日常用户配置目录（Windows/macOS/Linux）。 */
+function existingProfileDirFor(executablePath) {
+  const dir = defaultProfileDirFor(executablePath);
+  return dir && fs.existsSync(dir) ? dir : null;
+}
+
 function defaultProfileDirFor(executablePath) {
   const exe = String(executablePath || '').toLowerCase();
   if (!exe) return '';
@@ -655,6 +660,7 @@ module.exports = {
   browserCandidates,
   findBrowserExecutable,
   defaultProfileDirFor,
+  existingProfileDirFor,
   commandUsesProfile,
   findProfileBrowserProcesses,
   terminateProfileBrowsers,

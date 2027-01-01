@@ -143,3 +143,7 @@ JSON 路径、原子替换和版本检查移入 infrastructure/storage，领域�
 ## 续查 · 控制器依赖和命令
 
 `src/controller-ports.js` 在每个窗口内按需组装 21 组控制器与命令接口，保留原型转发和方法替换。CodeLens 只取解析和提交能力，账号和模型访问仍由 `src/config.js` 提供，Companion 和 JSON 入库见 `src/application/imports.js`。真实命令用例先复现 3 次 AI 弹窗过期调用，修复后为 0，正常确认仍执行。增加窗口间隔离、诊断期间释放、架构约束，`npm run verify` 285 项通过。下一步核验文件夹操作及最终性能和安装包。
+
+## 续查 · 文件夹与冷读
+
+`src/application/organization.js` 和 `workdirs.js` 接管文件夹、题单改名和目录准备，`infrastructure/storage/work-tree.js` 限定工作目录范围，索引失败时尝试回迁。`src/core/problem-record.js` 与 `store.js` 对已解析的记录直接规范化，外部输入仍深拷贝。复核上轮五轮日志，万题冷读中位数 77.91 → 44.36 ms，结束时的堆增量增大。本次 `npm run verify` 293 项通过，无跳过。下一步复核单题移动、改名及旧库迁移，再以最终代码复测。

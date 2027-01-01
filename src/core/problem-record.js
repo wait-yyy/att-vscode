@@ -41,7 +41,11 @@ function cleanTests(tests) {
 
 // 去掉 undefined 等不可序列化字段，并保证基础字段类型正确。
 function cleanProblem(problem) {
-  const raw = JSON.parse(JSON.stringify(problem || {}));
+  return normalizeRecord(JSON.parse(JSON.stringify(problem || {})));
+}
+
+// 已经从 JSON 解析的记录由仓储独占；与外部传入的对象共用字段规范化。
+function normalizeRecord(raw) {
   const record = {
     ...raw,
     id: Number(raw.id),
@@ -88,4 +92,4 @@ function sourceGroupOf(problem) {
   return '其他';
 }
 
-module.exports = { validProblems, cleanProblem, cleanTests, slugify, isPositiveId, MAX_TESTS, sourceGroupOf };
+module.exports = { validProblems, cleanProblem, normalizeRecord, cleanTests, slugify, isPositiveId, MAX_TESTS, sourceGroupOf };

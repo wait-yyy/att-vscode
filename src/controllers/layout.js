@@ -1,7 +1,6 @@
 'use strict';
 
 const vscode = require('vscode');
-const fs = require('node:fs');
 const config = require('../config');
 const { samePath } = require('../core/library');
 
@@ -12,7 +11,7 @@ function openSettingsPanel(ctx) {
 async function readSource(ctx, filePath) {
   const open = vscode.workspace.textDocuments.find((doc) => doc.uri.scheme === 'file' && samePath(doc.uri.fsPath, filePath));
   if (open) return open.getText();
-  return fs.promises.readFile(filePath, 'utf8');
+  return ctx.readText(filePath);
 }
 
 function readTemplateText(ctx, language) {

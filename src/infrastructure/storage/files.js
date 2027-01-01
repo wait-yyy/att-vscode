@@ -8,8 +8,28 @@ function readJson(file, fallback) {
     return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch (error) {
     if (error.code === 'ENOENT') return fallback;
-    throw new Error(`无法读取 ${file}，已保留原文件。请先备份并修复：${error.message}`);
+    const reason = error instanceof SyntaxError ? 'JSON 格式错误' : error.code || '读取失败';
+    throw new Error(`无法读取 ${file}，已保留原文件。请先备份并修复：${reason}`);
   }
+}
+
+async function readText(file) {
+  return fs.promises.readFile(file, 'utf8');
+}
+
+async function readImport(file) {
+  const text = await readText(file);
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error('JSON 格式错误，请检查文件。');
+  }
+}
+
+function ensureText(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!fs.existsSync(file)) fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
+  return file;
 }
 
 function writeJson(file, value) {
@@ -80,4 +100,4 @@ function checkedLibraryPath(root, target) {
   return target;
 }
 
-module.exports = { readJson, writeJson, replaceFile, withLibraryLock, revision, checkedLibraryPath };
+module.exports = { readText, readImport, ensureText, readJson, writeJson, replaceFile, withLibraryLock, revision, checkedLibraryPath };

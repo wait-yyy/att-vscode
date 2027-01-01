@@ -445,3 +445,54 @@ test('两个真实进程同时编辑同题和写入进度，保留冲突副本�
   for (const name of ['first', 'second']) assert.equal(progress.runs.filter(run => run.language === name).length, 8);
   assert.equal(fs.existsSync(path.join(root, '.write.lock')), false);
 });
+
+test('工作目录不跨越联接，拒绝编辑器等待期间替换的父级，外部内容保留', async t => {
+  const root = temp(t);
+  const disk = require('../src/infrastructure/storage/work-tree').workTree(root);
+  const source = path.join(root, 'work', 'source');
+  const parent = path.join(root, 'work', 'next');
+  const outside = path.join(root, 'other');
+  fs.mkdirSync(outside);
+  disk.create(source);
+  await assert.rejects(disk.move(source, path.join(parent, 'child'), async () => {
+    fs.rmdirSync(parent);
+    fs.symlinkSync(outside, parent, 'junction');
+    return false;
+  }), /符号链接|联接/);
+  assert.throws(() => disk.prune(parent), /符号链接|联接/);
+  assert.throws(() => disk.create(outside), /路径/);
+  assert.ok(fs.existsSync(source));
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('模板默认路径和指定路径均不覆盖原文件，导入解析失败不回显正文', async t => {
+  const root = temp(t);
+  const { ensureTemplate } = require('../src/application/workdirs');
+  const { readImport } = require('../src/infrastructure/storage/files');
+  const file = ensureTemplate(root, 'python');
+  assert.equal(file, path.join(root, 'templates', 'main.py'));
+  fs.writeFileSync(file, 'fixture-text');
+  assert.equal(ensureTemplate(root, 'python', file), file);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'fixture-text');
+  await assert.rejects(readImport(file), error => !error.message.includes('fixture-text') && /JSON/.test(error.message));
+});
+
+test('整库冷读只解析一次 JSON，保留规范化与外部记录深拷贝', t => {
+  const root = temp(t);
+  const store = new Store({ root });
+  const input = Array.from({ length: 100 }, (_, i) => ({
+    id: String(i + 1), title: '  测试  ', tags: ['a', 'a'], tests: [{ input: 4 }], extra: { notes: ['old'] },
+  }));
+  writeJson(store.userFile, input);
+  const parse = t.mock.method(JSON, 'parse');
+  const row = store.getProblem(1);
+  assert.equal(parse.mock.callCount(), 1);
+  parse.mock.restore();
+  assert.equal(row.title, '测试');
+  assert.equal(row.source, 'user');
+  assert.deepEqual(row.tags, ['a']);
+  assert.deepEqual(row.tests, [{ input: '4', output: '' }]);
+  store.saveProblems(input);
+  input[0].extra.notes.push('outside');
+  assert.deepEqual(store.getProblem(1).extra.notes, ['old']);
+});

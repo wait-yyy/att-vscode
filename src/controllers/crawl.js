@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const catalog = require('../platforms/catalog');
 const ojCore = require('../core/oj');
@@ -171,7 +170,7 @@ async function importProblems(ctx) {
   const errors = [];
   for (const uri of uris) {
     try {
-      const parsed = JSON.parse((await fs.promises.readFile(uri.fsPath, 'utf8')).replace(/^\uFEFF/, ''));
+      const parsed = await ctx.readImport(uri.fsPath);
       if (ctx._disposed) return;
       const result = ctx.importRecords(parsed);
       added += result.added;

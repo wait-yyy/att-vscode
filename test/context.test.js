@@ -807,7 +807,7 @@ test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 �
   settings.set('crawl.translate', false);
   settings.set('crawl.openAfterCrawl', false);
   settings.set('submit.pollIntervalSec', 0.001);
-  t.mock.method(vscode.window, 'showInputBox', async () => 'qoj:9');
+  const input = t.mock.method(vscode.window, 'showInputBox', async () => 'qoj:9');
   ctx.cookieForOj = async () => 'fixture';
   const { crawler, submission } = require('../src/platforms').getPlatform('qoj');
   const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'qoj_9_stmt.html'), 'utf8');
@@ -849,7 +849,7 @@ test('真实窗口组装：清单命令 → QOJ 离线题面 → 侧栏保存 �
     return result;
   };
   const hintPicker = t.mock.method(vscode.window, 'showQuickPick', () => changeFile({ level: 1 }));
-  t.mock.method(vscode.window, 'showInputBox', () => changeFile('旧问题'));
+  input.mock.mockImplementation(() => changeFile('旧问题'));
   for (const name of ['hint', 'debug', 'ask']) await registered.get('att.ai.' + name)();
   assert.equal(ai.mock.callCount(), 0);
   hintPicker.mock.mockImplementation(async () => ({ level: 2 }));
@@ -1066,4 +1066,89 @@ test('树节点提示和分组使用同一份题单索引，改名后使用新�
   lists = entries('新名');
   assert.match(tree.tooltipFor(problem, false).value, /新名/);
   assert.equal(scans, 2);
+});
+
+test('拖动站点文件夹失败后，根和子目录的原站点及源码都保留', async t => {
+  const ctx = makeContext(t);
+  const source = ctx.store.createFolder('源', '', 'qoj');
+  const child = ctx.store.createFolder('子', source.id);
+  const destination = ctx.store.createFolder('目标');
+  const dir = ctx.store.folderDiskDir(child.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'main.py'), '42');
+  ctx.movePathOnDisk = async () => { throw new Error('fixture move'); };
+  await ctx.moveFoldersTo([source.id], destination.id);
+  const other = new Store({ root: ctx.storageRoot });
+  assert.equal(other.folderScope(source.id), 'qoj');
+  assert.equal(other.folderScope(child.id), 'qoj');
+  assert.equal(fs.readFileSync(path.join(other.folderDiskDir(child.id), 'main.py'), 'utf8'), '42');
+});
+
+test('删除文件夹的确认期间新建子目录或移入新题时需重新确认', async t => {
+  const ctx = makeContext(t);
+  const folder = ctx.store.createFolder('原目录');
+  const other = new Store({ root: ctx.storageRoot });
+  t.mock.method(vscode.window, 'showWarningMessage', async () => {
+    other.createFolder('新建', folder.id);
+    other.updateProblem(1, { folderId: folder.id });
+    return '删除';
+  }, { times: 1 });
+  await ctx.deleteFolder(folder.id);
+  other.invalidate();
+  assert.equal(other.folders().length, 2);
+  assert.equal(other.getProblem(1).folderId, folder.id);
+});
+
+test('取消重命名按网址推导的比赛不会提前生成题单，确认后一次入库', async t => {
+  const ctx = makeContext(t);
+  const group = { kind: 'group', mode: 'origin', site: 'qoj', group: '比赛', contestKey: 'qoj:75' };
+  const input = t.mock.method(vscode.window, 'showInputBox', async () => undefined);
+  await ctx.renameList(group);
+  assert.equal(ctx.store.getList(group.contestKey), null);
+  input.mock.mockImplementation(async () => '自定义名称');
+  await ctx.renameList(group);
+  assert.equal(new Store({ root: ctx.storageRoot }).getList(group.contestKey).name, '自定义名称');
+});
+
+test('题单改名期间另一窗口占用目标名称，两个题单不能变为同名', async t => {
+  const ctx = makeContext(t);
+  const list = ctx.store.createList('原名');
+  const other = new Store({ root: ctx.storageRoot });
+  t.mock.method(vscode.window, 'showInputBox', async () => {
+    other.createList('已占用');
+    return '已占用';
+  });
+  await ctx.renameList(list.key);
+  other.invalidate();
+  assert.equal(other.getList(list.key).name, '原名');
+  assert.equal(other.lists().length, 2);
+});
+
+test('目录移动后索引失败可回迁，随后正常拖动、改名与删除保留源码', async t => {
+  const ctx = makeContext(t);
+  const folder = ctx.store.createFolder('原目录', '', 'qoj');
+  const parent = ctx.store.createFolder('顶层');
+  const before = ctx.store.folderDiskDir(folder.id);
+  fs.mkdirSync(before, { recursive: true });
+  fs.writeFileSync(path.join(before, 'main.cpp'), 'fixture');
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === ctx.store.foldersFile) throw new Error('fixture folders');
+    return rename(from, to);
+  });
+  await ctx.moveFoldersTo([folder.id], parent.id);
+  assert.equal(ctx.store.folderDiskDir(folder.id), before);
+  assert.ok(fs.existsSync(path.join(before, 'main.cpp')));
+  assert.equal(fault.mock.calls.filter(call => call.arguments[1] === before).length, 1);
+  fault.mock.restore();
+  await ctx.moveFoldersTo([folder.id], parent.id);
+  assert.equal(ctx.store.getFolder(folder.id).parentId, parent.id);
+  t.mock.method(vscode.window, 'showInputBox', async () => '新名');
+  await ctx.renameFolder(folder.id);
+  const after = ctx.store.folderDiskDir(folder.id);
+  assert.equal(after, path.join(ctx.store.folderDiskDir(parent.id), '新名'));
+  t.mock.method(vscode.window, 'showWarningMessage', async () => '删除');
+  await ctx.deleteFolder(parent.id);
+  assert.equal(ctx.store.getFolder(folder.id), null);
+  assert.equal(fs.readFileSync(path.join(after, 'main.cpp'), 'utf8'), 'fixture');
 });

@@ -32,7 +32,7 @@ test('自有运行时模块可构建，不存在静态循环依赖，核心与�
         assert.match(dep.path, /^src\/infrastructure\//, file);
       }
       if (file.startsWith('src/controllers/') || file === 'src/commands.js') {
-        assert.doesNotMatch(dep.path, /^src\/(?:context\.js|engine\/|core\/store\.js|infrastructure\/network\/)/, file);
+        assert.doesNotMatch(dep.path, /^(?:(?:node:)?(?:fs|http|https|child_process)\b|src\/(?:context\.js|engine\/|core\/store\.js|infrastructure\/))/, file);
       }
       if (/^src\/(?:panel|tests-view|settings-panel|kouhu-panel)\.js$/.test(file)) {
         assert.doesNotMatch(dep.path, /^(?:node:fs|src\/(?:core\/store|engine\/|infrastructure\/|context\.js))/, file);

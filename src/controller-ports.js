@@ -9,6 +9,21 @@ const { recordResult } = require('./application/results');
 const { mergeTranslation } = require('./application/translation');
 const { changeCollection, changeCategory, removeProblem } = require('./application/problem-edits');
 const { checkSubmitTarget } = require('./controllers/targets');
+const { workTree } = require('./infrastructure/storage/work-tree');
+const { readImport, readText } = require('./infrastructure/storage/files');
+const workspace = require('./application/workdirs');
+const organization = require('./application/organization');
+
+function organizationAccess(window, operations) {
+  const disk = workTree(window.storageRoot);
+  const access = {
+    disk, store: window.store,
+    move: (from, to) => window.movePathOnDisk(from, to),
+    log: message => window.log(message),
+  };
+  const port = { disk: Object.freeze(Object.fromEntries(operations.map(key => [key, disk[key]]))) };
+  return { access, port };
+}
 
 // 每个窗口按需创建一次。仅绑定下方声明的成员，执行时查找方法，保留运行时替换能力。
 // 不复制可变状态，不把窗口、完整 Store 或 SecretStorage 交给控制器。
@@ -136,21 +151,31 @@ const crawl = definePort({
   provide: window => ({
     fetchPlan: (plan, options) => catalog.crawl(engine, plan, options),
     saveCrawl: (plan, result) => saveCrawl(window.store, plan, result, item => window.normalizeCrawled(item)),
+    readImport,
     importRecords: input => importRecords(window.store, input),
     mergeStatement: (problem, data) => mergeStatement(window.store, problem, data),
   }),
 });
 
 const folders = definePort({
-  read: ['store.workRoot'],
+  read: ['_disposed', 'store.workRoot'],
   call: [
-    'folderAndDescendantIds', 'folderDiskDirFor', 'log', 'movePathOnDisk', 'pushState',
+    'folderAndDescendantIds', 'folderDiskDirFor', 'log', 'pushState',
     'refreshFolderWorkdirCaches', 'refreshTree', 'refreshWorkdirCaches', 'store.createFolder',
     'store.findWorkDir', 'store.folderChain', 'store.folderDiskDir', 'store.folderLabel',
     'store.folderSegments', 'store.folders', 'store.getFolder', 'store.getProblem', 'store.indexWorkDirs',
-    'store.problems', 'store.removeFolder', 'store.renameFolder', 'store.validateFolderName',
+    'store.problems', 'store.validateFolderName',
     'store.workDirFor', 'syncActive',
   ],
+  provide(window) {
+    const { access, port } = organizationAccess(window, ['exists', 'occupied', 'create', 'prune']);
+    return {
+      ...port,
+      changeFolder: (...args) => organization.changeFolder(access, ...args),
+      deletionPlan: id => organization.deletionPlan(access.store, id),
+      confirmDeletion: plan => organization.confirmDeletion(access.store, plan),
+    };
+  },
 });
 
 const judgeActions = definePort({
@@ -178,6 +203,7 @@ const kouhu = definePort({
 
 const layout = definePort({
   read: ['currentTarget'],
+  provide: () => ({ readText }),
   call: [
     'log', 'panel.ensure', 'panel.showTab', 'pushState', 'settingsPanel.ensure', 'showSourceAndPanel',
     'syncActive',
@@ -187,15 +213,19 @@ const layout = definePort({
 const lists = definePort({
   read: ['_disposed', 'store.workRoot', 'treeView.selection'],
   call: [
-    'log', 'movePathOnDisk', 'problemViewConfig', 'pushState', 'refreshTree', 'refreshWorkdirCaches',
-    'store.categories', 'store.ensureList', 'store.findListByName', 'store.findWorkDir', 'store.getList',
-    'store.getProblem', 'store.indexWorkDirs', 'store.lists', 'store.problems', 'store.saveLists',
-    'store.saveProblems', 'store.transaction', 'syncActive',
+    'log', 'problemViewConfig', 'pushState', 'refreshTree', 'refreshWorkdirCaches',
+    'store.categories', 'store.findListByName', 'store.findWorkDir', 'store.getList',
+    'store.getProblem', 'store.indexWorkDirs', 'store.lists', 'syncActive',
   ],
-  provide: window => ({
-    changeCategory: (problem, name) => changeCategory(window.store, problem, name),
-    changeCollection: (problem, options) => changeCollection(window.store, problem, options),
-  }),
+  provide(window) {
+    const { access, port } = organizationAccess(window, ['exists', 'create']);
+    return {
+      ...port,
+      changeCategory: (problem, name) => changeCategory(access.store, problem, name),
+      changeCollection: (problem, options) => changeCollection(access.store, problem, options),
+      commitListRename: options => organization.renameList(access, options),
+    };
+  },
 });
 
 const login = definePort({
@@ -227,8 +257,12 @@ const moves = definePort({
     'moveProblemsToFolder', 'pushState', 'refreshFolderWorkdirCaches', 'refreshTree', 'refreshWorkdirCaches',
     'selectedProblemIds', 'store.findWorkDir', 'store.folderChain', 'store.folderDiskDir',
     'store.folderLabel', 'store.folders', 'store.getFolder', 'store.getProblem', 'store.indexWorkDirs',
-    'store.setFolderParent', 'store.updateProblem', 'store.workDirFor', 'syncActive',
+    'store.updateProblem', 'store.workDirFor', 'syncActive',
   ],
+  provide(window) {
+    const { access, port } = organizationAccess(window, ['exists']);
+    return { ...port, changeFolder: (...args) => organization.changeFolder(access, ...args) };
+  },
 });
 
 const problems = definePort({
@@ -241,11 +275,17 @@ const problems = definePort({
     'store.workDirFor', 'syncActive', 'workdirOptions',
   ],
   provide: window => ({
+    ...organizationAccess(window, ['exists']).port,
+    existingLanguage: dir => workspace.existingLanguage(workTree(window.storageRoot), dir),
+    prepareWorkdir: (id, index, options) => workspace.prepare(window.store, id, index, options),
     removeProblem: problem => removeProblem(window.store, problem),
   }),
 });
 
 const settings = definePort({
+  provide: window => ({
+    ensureTemplate: (lang, configured) => workspace.ensureTemplate(window.storageRoot, lang, configured),
+  }),
   read: ['aiConfigured', 'settingsPanel.exists', 'storageRoot', 'version'],
   call: ['companionState', 'log', 'settingsPanel.sendState', 'sourceViewColumn'],
   settings: ['getAccounts', 'getActiveAccount', 'getLLMConfig'],
@@ -309,8 +349,11 @@ const views = definePort({
 });
 
 const workdirs = definePort({
-  read: ['storageRoot', 'store.root', 'store.workRoot'],
-  call: ['log', 'store.getProblem', 'store.transaction', 'workdirOptions'],
+  call: ['log', 'workdirOptions'],
+  provide: window => ({
+    ...organizationAccess(window, ['exists', 'move', 'cleanup']).port,
+    refreshSnapshot: (dir, problem, options) => workspace.refresh(window.store, dir, problem, options),
+  }),
 });
 
 module.exports = {

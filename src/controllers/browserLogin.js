@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 const config = require('../config');
 const { byId } = require('../platforms/catalog');
 const { rememberSubmitUsername } = require('./submitSettings');
@@ -34,8 +33,8 @@ async function browserLoginInteractive(ctx, oj, options = {}) {
   let profileDir = path.join(ctx.globalStoragePath, 'browser-login-profile');
   let preserveExisting = false;
   if (settings.useDefaultProfile) {
-    const defaultDir = browserLogin.defaultProfileDirFor(executablePath);
-    if (defaultDir && fs.existsSync(defaultDir)) {
+    const defaultDir = browserLogin.existingProfileDirFor(executablePath);
+    if (defaultDir) {
       // 绝不自动结束日常浏览器进程：占用时先提示用户自己关闭，避免丢失标签页
       const busy = browserLogin.findProfileBrowserProcesses(defaultDir);
       if (busy.length) {

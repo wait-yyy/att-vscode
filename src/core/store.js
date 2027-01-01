@@ -12,7 +12,7 @@ const path = require('node:path');
 const { listFolderForKey, safeDirName, siteScopeDirName, siteLabelOf } = require('./problem-origin');
 const { readJson, writeJson, checkedLibraryPath, withLibraryLock } = require('../infrastructure/storage/files');
 const { JsonRepository } = require('../infrastructure/storage/json-repository');
-const { validProblems, cleanProblem, cleanTests, slugify, sourceGroupOf, isPositiveId, MAX_TESTS } = require('./problem-record');
+const { validProblems, cleanProblem, normalizeRecord, cleanTests, slugify, sourceGroupOf, isPositiveId, MAX_TESTS } = require('./problem-record');
 const { validProgress, todayKey, computeStreak, recordRun, MAX_RUNS } = require('./progress');
 const { normalizeFolders, descendantIds } = require('./folders');
 const { indexWorkDirs } = require('./work-index');
@@ -103,9 +103,11 @@ class Store {
   problems() {
     if (this._problems) return this._problems;
     const list = this._read(this.userFile, [], validProblems);
-    this._problems = (Array.isArray(list) ? list : [])
-      .filter((item) => item && isPositiveId(Number(item.id)))
-      .map((item) => cleanProblem({ ...item, source: item.source || 'user' }));
+    this._problems = list.map(item => {
+      const record = normalizeRecord(item);
+      if (!record.source) record.source = 'user';
+      return record;
+    });
     return this._problems;
   }
 

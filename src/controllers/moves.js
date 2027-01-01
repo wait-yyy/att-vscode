@@ -2,7 +2,6 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const fs = require('node:fs');
 
 /** 把题目移动到某个自定义文件夹（folderId 为空 = 移出到未归档），同步移动 .att/work 下的工作目录。 */
 async function moveProblemsToFolder(ctx, ids, folderId) {
@@ -22,7 +21,7 @@ async function moveProblemsToFolder(ctx, ids, folderId) {
     const candidate = { ...problem, folderId: targetId };
     const newDir = ctx.store.workDirFor(candidate);
     const needsMove = !!oldDir && path.resolve(oldDir) !== path.resolve(newDir);
-    if (needsMove && fs.existsSync(newDir)) {
+    if (needsMove && ctx.disk.exists(newDir)) {
       skipped.push(problem.title);
       continue;
     }
@@ -113,6 +112,7 @@ async function moveFoldersTo(ctx, folderIds, targetParentId) {
   const ids = [...new Set((Array.isArray(folderIds) ? folderIds : [folderIds]).map(String).filter(Boolean))];
   if (!ids.length) return;
   const targetId = targetParentId && ctx.store.getFolder(targetParentId) ? targetParentId : '';
+  if (targetParentId && !targetId) throw new Error('目标文件夹已变动，请刷新后重试');
   const movedIds = [];
   const failed = [];
   for (const id of ids) {
@@ -125,29 +125,16 @@ async function moveFoldersTo(ctx, folderIds, targetParentId) {
     }
     const oldDir = ctx.store.folderDiskDir(folder.id);
     const newDir = ctx.folderDiskDirFor(targetId, folder.name);
-    if (fs.existsSync(newDir) && path.resolve(newDir) !== path.resolve(oldDir)) {
+    if (ctx.disk.exists(newDir) && path.resolve(newDir) !== path.resolve(oldDir)) {
       failed.push(`${folder.name}（.att/work 下已存在同名文件夹）`);
       continue;
     }
     try {
-      ctx.store.setFolderParent(folder.id, targetId);
+      await ctx.changeFolder(folder, oldDir, newDir, { parentId: targetId });
+      ctx.cleanupEmptyParents(oldDir, newDir);
     } catch (err) {
-      failed.push(`${folder.name}（${err && err.message ? err.message : err}）`);
+      failed.push(folder.name + '（' + err.message + '）');
       continue;
-    }
-    if (oldDir && fs.existsSync(oldDir) && path.resolve(oldDir) !== path.resolve(newDir)) {
-      try {
-        await ctx.movePathOnDisk(oldDir, newDir);
-        ctx.cleanupEmptyParents(oldDir, newDir);
-      } catch (err) {
-        try {
-          ctx.store.setFolderParent(folder.id, folder.parentId || '');
-        } catch (restore) {
-          ctx.log('移动文件夹回滚失败：' + restore.message);
-        }
-        failed.push(`${folder.name}（移动目录失败）`);
-        continue;
-      }
     }
     movedIds.push(folder.id);
   }
