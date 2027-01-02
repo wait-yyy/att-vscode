@@ -14,6 +14,87 @@ globalThis.ATTUtil = {
 require('../media/rich-text.js');
 const rich = globalThis.ATTRichText;
 
+test('牛客矩阵题的列表换行和行内代码从抓取到预览都保留在三条条件内', () => {
+  const { parseNowcoderProblem } = require('../src/platforms/nowcoder/crawler');
+  const { problemToMarkdown } = require('../src/core/statement');
+  const { description } = parseNowcoderProblem(`<div class="subject-question">
+    <p>给定正整数 <code>n</code>，要求满足以下全部条件：</p>
+    <ul>
+      <li>
+        <p>每一行中，A、B、C 各出现 <code>n</code> 次，<span><code>1≤i≤3n</code></span>。</p>
+      </li>
+      <li>
+        每一列中，A、B、C 各出现 <code>n</code> 次，<code>1≤j≤3n</code>。
+      </li>
+      <li><br><div>对于 <code>1≤i&lt;3n</code>，不允许有对角线冲突。</div></li>
+      <li> <br> </li>
+    </ul>
+    <p>输出矩阵 <code>A</code> 即可。</p>
+  </div>`);
+  assert.equal(description, [
+    '给定正整数 `n`，要求满足以下全部条件：', '',
+    '- 每一行中，A、B、C 各出现 `n` 次，`1≤i≤3n`。',
+    '- 每一列中，A、B、C 各出现 `n` 次，`1≤j≤3n`。',
+    '- 对于 `1≤i<3n`，不允许有对角线冲突。', '', '输出矩阵 `A` 即可。',
+  ].join('\n'));
+  const markdown = problemToMarkdown({ source: 'nowcoder', description }, { preview: true });
+  assert.ok(markdown.includes(description));
+  const html = rich.render(markdown);
+  assert.equal(html.match(/<h2>/g)?.length, 1);
+  assert.equal(html.match(/<li>/g)?.length, 3);
+  assert.match(html, /<li>每一行中，.*<code>n<\/code>.*<code>1≤i≤3n<\/code>。<\/li>/);
+  assert.match(html, /<li>对于 <code>1≤i&lt;3n<\/code>，不允许有对角线冲突。<\/li>\s*<\/ul>\s*<p>输出矩阵/);
+});
+
+test('牛客多段列表保留显式换行、子列表、行内公式及代码中的美元符号', () => {
+  const { parseNowcoderProblem } = require('../src/platforms/nowcoder/crawler');
+  const { description } = parseNowcoderProblem(`<div class="subject-question">
+    <ol start="3"><li>
+      条件一<p>说明<br>公式 $n$</p>
+      <ul><li>
+        子项 <code>$n$</code>
+      </li></ul>
+    </li><li><code></code></li><li>条件二</li></ol>
+  </div>`);
+  const html = rich.render(description);
+  assert.match(html, /<ol start="3">\s*<li>条件一<br>\s*说明<br>\s*公式 <span class="katex">/);
+  assert.match(html, /<ul>\s*<li>子项 <code>\$n\$<\/code><\/li>\s*<\/ul>\s*<\/li>\s*<li>条件二<\/li>/);
+});
+
+test('题面预览在分区之前恢复旧列表和被误转成标题的条件', () => {
+  const a = '每一行有`n`个字符，`1≤i≤3n`。';
+  const b = '每一列有`n`个字符，`1≤j≤3n`。';
+  const c = '对于 `1≤i<3n`，不允许有对角线冲突。';
+  const heading = line => '## ' + line.replaceAll('`', '\\`');
+  const intro = '## 题目描述\n\n给定矩阵，满足以下条件：\n\n';
+  const tail = '\n\n输出矩阵即可。\n\n## 输入格式\n\n一个整数。';
+  for (const list of [
+    ['-', a, '-', b, '-', c].join('\n'),
+    ['-', a, '-', b, '-', c].join('\n\n'),
+    ['-', heading(a), heading(b), c].join('\n\n'),
+  ]) {
+    const markdown = rich.prepareStatement(intro + list + tail);
+    assert.equal(markdown, intro + '- ' + a + '\n- ' + b + '\n- ' + c + tail);
+    assert.equal(rich.prepareStatement(markdown), markdown);
+    const html = rich.render(markdown);
+    assert.equal(html.match(/<h2>/g)?.length, 2);
+    assert.equal(html.match(/<li>/g)?.length, 3);
+    assert.doesNotMatch(html, /<li><\/li>|`/);
+    assert.match(html, /<li>每一列有<code>n<\/code>个字符/);
+    assert.match(html, /<\/ul>\s*<p>输出矩阵即可。<\/p>/);
+  }
+});
+
+test('题面预览保留真实标题、分隔线、转义文本、正常列表和样例代码', () => {
+  const markdown = [
+    '标题', '-', '正文', '', '---', '', '- 正常 \\`n\\`', '  - 子项', '',
+    '-', '', '## 输入格式', '', '一个整数', '', '## 样例', '',
+    '```text', '', '-', '一', '-', '二', '```', '',
+    '~~~', '', '-', '', '## 甲\\`i\\`', '## 乙\\`j\\`', '正文', '~~~',
+  ].join('\n');
+  assert.equal(rich.prepareStatement(markdown), markdown);
+});
+
 test('牛客题面从 HTML 到 Webview 保留图文顺序、表格、代码和与占位符相似的原文', () => {
   const { parseNowcoderProblem } = require('../src/platforms/nowcoder/crawler');
   const { problemToMarkdown } = require('../src/core/statement');

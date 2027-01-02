@@ -403,7 +403,8 @@
     if (statementKey === S.key && statementSource === S.statementMarkdown) return;
     statementKey = S.key;
     statementSource = S.statementMarkdown;
-    const markdown = String(S.statementMarkdown || '');
+    const source = String(S.statementMarkdown || '');
+    const markdown = window.ATTRichText?.prepareStatement?.(source) ?? source;
 
     const skip = new Set([S.ojLabel, S.group].filter(Boolean));
     const tags = (Array.isArray(S.tags) ? S.tags : []).filter((tag) => tag && !skip.has(tag));
@@ -419,10 +420,10 @@
     }
     const { intro, sections } = splitStatementSections(rest);
     const parts = [titleHtml, tagsHtml];
-    if (intro) parts.push(`<div class="stmt-intro markdown-body">${renderStatementMarkdown(intro)}</div>`);
     if (!sections.length) {
       parts.push(`<div class="stmt-content markdown-body">${renderStatementMarkdown(rest)}</div>`);
     } else {
+      if (intro) parts.push(`<div class="stmt-intro markdown-body">${renderStatementMarkdown(intro)}</div>`);
       sections.forEach((sec) => {
         let bodyHtml;
         if (/样例/.test(sec.title)) {

@@ -120,10 +120,18 @@ function renderSections(root, question, saved, blocks) {
     if (section) sections[section] += value;
   }
 
-  // <pre> 中的图片与普通行内图片走同一路径，保留正文换行和真实代码的缩进。
-  function inline(node) {
-    if (node.nodeName === '#text') return node.value;
+  function inlineCode(node) {
+    const value = inline(node);
+    if (!value.trim()) return '';
+    const ticks = '`'.repeat(1 + Math.max(0, ...(value.match(/`+/g) || []).map(run => run.length)));
+    return ticks + value + ticks;
+  }
+
+  // 列表中的 HTML 源码换行是空白，只有 br 和块元素产生换行。pre 内仍保留原文。
+  function inline(node, inList = false) {
+    if (node.nodeName === '#text') return inList ? node.value.replace(/[ \t\r\n\f]+/g, ' ') : node.value;
     const tag = node.tagName;
+    if (inList && tag === 'code') return inlineCode(node);
     if (tag === 'img') return saved.put(image(node));
     if (tag === 'br') return '\n';
     if (tag === 'script' && /^math\/tex/i.test(attr(node, 'type'))) {
@@ -134,28 +142,39 @@ function renderSections(root, question, saved, blocks) {
     let value = '';
     for (const child of node.childNodes || []) {
       if (/^(div|li|p|tr)$/.test(child.tagName) && value && !value.endsWith('\n')) value += '\n';
-      value += inline(child);
+      value += inline(child, inList);
     }
     return value + (/^(div|li|p|tr)$/.test(tag) && !value.endsWith('\n') ? '\n' : '');
   }
 
-  function list(node, indent = '') {
+  function list(node) {
     const ordered = node.tagName === 'ol';
     let number = Number(attr(node, 'start')) || 1;
     const lines = [];
     for (const item of node.childNodes) {
       if (item.tagName !== 'li') continue;
-      const marker = ordered ? number++ + '. ' : '- ';
-      const continuation = indent + ' '.repeat(marker.length);
-      let line = indent + marker;
+      const parts = [];
+      let text = '';
+      function flush() {
+        const content = text.trim().replace(/[ \t]*\n[ \t]*/g, '\n');
+        if (content) parts.push(content);
+        text = '';
+      }
       for (const child of item.childNodes) {
         if (child.tagName === 'ul' || child.tagName === 'ol') {
-          line = line.trimEnd() + '\n' + list(child, continuation) + '\n' + continuation;
+          flush();
+          const nested = list(child);
+          if (nested) parts.push(nested);
         } else {
-          line += inline(child).replace(/[ \t]+/g, ' ').replace(/\n/g, '\n' + continuation);
+          if (child.tagName === 'p' || child.tagName === 'div') flush();
+          text += inline(child, true);
         }
       }
-      lines.push(line.trimEnd());
+      flush();
+      if (!parts.length) continue;
+      // 先去掉首尾空白再加标记，避免孤立的 "-" 被 Markdown 当作上一行的标题下划线。
+      const marker = ordered ? number++ + '. ' : '- ';
+      lines.push(marker + parts.join('\n').replace(/\n/g, '\n' + ' '.repeat(marker.length)));
     }
     return lines.join('\n');
   }
@@ -215,11 +234,7 @@ function renderSections(root, question, saved, blocks) {
       if (block) write('\n\n' + blocks.put(block) + '\n\n');
       return;
     }
-    if (tag === 'code') {
-      const value = inline(node);
-      const ticks = '`'.repeat(1 + Math.max(0, ...(value.match(/`+/g) || []).map(run => run.length)));
-      return write(blocks.put(ticks + value + ticks));
-    }
+    if (tag === 'code') return write(blocks.put(inlineCode(node)));
     if (tag === 'table') return table(node);
     if (/^(img|script|br)$/.test(tag)) return write(inline(node));
     if (tag === 'hr') return write('\n\n---\n\n');

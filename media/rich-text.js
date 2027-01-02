@@ -119,6 +119,64 @@
     return -1;
   }
 
+  // 旧题面可能把每个列表标记单独存成一行。Markdown 会把后面的 "-" 当作
+  // Setext 标题下划线，再复制为 Markdown 时就变成了带转义反引号的 ## 标题。
+  // 在面板切分分区前恢复连续的列表项，不改变 AI 消息或普通 Markdown 的解析规则。
+  function prepareStatement(source) {
+    const text = String(source ?? '').replace(/\r\n?/g, '\n');
+    if (!/^-[ \t]*$/m.test(text)) return text;
+    const lines = text.split('\n');
+    const out = [];
+    const bullet = /^-[ \t]*$/;
+    const copiedHeading = /^##[ \t]+.*\\`[^`\n]+\\`/;
+    const next = i => {
+      while (i < lines.length && !lines[i].trim()) i++;
+      return i;
+    };
+    let fence = '';
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const mark = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (mark || fence) {
+        if (!fence) fence = mark[1];
+        else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = '';
+        out.push(line);
+        continue;
+      }
+      if (!bullet.test(line) || (i && lines[i - 1].trim() && !/[：:]\s*$/.test(lines[i - 1]))) {
+        out.push(line);
+        continue;
+      }
+      const items = [];
+      let cursor = next(i + 1);
+      const copied = copiedHeading.test(lines[cursor]);
+      if (copied) {
+        while (copiedHeading.test(lines[cursor])) {
+          items.push(lines[cursor].slice(2).trim());
+          cursor = next(cursor + 1);
+        }
+      }
+      // 最后一项没有后继短横线，因此复制后仍是普通段落。
+      let last = i;
+      while (cursor < lines.length) {
+        const body = lines[cursor].trim();
+        if (/^(?:#|>|\||`{3}|~{3}|---|[-*+](?:\s|$)|\d+\.\s)/.test(body)) break;
+        items.push(body);
+        last = cursor;
+        const marker = next(cursor + 1);
+        if (copied || !bullet.test(lines[marker])) break;
+        cursor = next(marker + 1);
+      }
+      if (last === i || items.length < (copied ? 3 : 2)) {
+        out.push(line);
+        continue;
+      }
+      for (const item of items) out.push('- ' + item.replace(/\\`([^`\n]+)\\`/g, '`$1`'));
+      i = last;
+    }
+    return out.join('\n');
+  }
+
   // 把数学公式替换成占位符，避免 markdown-it 改写公式里的下划线、星号与反斜杠。
   // 代码块和行内代码里的 $...$ 保持原样。
   function extractMath(source) {
@@ -246,7 +304,7 @@
     return html.replace(pattern, (match, index) => formulas[Number(index)] ?? match);
   }
 
-  root.ATTRichText = Object.freeze({ render });
+  root.ATTRichText = Object.freeze({ render, prepareStatement });
 })(typeof window !== 'undefined' ? window : globalThis);
 
 if (typeof module !== 'undefined' && module.exports) {
