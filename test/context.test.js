@@ -1504,6 +1504,51 @@ test('OJ 登录失效与普通错误能分别恢复，提交忙状态归零', as
   }
 });
 
+test('牛客重新抓取及 Companion 补全共用校验，失败保留已有题面，成功保留用户代码和归属', async t => {
+  const ctx = makeContext(t);
+  const url = 'https://ac.nowcoder.com/acm/contest/123/B';
+  const { problem: old } = ctx.store.upsertProblem({
+    id: 3, source: 'companion', source_url: url, customTitle: true, title: '自定题名',
+    tests: [{ input: '42', output: '24' }],
+    description: '已有完整题面', listKey: 'my-list', category: '复习',
+  });
+  const workDir = ctx.store.workDirFor(old);
+  const { sourcePath: code } = workspace.scaffoldWorkdir(workDir, old, { language: 'python', templateText: 'print("my solution")' });
+  const statement = path.join(workDir, 'statement.md');
+  ctx.currentTarget = ctx.target(old.id);
+  const before = fs.readFileSync(statement, 'utf8');
+  ctx.cookieForOj = async () => '';
+  ctx.crawlTranslateOptions = async () => null;
+  settings.set('companion.autoOpen', false);
+  settings.set('crawl.openAfterCrawl', false);
+  const { crawler } = require('../src/platforms').getPlatform('nowcoder');
+  let data = '<title>B_牛客网</title><div class="subject-question">报名后才能查看题目</div>';
+  const requestImpl = async () => ({ status: 200, data });
+  t.mock.method(engine.ojCrawlers, 'crawlNowcoderSingle', address => crawler.crawlNowcoderSingle(address, { requestImpl }));
+  await ctx.crawl(url);
+  await ctx.refetchStatement();
+  assert.match(messages.at(-1), /重新抓取题面失败.*报名/);
+  const enrich = t.mock.method(ctx, 'enrichProblem');
+  await ctx.afterCompanion(old);
+  await assert.rejects(enrich.mock.calls[0].result, /报名/);
+  assert.deepEqual(ctx.store.getProblem(old.id), old);
+  assert.equal(fs.readFileSync(statement, 'utf8'), before);
+
+  data = '<title>源站名</title><div class="subject-question">补全 $a<b$ 中间 $b>c$</div>';
+  await ctx.afterCompanion(old);
+  assert.equal(await enrich.mock.calls[1].result, true);
+  assert.match(fs.readFileSync(statement, 'utf8'), /补全 \$a<b\$ 中间 \$b>c\$/);
+  data = '<title>源站名</title><div class="subject-question">再次抓取<img src="/pic.png"></div>';
+  await ctx.refetchStatement();
+  const saved = ctx.store.findBySourceUrl(url);
+  assert.equal(saved.description, '再次抓取![](https://ac.nowcoder.com/pic.png)');
+  assert.ok(ctx.buildState().statementMarkdown.includes(saved.description));
+  for (const key of ['id', 'title', 'customTitle', 'source', 'listKey', 'category', 'tests']) {
+    assert.deepEqual(saved[key], old[key]);
+  }
+  assert.equal(fs.readFileSync(code, 'utf8'), 'print("my solution")');
+});
+
 test('后台题面补全不能覆盖改名、移动或恢复已移除题目', async (t) => {
   const ctx = makeContext(t);
   ctx.cookieForOj = async () => '';

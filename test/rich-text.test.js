@@ -14,6 +14,25 @@ globalThis.ATTUtil = {
 require('../media/rich-text.js');
 const rich = globalThis.ATTRichText;
 
+test('牛客题面从 HTML 到 Webview 保留图文顺序、表格、代码和与占位符相似的原文', () => {
+  const { parseNowcoderProblem } = require('../src/platforms/nowcoder/crawler');
+  const { problemToMarkdown } = require('../src/core/statement');
+  const markers = '\uE0000\uE001\uE0000\uE0010\uE002';
+  const parsed = parseNowcoderProblem('<div class="subject-question"><div>' + markers +
+    '<img src="/equation?tex=x%20%3C%20y">中间的文字<img src="/equation?tex=y%20%3E%20z"></div>' +
+    '<pre>图前<img src="/img/$a$.png" alt="图 $b$">图后</pre><div>\\[a^2+b^2\\]</div>' +
+    '<table><tr><th>表头</th></tr><tr><td>$|x|$</td></tr></table>' +
+    '<pre><code>echo "$x$"\n\n\nend</code></pre></div><h2>样例说明</h2><pre>解释 $n$</pre>');
+  const html = rich.render(problemToMarkdown({ ...parsed, source: 'nowcoder', constraints: parsed.hint }, { preview: true }));
+  assert.ok(html.includes(markers));
+  assert.match(html, /x &lt; y<\/annotation>[\s\S]*中间的文字[\s\S]*y &gt; z<\/annotation>/);
+  assert.match(html, /图前<img src="https:\/\/ac.nowcoder.com\/img\/\$a\$\.png" alt="图 \$b\$">图后/);
+  assert.match(html, /katex-display/);
+  assert.match(html, /<table>[\s\S]*\|x\|<\/annotation>[\s\S]*<\/table>/);
+  assert.match(html, /echo &quot;\$x\$&quot;\n\n\nend/);
+  assert.match(html, /样例说明[\s\S]*解释[\s\S]*>n<\/annotation>/);
+});
+
 test('rich-text: Markdown 标题、列表、代码块、表格与链接正常渲染', () => {
   const html = rich.render(
     ['# 标题', '', '## 题目描述', '', '- 第一项', '- 第二项', '', '```cpp', 'int main() { return 0; }', '```', '', '| a | b |', '| - | - |', '| 1 | 2 |', '', '[链接](https://example.com)', ''].join('\n'),

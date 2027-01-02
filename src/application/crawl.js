@@ -2,6 +2,7 @@
 
 const { listInfoForPlan } = require('../core/problem-origin');
 const statement = require('../core/statement');
+const { validateCrawledStatement } = require('../core/oj');
 
 function normalizeCrawled(problem) {
   const { _cfInfo, _lgInfo, _ojInfo, descriptionIsNote, ...rest } = problem || {};
@@ -13,6 +14,7 @@ function normalizeCrawled(problem) {
 function saveCrawl(store, plan, result, normalize = normalizeCrawled) {
   const batch = Array.isArray(result?.problems);
   const records = (batch ? result.problems : [result]).map(item => normalize(item));
+  for (const record of records) validateCrawledStatement(record, plan?.url);
   const proposed = batch && listInfoForPlan(plan, { name: result.title || result.contestName });
   return store.transaction(() => {
     const listInfo = proposed && (store.getList(proposed.key) || store.ensureList(proposed));
@@ -31,6 +33,7 @@ function saveCrawl(store, plan, result, normalize = normalizeCrawled) {
 
 // 刷新期间其他窗口可能改名、翻译、更新样例或删除题目。只写仍等于请求起点的字段。
 function mergeStatement(store, problem, localized) {
+  validateCrawledStatement(localized, problem.source_url);
   return store.transaction(() => {
     const latest = store.getProblem(problem.id);
     if (!latest || latest.source_url !== problem.source_url) return null;

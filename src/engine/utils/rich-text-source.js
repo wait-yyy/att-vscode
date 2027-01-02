@@ -96,7 +96,8 @@ function equationTexFromUrl(url) {
   // 牛客偶尔截断 TeX，末尾残留的反斜杠会让闭合 $ 被转义，导致公式整段以原文显示
   tex = tex.replace(/\\+\s*$/, '').trim();
   if (!tex) return '';
-  return tex.replace(/\$/g, '\\$').replace(/\s*\n\s*/g, ' ');
+  // 已经转义的美元符号不能再多加一层反斜杠，否则会被当作结束定界符。
+  return tex.replace(/\\[\s\S]|\$/g, part => part === '$' ? '\\$' : part).replace(/\s*\n\s*/g, ' ');
 }
 
 /** 规范化题面 Markdown：转换公式图片、修正被转义的闭合 $、清理 HTML 残留缩进。 */
@@ -157,6 +158,11 @@ function preToMarkdownBlock(inner, attrs) {
     .replace(/\u00a0/g, ' ')
     .replace(/^[ \t]*\n+/, '')
     .replace(/\n+[ \t]*$/, '');
+  return preformattedMarkdown(text, attrs);
+}
+
+// 已经由 HTML 解析器解码的文本不再走一次标签清理。
+function preformattedMarkdown(text, attrs) {
   if (!text.trim()) return '';
   const attrsText = String(attrs || '');
   const hasCodeHint = /\b(?:prettyprint|hljs|prism|brush:|language-|lang-|sourceCode|code)\b/i.test(attrsText);
@@ -239,6 +245,7 @@ module.exports = {
   decodeHtmlEntities,
   htmlToMarkdown,
   htmlToCleanMarkdown,
+  preformattedMarkdown,
   normalizeMarkdown,
   equationTexFromUrl,
 };

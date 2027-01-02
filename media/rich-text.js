@@ -3,9 +3,7 @@
 // 题面富文本渲染：Markdown（markdown-it）+ LaTeX 数学公式（KaTeX）。
 // 两个库都来自 public/vendor，离线可用；缺少任一库时自动降级为纯文本。
 (function (root) {
-  const MATH_START = '\uE000';
-  const MATH_END = '\uE001';
-  const MATH_PATTERN = /\uE000(\d+)\uE001/g;
+  const IMAGE = /!\[(?:\\.|[^\]\\\n])*\]\((?:\\.|[^()\n\\]|\([^()\n]*\))*\)/y;
 
   let markdownInstance;
   let markdownChecked = false;
@@ -126,18 +124,33 @@
   function extractMath(source) {
     const text = String(source ?? '').replace(/\r\n?/g, '\n');
     const formulas = [];
+    let id = 0;
+    let prefix;
+    do { prefix = '\uE000' + id++ + '\uE001'; } while (text.includes(prefix));
+    const pattern = new RegExp(prefix + '(\\d+)\\uE002', 'g');
     let output = '';
     let index = 0;
     const length = text.length;
 
     const pushFormula = (html) => {
       formulas.push(html);
-      output += MATH_START + (formulas.length - 1) + MATH_END;
+      output += prefix + (formulas.length - 1) + '\uE002';
     };
 
     while (index < length) {
       const ch = text[index];
       const atLineStart = index === 0 || text[index - 1] === '\n';
+
+      // 图片地址和替代文字中的 $ 不是公式，不能将 KaTeX HTML 插到属性里。
+      if (ch === '!' && text[index + 1] === '[') {
+        IMAGE.lastIndex = index;
+        const image = IMAGE.exec(text);
+        if (image) {
+          output += image[0];
+          index = IMAGE.lastIndex;
+          continue;
+        }
+      }
 
       if ((ch === '`' || ch === '~') && atLineStart) {
         let runEnd = index;
@@ -216,13 +229,13 @@
       index++;
     }
 
-    return { markdownText: output, formulas };
+    return { markdownText: output, formulas, pattern };
   }
 
   function render(source) {
     const input = String(source ?? '').replace(/\r\n?/g, '\n');
     if (!input.trim()) return '';
-    const { markdownText, formulas } = extractMath(input);
+    const { markdownText, formulas, pattern } = extractMath(input);
     const md = getMarkdown();
     let html;
     if (md) {
@@ -230,7 +243,7 @@
     } else {
       html = '<p>' + escapeHtml(markdownText).replace(/\n/g, '<br>') + '</p>';
     }
-    return html.replace(MATH_PATTERN, (match, index) => formulas[Number(index)] ?? '');
+    return html.replace(pattern, (match, index) => formulas[Number(index)] ?? match);
   }
 
   root.ATTRichText = Object.freeze({ render });

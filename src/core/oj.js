@@ -23,6 +23,12 @@ function parseProblemUrl(rawUrl) {
   return catalog.detect(url)?.parse(url) || null;
 }
 
+// 翻译或后台补全也可能返回占位文本。落库前按原题来源复用平台校验。
+function validateCrawledStatement(problem, sourceUrl) {
+  const site = byId(parseProblemUrl(sourceUrl || problem?.source_url)?.oj || problem?.source);
+  site?.validateStatement?.(problem);
+}
+
 function parseCrawlInput(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
@@ -134,6 +140,7 @@ module.exports = {
   ojLabel,
   detectOjByUrl,
   parseProblemUrl,
+  validateCrawledStatement,
   parseCrawlInput,
   isListPlan,
   planOj,

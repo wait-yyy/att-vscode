@@ -4,6 +4,7 @@
 
 const { normalizeMarkdown } = require('../engine/utils/rich-text-source');
 const { reformatNowcoderSections } = require('../engine/utils/nowcoder-format');
+const { parseProblemUrl } = require('./oj');
 const { normalizeOutput } = require('./output-comparison');
 
 const DIFFICULTY_LABELS = {
@@ -72,7 +73,7 @@ function problemToMarkdown(problem, options = {}) {
 
   const section = (title, content) => {
     if (content == null) return;
-    const text = normalizeMarkdown(String(content)).trim();
+    const text = nc ? String(content).trim() : normalizeMarkdown(String(content)).trim();
     if (!text) return;
     lines.push('');
     lines.push(`## ${title}`);
@@ -81,7 +82,7 @@ function problemToMarkdown(problem, options = {}) {
   };
 
   // 旧版已保存的牛客题目同样享受爬后重排（幂等：新爬题目已清理过横幅与数据范围）
-  const nc = p.source === 'nowcoder'
+  const nc = p.source === 'nowcoder' || (p.source === 'companion' && parseProblemUrl(p.source_url)?.oj === 'nowcoder')
     ? reformatNowcoderSections({
         description: p.description,
         input_format: p.input_format,
@@ -111,7 +112,8 @@ function problemToMarkdown(problem, options = {}) {
     });
   }
 
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  const markdown = lines.join('\n');
+  return (nc ? markdown : markdown.replace(/\n{3,}/g, '\n\n')).trim() + '\n';
 }
 
 module.exports = {
